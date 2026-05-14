@@ -7,8 +7,8 @@
     <PackageId>Codesense.AuthStack</PackageId>
     <Version>0.0.0</Version>
     <Authors>codesensedev</Authors>
-    <Description>Plug-and-play OAuth 2.0 backend for ASP.NET Core Minimal API. Pairs with the @codesensedev/auth-kit npm package to deliver end-to-end authentication with GitHub, Google, and Microsoft providers out of the box.</Description>
-    <RepositoryUrl>https://github.com/codesensedev/auth-kit</RepositoryUrl>
+    <Description>OAuth integration layer for ASP.NET Core. Pair with @codesense/authstack-ui to get ready-to-use sign-in components for web apps. Supports GitHub, Google, Microsoft, or any OIDC compliant IDP.</Description>
+    <RepositoryUrl>https://github.com/codesensedev/authstack-dotnet</RepositoryUrl>
     <RepositoryType>git</RepositoryType>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
   </PropertyGroup>
