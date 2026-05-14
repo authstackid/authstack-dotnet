@@ -1,6 +1,6 @@
 # Codesense.AuthStack
 
-OAuth integration layer for ASP.NET Core. Pair with @codesense/authstack-ui to get ready-to-use sign-in components for web apps. Supports GitHub, Google, Microsoft, or any OIDC compliant IDP.
+OAuth integration layer for ASP.NET Core. Pair with @codesensedev/authstack-ui to get ready-to-use sign-in components for web apps. Supports GitHub, Google, and Microsoft.
 
 ## Installation
 
@@ -25,64 +25,85 @@ dotnet add package Codesense.AuthStack
 
 ```csharp
 // Program.cs
-builder.Services.AddAuthStack(options =>
-    {
-        options.JwtSecret = builder.Configuration["AuthStack:JwtSecret"]!;
-        options.RoutePrefix = "/auth";
-    })
-    .WithGoogle(
-        builder.Configuration["AuthStack:Google:ClientId"]!,
-        builder.Configuration["AuthStack:Google:ClientSecret"]!)
-    .WithGitHub(
-        builder.Configuration["AuthStack:GitHub:ClientId"]!,
-        builder.Configuration["AuthStack:GitHub:ClientSecret"]!)
-    .WithInMemory()           // swap for .WithDynamo() in production
-    .WithHooks<AppAuthHooks>();
+builder.Services.AddAuthStack(builder.Configuration)
+    .AddInMemoryStores()           // swap for .AddDynamoStores() in production
+    .WithHooks<AppAuthHooks>();    // optional — omit if you have no lifecycle hooks
 
 var app = builder.Build();
-app.MapAuthStackEndpoints();
+app.MapOAuthRoutes("api/v1/auth");
 ```
 
-**`JwtSecret` must be at least 32 characters.** Use a cryptographically random value — the validator rejects shorter values at startup with an explicit error.
+## Configuration
 
-## Providers
+All settings live under the `AuthStack` section in `appsettings.json`:
 
-### Built-in providers
-
-```csharp
-.WithGoogle(clientId, clientSecret)
-.WithMicrosoft(clientId, clientSecret, tenant)  // tenant: "common", "organizations", or a specific tenant ID
-.WithGitHub(clientId, clientSecret)
+```json
+{
+  "AuthStack": {
+    "JwtSecret":       "a-random-string-at-least-32-chars",
+    "JwtIssuer":       "https://your-api.example.com",
+    "FrontendUrl":     "https://your-app.example.com",
+    "Google": {
+      "ClientId":      "...",
+      "ClientSecret":  "..."
+    },
+    "GitHub": {
+      "ClientId":      "...",
+      "ClientSecret":  "..."
+    },
+    "Microsoft": {
+      "ClientId":      "...",
+      "ClientSecret":  "...",
+      "Tenant":        "common"
+    }
+  }
+}
 ```
 
-### Generic OIDC
+**Required fields** — startup validation rejects missing or insecure values:
 
-Any OIDC-compliant IdP — Okta, Keycloak, FusionAuth, etc.:
+| Field | Requirement |
+|-------|-------------|
+| `JwtSecret` | At least 32 characters — use a cryptographically random value |
+| `JwtIssuer` | Must not be empty |
+| `FrontendUrl` or `CallbackBaseUrl` | At least one must be set — prevents open-redirect via a spoofed `Host` header |
 
-```csharp
-.WithOidc("okta", clientId, clientSecret, issuer)
-.WithOidc("keycloak", clientId, clientSecret, issuer)
-```
+**Optional fields:**
 
-The first argument becomes the provider name used in login URLs (`?provider=okta`) and in hook callbacks.
+| Field | Default | Description |
+|-------|---------|-------------|
+| `JwtAudience` | _(empty)_ | JWT audience claim |
+| `AccessTokenMinutes` | `15` | Access token lifetime |
+| `RefreshTokenDays` | `30` | Refresh session lifetime |
+| `RefreshCookieName` | `auth_rt` | Name of the HttpOnly refresh cookie |
+| `UseAccessTokenCookie` | `false` | Issue access token as HttpOnly cookie instead of response body |
+| `AccessTokenCookieName` | `auth_at` | Name of the HttpOnly access-token cookie when `UseAccessTokenCookie` is true |
+| `UseHashCallback` | `false` | Use `/#/auth/callback?nonce=` for hash-routed SPAs |
+| `CallbackBaseUrl` | _(empty)_ | Base URL for building the OAuth callback URI (e.g. `https://api.example.com`) |
+| `FrontendUrl` | _(empty)_ | Frontend origin to redirect to after OAuth (defaults to `CallbackBaseUrl`) |
+| `Flows` | `Web` | Which flows to enable: `Web`, `Extension`, or `Web,Extension` |
+
+Provider sections without a `ClientId` are silently skipped.
 
 ## Storage
 
 ### In-memory (development and testing)
 
 ```csharp
-.WithInMemory()
+.AddInMemoryStores()
 ```
 
 State is not persisted across restarts. Not suitable for production.
 
 ### DynamoDB (production)
 
+Register an `IAmazonDynamoDB` client first (e.g. via `AWSSDK.Extensions.NETCore.Setup`), then:
+
 ```csharp
-.WithDynamo(tablePrefix: "myapp")
+.AddDynamoStores(opt => opt.TablePrefix = "myapp-")
 ```
 
-Creates three tables: `{prefix}_identities`, `{prefix}_sessions`, `{prefix}_states`. AWS credentials are resolved via the standard SDK credential chain (instance profile, environment variables, etc.).
+The prefix is prepended to every table name: `myapp-users`, `myapp-sessions`, `myapp-states`. AWS credentials are resolved via the standard SDK credential chain (instance profile, environment variables, etc.).
 
 ### Custom storage
 
@@ -98,24 +119,21 @@ Register them directly in DI — they take precedence over built-in implementati
 
 ## Hooks
 
-Implement `IAuthStackHooks` to run logic after sign-in and sign-out:
-
 ```csharp
 public class AppAuthHooks : IAuthStackHooks
 {
-    public async Task<AuthStackResult> OnSignedInAsync(
-        AuthStackIdentity identity, string provider, bool isNew)
+    public async Task<AuthStackResult> OnSignedInAsync(AuthStackIdentity identity, string provider, bool isNew)
     {
         if (isNew)
         {
             // provision app-specific records for new users
         }
 
-        return AuthStackResult.Redirect("/dashboard");
-        // or: return AuthStackResult.Default() to use the component's redirect attribute
+        // return AuthStackResult.Redirect("/onboarding") to override the post-sign-in destination
+        return AuthStackResult.Default();
     }
 
-    public Task OnSignedOutAsync(string identityId, string provider)
+    public Task OnSignedOutAsync(string userId, string provider)
     {
         // clean up app-specific session state
         return Task.CompletedTask;
@@ -123,32 +141,39 @@ public class AppAuthHooks : IAuthStackHooks
 }
 ```
 
-`AuthStackResult.Redirect(url)` sets `redirectUrl` in the token response — `authstack-ui` follows it automatically.
+Register the hooks class during setup:
 
-The `isNew` flag is `true` on first sign-in after registration, letting you provision app records without coupling that logic to AuthStack internals.
+```csharp
+builder.Services.AddAuthStack(builder.Configuration)
+    .AddInMemoryStores()
+    .WithHooks<AppAuthHooks>();
+```
+
+`isNew` is `true` on the first sign-in after registration, letting you provision app records without coupling that logic to AuthStack internals.
 
 ## Endpoints
 
-All endpoints are mounted under the configured `RoutePrefix`.
+All endpoints are mounted under the prefix passed to `MapOAuthRoutes`.
 
 | Method | Path | Description |
 |--------|------|-------------|
-| GET | `{prefix}/oauth/login?provider=` | Redirect to OAuth provider |
-| GET | `{prefix}/oauth/callback` | OAuth callback — issues tokens or redirects to registration |
+| GET | `{prefix}/login?provider=` | Redirect to OAuth provider |
+| GET | `{prefix}/callback` | OAuth callback — issues nonce or redirects to registration |
 | GET | `{prefix}/exchange?state=` | Exchange nonce for tokens |
 | POST | `{prefix}/register` | Confirm opt-in registration |
-| POST | `{prefix}/refresh` | Rotate refresh token |
+| POST | `{prefix}/refresh` | Rotate refresh session |
 | POST | `{prefix}/logout` | Revoke session |
+| GET | `{prefix}/ext-connect?provider=&state=` | Extension flow only — initiate OAuth for a browser extension |
 
 ### Exchange response
 
-`/exchange` returns a `status` field indicating the outcome:
+`/exchange` returns a `status` field:
 
 | Status | Meaning |
 |--------|---------|
-| `ok` | Authenticated — tokens included |
+| `ok` | Authenticated — access token in response body (or `{ accessTokenInCookie: true }` if `UseAccessTokenCookie` is true) |
 | `registration_required` | New user — redirect to registration UI |
-| `pending` | OAuth not yet complete — poll again |
+| `pending` | Extension flow OAuth not yet complete — poll again |
 
 ### Error shape
 
@@ -158,52 +183,32 @@ All endpoints return a consistent error body:
 { "error": "token_expired", "message": "The token has expired." }
 ```
 
-Error codes: `token_expired`, `token_invalid`, `token_already_used`, `session_revoked`, `registration_pending`, `rate_limited`.
-
 ## Identity model
 
 AuthStack stores three record types in its own namespaced tables — no collision with your schema:
 
 | Type | Fields |
 |------|--------|
-| `AuthStackIdentity` | `IdentityId`, `Email`, `CreatedAt`, `LastLoginAt` |
-| `AuthStackSession` | `IdentityId`, `Provider`, `CreatedAt`, `Ttl` |
+| `AuthStackIdentity` | `UserId`, `Email`, `DisplayName`, `Providers`, `CreatedAt`, `LastLoginAt` |
+| `AuthStackSession` | `UserId`, `Provider`, `RefreshToken`, `ExpiresAt` |
 | `AuthStackState` | transient OAuth/registration bridge, TTL-enforced |
 
 Email is canonical — the same email authenticated via Google and GitHub resolves to the same `AuthStackIdentity`.
 
 ## Opt-in registration
 
-AuthStack does not auto-create identity records on first sign-in. New users are redirected to a registration step:
+AuthStack does not auto-create identity records on first sign-in. New users go through a registration step:
 
 1. User completes OAuth — AuthStack verifies the email
 2. New user → state stored, frontend redirected to registration UI
-3. User confirms → `POST /register` creates the identity and issues tokens
+3. User confirms their display name → `POST /register` creates the identity and issues tokens
 4. `OnSignedInAsync` fires with `isNew: true`
 
-## Refresh token cookies
+## Access token as cookie
 
-To issue the refresh token as an HttpOnly cookie instead of a response body field:
+Set `UseAccessTokenCookie: true` to issue the access token as an HttpOnly cookie instead of a response body field. The response body becomes `{ "accessTokenInCookie": true }`. Configure the frontend accordingly — there is no auto-detection.
 
-```csharp
-builder.Services.AddAuthStack(options =>
-{
-    options.UseRefreshCookies = true;
-    // ...
-})
-```
-
-Cookie attributes set by AuthStack: `HttpOnly; Secure; SameSite=Lax; Path={prefix}/refresh`. The frontend must be configured with `cookieRefresh: true` to match.
-
-## Attribution header
-
-Every auth endpoint response includes:
-
-```
-X-AuthStack: unregistered | ok | expired
-```
-
-`ok` confirms a valid license key is active. `unregistered` and `expired` trigger attribution UI in `authstack-ui` components. The `Access-Control-Expose-Headers` header is set automatically so browser clients can read it.
+Cookie attributes: `HttpOnly; Secure; SameSite=Lax; Path=/`.
 
 ## License
 
