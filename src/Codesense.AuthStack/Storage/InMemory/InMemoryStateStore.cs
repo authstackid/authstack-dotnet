@@ -40,12 +40,23 @@ public class InMemoryStateStore : IAuthStackStateStore
         return Task.FromResult<AuthStackState?>(state);
     }
 
-    public Task CompleteAsync(string stateToken, string userId, string refreshToken)
+    public Task PendAsync(string stateToken, string email, string? displayName, string provider)
+    {
+        if (_states.TryGetValue(stateToken, out var state))
+        {
+            state.Email = email;
+            state.DisplayName = displayName;
+            state.Provider = provider;
+        }
+        return Task.CompletedTask;
+    }
+
+    public Task CompleteAsync(string stateToken, string userId, string sessionId)
     {
         if (_states.TryGetValue(stateToken, out var state))
         {
             state.UserId = userId;
-            state.RefreshToken = refreshToken;
+            state.SessionId = sessionId;
         }
         return Task.CompletedTask;
     }

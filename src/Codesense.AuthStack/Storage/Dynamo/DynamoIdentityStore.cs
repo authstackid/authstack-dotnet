@@ -24,28 +24,17 @@ internal class DynamoIdentityStore(DynamoAuthDb db) : IAuthStackIdentityStore
     public Task SaveAsync(AuthStackIdentity AuthStackIdentity) =>
         db.SaveAsync(ToEntity(AuthStackIdentity));
     
-    public async Task<(AuthStackIdentity AuthStackIdentity, bool isNew)> GetOrCreateAsync(string email, Func<AuthStackIdentity> factory)
+    public async Task<AuthStackIdentity> CreateAsync(AuthStackIdentity identity)
     {
-        var normalizedEmail = email.ToLowerInvariant();
+        var normalizedEmail = identity.Email.ToLowerInvariant();
 
-        // SHA-256 hash of the email is used as part of the sentinel partition key.
-        // We deliberately avoid putting the raw email in the key because DynamoDB partition
-        // key values appear in plaintext in CloudTrail logs and DynamoDB Streams — hashing
-        // ensures no PII is exposed in those audit trails.
+        // SHA-256 hash of the email guards the sentinel partition key against PII exposure
+        // in CloudTrail logs and DynamoDB Streams. See the sentinel comment block below.
         var emailHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(normalizedEmail))).ToLowerInvariant();
 
-        // "uhash#" is a synthetic partition key prefix used to reserve an email address
-        // atomically within the users table itself — no separate table is required.
-        //
-        // How it works:
-        //   1. TransactWriteItems atomically writes this sentinel + the real AuthStackIdentity record.
-        //   2. The ConditionExpression "attribute_not_exists(userId)" on the sentinel ensures
-        //      only the first concurrent request succeeds; all others get TransactionCanceledException.
-        //   3. Because sentinels have no 'email' attribute they are invisible to GetByEmailAsync
-        //      (which queries the email GSI) and are never returned by GetAsync (callers only
-        //      ever pass real UUID keys, which never start with "uhash#").
+        // "uhash#" sentinel reserves the email atomically within the users table.
+        // TransactWriteItems with attribute_not_exists ensures only one concurrent registration wins.
         var sentinelKey = "uhash#" + emailHash;
-        var newUser = factory();
         var usersTable = db.TablePrefix + "users";
 
         try
@@ -62,7 +51,7 @@ internal class DynamoIdentityStore(DynamoAuthDb db) : IAuthStackIdentityStore
                             Item = new Dictionary<string, AttributeValue>
                             {
                                 ["userId"] = new AttributeValue { S = sentinelKey },
-                                ["ownerId"] = new AttributeValue { S = newUser.UserId }
+                                ["ownerId"] = new AttributeValue { S = identity.UserId }
                             },
                             ConditionExpression = "attribute_not_exists(userId)"
                         }
@@ -72,38 +61,18 @@ internal class DynamoIdentityStore(DynamoAuthDb db) : IAuthStackIdentityStore
                         Put = new Put
                         {
                             TableName = usersTable,
-                            Item = UserToAttributeMap(newUser),
+                            Item = UserToAttributeMap(identity),
                             ConditionExpression = "attribute_not_exists(userId)"
                         }
                     }
                 ]
             });
 
-            return (newUser, true);
+            return identity;
         }
         catch (TransactionCanceledException)
         {
-            // Email already registered. Read the sentinel to find the winning userId.
-            var sentinelResponse = await db.RawClient.GetItemAsync(new GetItemRequest
-            {
-                TableName = usersTable,
-                Key = new Dictionary<string, AttributeValue>
-                {
-                    ["userId"] = new AttributeValue { S = sentinelKey }
-                }
-            });
-
-            if (sentinelResponse.Item.TryGetValue("ownerId", out var ownerAttr))
-            {
-                var existing = await GetAsync(ownerAttr.S);
-                if (existing is not null)
-                    return (existing, false);
-            }
-
-            // Sentinel missing or stale — fall back to GSI query.
-            var byEmail = await GetByEmailAsync(normalizedEmail);
-            return (byEmail ?? throw new InvalidOperationException(
-                $"Email '{normalizedEmail}' is reserved but no AuthStackIdentity record was found."), false);
+            throw new InvalidOperationException($"An identity with email '{normalizedEmail}' already exists.");
         }
     }
 

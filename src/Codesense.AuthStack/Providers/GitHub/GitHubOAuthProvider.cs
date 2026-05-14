@@ -21,7 +21,7 @@ public class GitHubOAuthProvider(IHttpClientFactory http, IOptions<AuthStackOpti
         [
             KeyValuePair.Create<string, string?>("client_id", _clientId),
             KeyValuePair.Create<string, string?>("redirect_uri", redirectUri),
-            KeyValuePair.Create<string, string?>("scope", "AuthStackIdentity:email"),
+            KeyValuePair.Create<string, string?>("scope", "user:email"),
             KeyValuePair.Create<string, string?>("state", state)
         ]);
         return "https://github.com/login/oauth/authorize" + query;
@@ -48,7 +48,7 @@ public class GitHubOAuthProvider(IHttpClientFactory http, IOptions<AuthStackOpti
         var accessToken = tokenJson.GetProperty("access_token").GetString()
             ?? throw new InvalidOperationException("GitHub token response missing access_token.");
 
-        using var profileRequest = new HttpRequestMessage(HttpMethod.Get, "https://api.github.com/AuthStackIdentity");
+        using var profileRequest = new HttpRequestMessage(HttpMethod.Get, "https://api.github.com/user");
         profileRequest.Headers.Authorization = new("token", accessToken);
         profileRequest.Headers.UserAgent.ParseAdd("Codesense.AuthStack/1.0");
 
@@ -67,7 +67,7 @@ public class GitHubOAuthProvider(IHttpClientFactory http, IOptions<AuthStackOpti
         if (string.IsNullOrEmpty(email))
         {
             using var emailsRequest = new HttpRequestMessage(
-                HttpMethod.Get, "https://api.github.com/AuthStackIdentity/emails");
+                HttpMethod.Get, "https://api.github.com/user/emails");
             emailsRequest.Headers.Authorization = new("token", accessToken);
             emailsRequest.Headers.UserAgent.ParseAdd("Codesense.AuthStack/1.0");
 

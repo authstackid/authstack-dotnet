@@ -8,6 +8,10 @@ public interface IAuthStackStateStore
 {
     Task CreateAsync(string stateToken);
     Task<AuthStackState?> GetAsync(string stateToken);
-    Task CompleteAsync(string stateToken, string userId, string refreshToken);
+    /// <summary>Marks a state as pending registration for a new user. Sets Email, DisplayName, and Provider
+    /// without setting UserId or RefreshToken — the state remains until /register completes it.</summary>
+    Task PendAsync(string stateToken, string email, string? displayName, string provider);
+    /// <param name="sessionId">Opaque session ID to place in the cookie — not the refresh token.</param>
+    Task CompleteAsync(string stateToken, string userId, string sessionId);
     Task DeleteAsync(string stateToken);
 }

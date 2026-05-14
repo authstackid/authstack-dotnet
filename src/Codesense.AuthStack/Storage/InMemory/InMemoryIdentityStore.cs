@@ -21,22 +21,12 @@ public class InMemoryIdentityStore : IAuthStackIdentityStore
         return Task.CompletedTask;
     }
 
-    public Task<(AuthStackIdentity AuthStackIdentity, bool isNew)> GetOrCreateAsync(string email, Func<AuthStackIdentity> factory)
+    public Task<AuthStackIdentity> CreateAsync(AuthStackIdentity identity)
     {
-        var normalizedEmail = email.ToLowerInvariant();
-        var isNew = false;
-        
-        var AuthStackIdentity = _byEmail.AddOrUpdate(
-            normalizedEmail,
-            _ => {
-                var newUser = factory();
-                _byId[newUser.UserId] = newUser;
-                isNew = true;
-                return newUser;
-            },
-            (_, existing) => existing
-        );
-        
-        return Task.FromResult((AuthStackIdentity, isNew));
+        var normalizedEmail = identity.Email.ToLowerInvariant();
+        if (!_byEmail.TryAdd(normalizedEmail, identity))
+            throw new InvalidOperationException($"An identity with email '{normalizedEmail}' already exists.");
+        _byId[identity.UserId] = identity;
+        return Task.FromResult(identity);
     }
 }

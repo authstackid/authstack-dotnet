@@ -9,19 +9,18 @@ namespace Codesense.AuthStack.Tests.Endpoints;
 
 public class RefreshEndpointTests
 {
-    private static async Task<string> SignInAsync(TestWebApp web)
+    private static async Task SignInAsync(TestWebApp web)
     {
         using var scope = web.GetServiceScope();
         var authService = scope.ServiceProvider.GetRequiredService<IAuthService>();
         var state = authService.CreateStateToken("test");
 
-        // Step 1: Call callback to get nonce
-        var response = await web.Client.GetAsync(
+        // Step 1: callback → get nonce
+        var callbackResponse = await web.Client.GetAsync(
             $"/api/v1/auth/callback?code=any&state={Uri.EscapeDataString(state)}",
             HttpCompletionOption.ResponseHeadersRead);
 
-        var location = response.Headers.Location!.ToString();
-        // Extract nonce from URL fragment: http://localhost:5173/#/auth/callback?nonce=abc
+        var location = callbackResponse.Headers.Location!.ToString();
         var hashIdx = location.IndexOf('#');
         var fragment = location[(hashIdx + 1)..];
         var questionMarkIdx = fragment.IndexOf('?');
@@ -29,19 +28,27 @@ public class RefreshEndpointTests
         var qs = System.Web.HttpUtility.ParseQueryString(queryPart);
         var nonce = Uri.UnescapeDataString(qs["nonce"]!);
 
-        // Step 2: Exchange nonce for tokens
+        // Step 2: exchange nonce — new users must register first
         var exchangeResponse = await web.Client.GetAsync($"/api/v1/auth/exchange?state={Uri.EscapeDataString(nonce)}");
         exchangeResponse.EnsureSuccessStatusCode();
-        var tokenJson = await exchangeResponse.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
-        return tokenJson.GetProperty("refreshToken").GetString()!;
+        var tokenJson = await exchangeResponse.Content.ReadFromJsonAsync<JsonElement>();
+        var status = tokenJson.GetProperty("status").GetString();
+
+        if (status == "registration_required")
+        {
+            var registerResponse = await web.Client.PostAsJsonAsync("/api/v1/auth/register",
+                new { state = nonce, displayName = "Test User" });
+            registerResponse.EnsureSuccessStatusCode();
+            // refresh token is set as an HttpOnly cookie; the CookieHandler stores it automatically
+        }
     }
 
     [Fact]
     public async Task Refresh_InvalidToken_ReturnsUnauthorized()
     {
         await using var web = await TestWebApp.CreateAsync();
-        var response = await web.Client.PostAsJsonAsync("/api/v1/auth/refresh",
-            new { refreshToken = "invalid" });
+        // No cookie set — endpoint returns 401
+        var response = await web.Client.PostAsync("/api/v1/auth/refresh", null);
 
         Assert.Equal(System.Net.HttpStatusCode.Unauthorized, response.StatusCode);
     }
@@ -50,29 +57,30 @@ public class RefreshEndpointTests
     public async Task Refresh_ValidToken_ReturnsNewTokens()
     {
         await using var web = await TestWebApp.CreateAsync();
-        var refreshToken = await SignInAsync(web);
+        await SignInAsync(web);
 
-        var response = await web.Client.PostAsJsonAsync("/api/v1/auth/refresh",
-            new { refreshToken });
+        var response = await web.Client.PostAsync("/api/v1/auth/refresh", null);
 
         Assert.Equal(System.Net.HttpStatusCode.OK, response.StatusCode);
         var json = await response.Content.ReadFromJsonAsync<JsonElement>();
         Assert.NotEmpty(json.GetProperty("accessToken").GetString()!);
-        Assert.NotEmpty(json.GetProperty("refreshToken").GetString()!);
     }
 
     [Fact]
     public async Task Refresh_ValidToken_OldTokenIsInvalidated()
     {
         await using var web = await TestWebApp.CreateAsync();
-        var refreshToken = await SignInAsync(web);
+        await SignInAsync(web);
+        var oldToken = web.GetRefreshToken()!;
 
-        // First refresh — succeeds
-        await web.Client.PostAsJsonAsync("/api/v1/auth/refresh", new { refreshToken });
+        // First refresh — rotates to a new token
+        await web.Client.PostAsync("/api/v1/auth/refresh", null);
+
+        // Restore old token to simulate reuse attempt
+        web.SetRefreshToken(oldToken);
 
         // Second refresh with same token — should fail (token rotated)
-        var response2 = await web.Client.PostAsJsonAsync("/api/v1/auth/refresh",
-            new { refreshToken });
+        var response2 = await web.Client.PostAsync("/api/v1/auth/refresh", null);
 
         Assert.Equal(System.Net.HttpStatusCode.Unauthorized, response2.StatusCode);
     }
@@ -82,17 +90,18 @@ public class RefreshEndpointTests
     {
         await using var web = await TestWebApp.CreateAsync();
 
-        // Create a AuthStackSession, then delete it to simulate expiry / revocation
+        // Create a session, then delete it to simulate expiry / revocation
         using var scope = web.GetServiceScope();
         var sessions = scope.ServiceProvider.GetRequiredService<IAuthStackSessionStore>();
         var authService = scope.ServiceProvider.GetRequiredService<IAuthService>();
 
-        var token = authService.CreateRefreshToken();
-        await sessions.CreateAsync("AuthStackIdentity-1", token, "test");
-        await sessions.DeleteAsync(token);
+        var sessionId = authService.CreateRefreshToken();
+        var refreshToken = authService.CreateRefreshToken();
+        await sessions.CreateAsync("user-1", sessionId, refreshToken, "test");
+        await sessions.DeleteAsync(sessionId);
 
-        var response = await web.Client.PostAsJsonAsync("/api/v1/auth/refresh",
-            new { refreshToken = token });
+        web.SetRefreshToken(sessionId);
+        var response = await web.Client.PostAsync("/api/v1/auth/refresh", null);
 
         Assert.Equal(System.Net.HttpStatusCode.Unauthorized, response.StatusCode);
     }
@@ -101,34 +110,25 @@ public class RefreshEndpointTests
     public async Task Refresh_UsesSlidingExpiry_NotAbsolute()
     {
         await using var web = await TestWebApp.CreateAsync();
-        var refreshToken = await SignInAsync(web);
+        await SignInAsync(web);
 
-        // First refresh — succeeds
-        var response1 = await web.Client.PostAsJsonAsync("/api/v1/auth/refresh",
-            new { refreshToken });
+        // First refresh — succeeds; cookie rotated to new token
+        var response1 = await web.Client.PostAsync("/api/v1/auth/refresh", null);
         Assert.Equal(System.Net.HttpStatusCode.OK, response1.StatusCode);
+        var newToken1 = web.GetRefreshToken()!;
 
-        var json1 = await response1.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
-        var newToken1 = json1.GetProperty("refreshToken").GetString()!;
+        // The refresh endpoint creates a new session with a fresh expiry window (sliding expiry).
 
-        // The refresh endpoint creates a new AuthStackSession with a fresh expiry window.
-        // This is sliding expiry: repeated refreshes extend the lifetime indefinitely.
-        // (As opposed to absolute expiry where there's a maximum lifetime from first login.)
-
-        // Second refresh with the new token — succeeds (sliding window extended)
-        var response2 = await web.Client.PostAsJsonAsync("/api/v1/auth/refresh",
-            new { refreshToken = newToken1 });
+        // Second refresh — succeeds; sliding window extended
+        var response2 = await web.Client.PostAsync("/api/v1/auth/refresh", null);
         Assert.Equal(System.Net.HttpStatusCode.OK, response2.StatusCode);
+        var newToken2 = web.GetRefreshToken()!;
 
-        var json2 = await response2.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
-        var newToken2 = json2.GetProperty("refreshToken").GetString()!;
-
-        // Verify the tokens are different (not reused)
+        // Tokens are different on each rotation
         Assert.NotEqual(newToken1, newToken2);
 
-        // Third refresh — also succeeds (sliding window extended again)
-        var response3 = await web.Client.PostAsJsonAsync("/api/v1/auth/refresh",
-            new { refreshToken = newToken2 });
+        // Third refresh — also succeeds
+        var response3 = await web.Client.PostAsync("/api/v1/auth/refresh", null);
         Assert.Equal(System.Net.HttpStatusCode.OK, response3.StatusCode);
     }
 
@@ -141,33 +141,33 @@ public class RefreshEndpointTests
         var sessions = scope.ServiceProvider.GetRequiredService<IAuthStackSessionStore>();
         var authService = scope.ServiceProvider.GetRequiredService<IAuthService>();
 
-        // Create a AuthStackSession for a AuthStackIdentity ID that doesn't exist (simulating AuthStackIdentity was deleted)
-        var userId = "AuthStackIdentity-that-doesnt-exist";
+        // Create a session for a user ID that doesn't exist (simulating user was deleted)
+        var sessionId = authService.CreateRefreshToken();
         var refreshToken = authService.CreateRefreshToken();
-        await sessions.CreateAsync(userId, refreshToken, "test");
+        await sessions.CreateAsync("user-that-doesnt-exist", sessionId, refreshToken, "test");
 
-        // Refresh with a AuthStackSession for a missing AuthStackIdentity should return 401
-        var response = await web.Client.PostAsJsonAsync("/api/v1/auth/refresh",
-            new { refreshToken });
+        web.SetRefreshToken(sessionId);
+        var response = await web.Client.PostAsync("/api/v1/auth/refresh", null);
 
         Assert.Equal(System.Net.HttpStatusCode.Unauthorized, response.StatusCode);
     }
 
     [Fact]
-
     public async Task Refresh_WebFlowNonceDoubleExchange_ReturnsNotFound()
     {
         await using var web = await TestWebApp.CreateAsync();
-        var refreshToken = await SignInAsync(web);
+        await SignInAsync(web);
+        var oldToken = web.GetRefreshToken()!;
 
-        // First refresh succeeds
-        var response1 = await web.Client.PostAsJsonAsync("/api/v1/auth/refresh",
-            new { refreshToken });
+        // First refresh succeeds; cookie rotated
+        var response1 = await web.Client.PostAsync("/api/v1/auth/refresh", null);
         Assert.Equal(System.Net.HttpStatusCode.OK, response1.StatusCode);
 
-        // Second refresh with same token should fail (token was rotated)
-        var response2 = await web.Client.PostAsJsonAsync("/api/v1/auth/refresh",
-            new { refreshToken });
+        // Restore old token to simulate a replay attempt
+        web.SetRefreshToken(oldToken);
+
+        // Second refresh with old token should fail (token was rotated)
+        var response2 = await web.Client.PostAsync("/api/v1/auth/refresh", null);
         Assert.Equal(System.Net.HttpStatusCode.Unauthorized, response2.StatusCode);
     }
 }

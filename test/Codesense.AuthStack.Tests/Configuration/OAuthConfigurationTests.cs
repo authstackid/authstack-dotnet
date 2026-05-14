@@ -1,4 +1,5 @@
-﻿using Codesense.AuthStack.Configuration;
+﻿using System.Net.Http.Json;
+using Codesense.AuthStack.Configuration;
 using Codesense.AuthStack.Endpoints;
 using Codesense.AuthStack.Extensions;
 using Codesense.AuthStack.Hooks;
@@ -98,9 +99,16 @@ public class OAuthConfigurationTests
         var authService = scope.ServiceProvider.GetRequiredService<IAuthService>();
         var state = authService.CreateStateToken("test");
 
-        await client.GetAsync(
+        var callbackResponse = await client.GetAsync(
             $"/api/v1/auth/callback?code=any&state={Uri.EscapeDataString(state)}",
             HttpCompletionOption.ResponseHeadersRead);
+
+        // Extract nonce and complete registration so the hook fires
+        var location = callbackResponse.Headers.Location!.ToString();
+        var nonce = Uri.UnescapeDataString(
+            System.Web.HttpUtility.ParseQueryString(new Uri(location).Query)["nonce"]!);
+        await client.PostAsJsonAsync("/api/v1/auth/register",
+            new { state = nonce, displayName = "Test User" });
 
         // Verify the custom hooks were called
         Assert.Single(hooks.SignInCalls);

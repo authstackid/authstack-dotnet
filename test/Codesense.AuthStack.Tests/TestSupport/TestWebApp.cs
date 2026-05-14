@@ -15,6 +15,7 @@ namespace Codesense.AuthStack.Tests.TestSupport;
 public class TestWebApp : IAsyncDisposable
 {
     private readonly WebApplication _app;
+    private readonly CookieHandler _cookieHandler;
 
     public HttpClient Client { get; }
 
@@ -24,10 +25,11 @@ public class TestWebApp : IAsyncDisposable
     /// <summary>Shared provider instance — registered as singleton so tests can configure it.</summary>
     public TestOAuthProvider Provider { get; }
 
-    private TestWebApp(WebApplication app, HttpClient client, TestAuthHooks hooks, TestOAuthProvider provider)
+    private TestWebApp(WebApplication app, HttpClient client, CookieHandler cookieHandler, TestAuthHooks hooks, TestOAuthProvider provider)
     {
         _app = app;
         Client = client;
+        _cookieHandler = cookieHandler;
         Hooks = hooks;
         Provider = provider;
     }
@@ -74,16 +76,62 @@ public class TestWebApp : IAsyncDisposable
         app.MapOAuthRoutes();
         await app.StartAsync();
 
-        var client = app.GetTestClient();
-        return new TestWebApp(app, client, hooks, provider);
+        var cookieHandler = new CookieHandler(app.GetTestServer().CreateHandler());
+        var client = new HttpClient(cookieHandler) { BaseAddress = new Uri("http://localhost") };
+        return new TestWebApp(app, client, cookieHandler, hooks, provider);
     }
 
     public IServiceScope GetServiceScope() => _app.Services.CreateScope();
+
+    /// <summary>Returns the current refresh token value stored in the cookie jar.</summary>
+    public string? GetRefreshToken() => _cookieHandler.GetCookieValue("auth_rt");
+
+    /// <summary>Overrides the refresh token cookie — useful for testing token rotation rejection.</summary>
+    public void SetRefreshToken(string value) => _cookieHandler.SetCookieValue("auth_rt", value);
 
     public async ValueTask DisposeAsync()
     {
         Client.Dispose();
         await _app.StopAsync();
         await _app.DisposeAsync();
+    }
+}
+
+/// <summary>DelegatingHandler that maintains a simple cookie jar for test requests.
+/// Deliberately ignores Secure/Path/Domain restrictions so it works with the http test server.</summary>
+internal sealed class CookieHandler(HttpMessageHandler inner) : DelegatingHandler(inner)
+{
+    private readonly Dictionary<string, string> _jar = new(StringComparer.OrdinalIgnoreCase);
+
+    public string? GetCookieValue(string name) =>
+        _jar.TryGetValue(name, out var v) ? v : null;
+
+    public void SetCookieValue(string name, string value) => _jar[name] = value;
+
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+    {
+        if (_jar.Count > 0)
+            request.Headers.Add("Cookie", string.Join("; ", _jar.Select(kv => $"{kv.Key}={kv.Value}")));
+
+        var response = await base.SendAsync(request, ct);
+
+        if (response.Headers.TryGetValues("Set-Cookie", out var setCookies))
+        {
+            foreach (var header in setCookies)
+            {
+                var first = header.Split(';')[0].Trim();
+                var eq = first.IndexOf('=');
+                if (eq <= 0) continue;
+                var name = first[..eq];
+                var value = first[(eq + 1)..];
+                // max-age=0 means delete
+                if (header.Contains("max-age=0", StringComparison.OrdinalIgnoreCase) || string.IsNullOrEmpty(value))
+                    _jar.Remove(name);
+                else
+                    _jar[name] = value;
+            }
+        }
+
+        return response;
     }
 }

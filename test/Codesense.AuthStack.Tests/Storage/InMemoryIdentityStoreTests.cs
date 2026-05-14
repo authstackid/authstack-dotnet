@@ -64,4 +64,35 @@ public class InMemoryIdentityStoreTests
         var result = await _sut.GetAsync("AuthStackIdentity-1");
         Assert.Equal("Updated", result!.DisplayName);
     }
+
+    [Fact]
+    public async Task CreateAsync_NewUser_ReturnsIdentity()
+    {
+        var identity = MakeUser();
+        var result = await _sut.CreateAsync(identity);
+
+        Assert.Equal(identity.UserId, result.UserId);
+        Assert.Equal(identity.Email, result.Email);
+
+        var byId = await _sut.GetAsync(identity.UserId);
+        Assert.NotNull(byId);
+    }
+
+    [Fact]
+    public async Task CreateAsync_DuplicateEmail_Throws()
+    {
+        await _sut.CreateAsync(MakeUser());
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            _sut.CreateAsync(MakeUser(id: "AuthStackIdentity-2")));
+    }
+
+    [Fact]
+    public async Task CreateAsync_DuplicateEmail_CaseInsensitive_Throws()
+    {
+        await _sut.CreateAsync(MakeUser(email: "Test@Example.COM"));
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            _sut.CreateAsync(MakeUser(id: "AuthStackIdentity-2", email: "test@example.com")));
+    }
 }

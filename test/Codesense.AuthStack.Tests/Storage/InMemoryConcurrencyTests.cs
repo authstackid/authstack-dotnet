@@ -39,17 +39,16 @@ public class InMemoryConcurrencyTests
         var options = Options.Create(new AuthStackOptions { RefreshTokenDays = 30 });
         var store = new InMemorySessionStore(options);
 
-        var tokens = Enumerable.Range(0, 50)
-            .Select(i => $"token-{i}")
-            .ToList();
+        var sessionIds = Enumerable.Range(0, 50).Select(i => $"session-{i}").ToList();
+        var refreshTokens = Enumerable.Range(0, 50).Select(i => $"token-{i}").ToList();
 
         // Concurrent creates
-        var createTasks = tokens.Select(t => 
-            store.CreateAsync($"AuthStackIdentity-{tokens.IndexOf(t)}", t, "google"));
+        var createTasks = sessionIds.Select((sid, i) =>
+            store.CreateAsync($"user-{i}", sid, refreshTokens[i], "google"));
         await Task.WhenAll(createTasks);
 
-        // Concurrent reads
-        var readTasks = tokens.Select(t => store.GetAsync(t));
+        // Concurrent reads by sessionId
+        var readTasks = sessionIds.Select(sid => store.GetAsync(sid));
         var results = await Task.WhenAll(readTasks);
 
         Assert.All(results, r => Assert.NotNull(r));
@@ -70,7 +69,7 @@ public class InMemoryConcurrencyTests
 
         // Concurrent completes
         var completeTasks = states.Select((s, i) =>
-            store.CompleteAsync(s, $"AuthStackIdentity-{i}", $"refresh-{i}"));
+            store.CompleteAsync(s, $"user-{i}", $"session-{i}"));
         await Task.WhenAll(completeTasks);
 
         // Verify all completed
@@ -79,7 +78,7 @@ public class InMemoryConcurrencyTests
             var retrieved = await store.GetAsync(state);
             Assert.NotNull(retrieved);
             Assert.NotNull(retrieved.UserId);
-            Assert.NotNull(retrieved.RefreshToken);
+            Assert.NotNull(retrieved.SessionId);
         }
     }
 

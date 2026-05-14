@@ -11,8 +11,7 @@ using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
-using RefreshRequest = Codesense.AuthStack.Models.RefreshRequest;
-using LogoutRequest = Codesense.AuthStack.Models.LogoutRequest;
+using RegisterRequest = Codesense.AuthStack.Models.RegisterRequest;
 
 namespace Codesense.AuthStack.Endpoints;
 
@@ -81,36 +80,75 @@ public static class AuthEndpoints
                 return Results.Problem(detail: "An upstream error occurred.", statusCode: 502, title: "OAuth exchange failed.");
             }
 
-            var (AuthStackIdentity, isNew) = await UpsertUserAsync(users, userInfo, payload.Provider);
-            await hooks.OnSignedInAsync(AuthStackIdentity, isNew);
-
-            var refreshToken = auth.CreateRefreshToken();
-            await sessions.CreateAsync(AuthStackIdentity.UserId, refreshToken, payload.Provider);
+            var existingIdentity = await users.GetByEmailAsync(userInfo.Email);
 
             var frontendBase = BuildFrontendBase(options.Value, request);
-
             var useHash = options.Value.UseHashCallback;
 
-            // Extension flow: write tokens to AuthStackState, redirect to /ext-connected
+            // Extension flow: auto-create new users (extensions need tokens immediately)
             if (payload.ExtState is not null)
             {
-                await authStates.CompleteAsync(payload.ExtState, AuthStackIdentity.UserId, refreshToken);
-                var extPath = useHash ? $"/#/ext-connected?state=" : $"/ext-connected?state=";
+                AuthStackIdentity extIdentity;
+                bool extIsNew;
+                if (existingIdentity is not null)
+                {
+                    extIdentity = existingIdentity;
+                    extIsNew = false;
+                    if (!extIdentity.Providers.Contains(payload.Provider, StringComparer.OrdinalIgnoreCase))
+                        extIdentity.Providers.Add(payload.Provider);
+                    extIdentity.LastLoginAt = DateTimeOffset.UtcNow.ToString("O");
+                    await users.SaveAsync(extIdentity);
+                }
+                else
+                {
+                    extIdentity = NewIdentity(userInfo, payload.Provider);
+                    try { await users.CreateAsync(extIdentity); extIsNew = true; }
+                    catch (InvalidOperationException)
+                    {
+                        extIdentity = (await users.GetByEmailAsync(userInfo.Email))!;
+                        extIsNew = false;
+                    }
+                }
+
+                await hooks.OnSignedInAsync(extIdentity, extIsNew);
+                var extSessionId = auth.CreateRefreshToken();
+                var extRefreshToken = auth.CreateRefreshToken();
+                await sessions.CreateAsync(extIdentity.UserId, extSessionId, extRefreshToken, payload.Provider);
+                await authStates.CompleteAsync(payload.ExtState, extIdentity.UserId, extSessionId);
+                var extPath = useHash ? "/#/ext-connected?state=" : "/ext-connected?state=";
                 return Results.Redirect($"{frontendBase}{extPath}{Uri.EscapeDataString(payload.ExtState)}");
             }
 
             // Web flow: one-time nonce exchange — tokens are never placed in the browser URL.
-            // The nonce is stored in AuthStackState (10-minute TTL) and consumed by GET /auth/exchange.
             var nonce = auth.CreateRefreshToken();
             await authStates.CreateAsync(nonce);
-            await authStates.CompleteAsync(nonce, AuthStackIdentity.UserId, refreshToken);
+
+            if (existingIdentity is not null)
+            {
+                // Returning user — sign in directly
+                if (!existingIdentity.Providers.Contains(payload.Provider, StringComparer.OrdinalIgnoreCase))
+                    existingIdentity.Providers.Add(payload.Provider);
+                existingIdentity.LastLoginAt = DateTimeOffset.UtcNow.ToString("O");
+                await users.SaveAsync(existingIdentity);
+
+                await hooks.OnSignedInAsync(existingIdentity, isNew: false);
+                var sessionId = auth.CreateRefreshToken();
+                var refreshToken = auth.CreateRefreshToken();
+                await sessions.CreateAsync(existingIdentity.UserId, sessionId, refreshToken, payload.Provider);
+                await authStates.CompleteAsync(nonce, existingIdentity.UserId, sessionId);
+            }
+            else
+            {
+                // New user — store verified OAuth info and wait for registration confirmation
+                await authStates.PendAsync(nonce, userInfo.Email, userInfo.DisplayName, payload.Provider);
+            }
+
             var callbackPath = useHash ? "/#/auth/callback?nonce=" : "/auth/callback?nonce=";
             return Results.Redirect($"{frontendBase}{callbackPath}{Uri.EscapeDataString(nonce)}");
         });
 
         // POST /refresh
         group.MapPost("refresh", async (
-            RefreshRequest body,
             IAuthStackSessionStore sessions,
             IAuthStackIdentityStore users,
             IAuthService auth,
@@ -118,14 +156,12 @@ public static class AuthEndpoints
             HttpContext context) =>
         {
             var opts = options.Value;
-            var incomingToken = opts.UseRefreshCookies
-                ? context.Request.Cookies[opts.RefreshCookieName]
-                : body.RefreshToken;
+            var incomingSessionId = context.Request.Cookies[opts.RefreshCookieName];
 
-            if (string.IsNullOrEmpty(incomingToken))
+            if (string.IsNullOrEmpty(incomingSessionId))
                 return Results.Unauthorized();
 
-            var AuthStackSession = await sessions.GetAsync(incomingToken);
+            var AuthStackSession = await sessions.GetAsync(incomingSessionId);
             if (AuthStackSession is null)
                 return Results.Unauthorized();
 
@@ -133,7 +169,7 @@ public static class AuthEndpoints
             // to ensure immediate revocation. InMemory store is redundant but harmless.
             if (!DateTimeOffset.TryParse(AuthStackSession.ExpiresAt, out var expiresAt) || expiresAt < DateTimeOffset.UtcNow)
             {
-                await sessions.DeleteAsync(incomingToken);
+                await sessions.DeleteAsync(incomingSessionId);
                 return Results.Unauthorized();
             }
 
@@ -141,31 +177,25 @@ public static class AuthEndpoints
             if (AuthStackIdentity is null)
                 return Results.Unauthorized();
 
-            // Note: Refresh token rotation uses a sliding expiry window (not absolute).
-            // When a token is refreshed, a new AuthStackSession is created with a fresh expiry time.
-            // This means repeatedly calling /refresh effectively extends the AuthStackSession lifetime indefinitely.
-            // If absolute expiry is desired, the consuming application should apply its own time limit
-            // (e.g., force full re-authentication after N days regardless of refresh activity).
-            await sessions.DeleteAsync(incomingToken);
+            // Rotate: delete old session, create new one with fresh sessionId and refreshToken.
+            // Sliding expiry: repeated refreshes extend the session lifetime indefinitely.
+            await sessions.DeleteAsync(incomingSessionId);
+            var newSessionId = auth.CreateRefreshToken();
             var newRefreshToken = auth.CreateRefreshToken();
-            await sessions.CreateAsync(AuthStackIdentity.UserId, newRefreshToken, AuthStackSession.Provider);
+            await sessions.CreateAsync(AuthStackIdentity.UserId, newSessionId, newRefreshToken, AuthStackSession.Provider);
 
-            if (opts.UseRefreshCookies)
+            AppendRefreshCookie(context, opts, newSessionId, prefix);
+            var refreshedAccessToken = auth.IssueAccessToken(AuthStackIdentity);
+            if (opts.UseAccessTokenCookie)
             {
-                AppendRefreshCookie(context, opts, newRefreshToken, prefix);
-                return Results.Ok(new { accessToken = auth.IssueAccessToken(AuthStackIdentity) });
+                AppendAccessTokenCookie(context, opts, refreshedAccessToken);
+                return Results.Ok(new { accessTokenInCookie = true });
             }
-
-            return Results.Ok(new
-            {
-                accessToken = auth.IssueAccessToken(AuthStackIdentity),
-                refreshToken = newRefreshToken
-            });
+            return Results.Ok(new { accessToken = refreshedAccessToken });
         });
 
         // POST /logout
         group.MapPost("logout", async (
-            LogoutRequest body,
             IAuthStackSessionStore sessions,
             IEnumerable<IAuthStackOAuthProvider> providers,
             IAuthStackHooks hooks,
@@ -173,44 +203,36 @@ public static class AuthEndpoints
             HttpContext context) =>
         {
             var opts = options.Value;
-            var incomingToken = opts.UseRefreshCookies
-                ? context.Request.Cookies[opts.RefreshCookieName]
-                : body.RefreshToken;
+            var incomingSessionId = context.Request.Cookies[opts.RefreshCookieName];
 
-            if (!opts.UseRefreshCookies && string.IsNullOrWhiteSpace(incomingToken))
-                return Results.BadRequest(new { message = "refreshToken is required." });
-
-            var AuthStackSession = incomingToken is not null
-                ? await sessions.GetAsync(incomingToken)
+            var AuthStackSession = incomingSessionId is not null
+                ? await sessions.GetAsync(incomingSessionId)
                 : null;
 
             if (AuthStackSession is not null)
             {
-                // Attempt to revoke the token with the OAuth provider
+                // Revoke the server-side refresh token with the OAuth provider (not the cookie session ID)
                 var provider = GetProvider(providers, AuthStackSession.Provider);
                 if (provider is not null)
                 {
                     try
                     {
-                        await provider.RevokeTokenAsync(incomingToken!);
+                        await provider.RevokeTokenAsync(AuthStackSession.RefreshToken);
                     }
                     catch
                     {
                         // Provider revocation failures should not prevent logout
-                        // The token is still revoked in our AuthStackSession store
+                        // The session is still deleted from our store
                     }
                 }
 
-                // Call the logout hook for app-specific cleanup
                 await hooks.OnSignedOutAsync(AuthStackSession.UserId, AuthStackSession.Provider);
+                await sessions.DeleteAsync(incomingSessionId!);
             }
 
-            if (incomingToken is not null)
-                await sessions.DeleteAsync(incomingToken);
-
-            if (opts.UseRefreshCookies)
-                DeleteRefreshCookie(context, opts, prefix);
-
+            DeleteRefreshCookie(context, opts, prefix);
+            if (opts.UseAccessTokenCookie)
+                DeleteAccessTokenCookie(context, opts);
             return Results.NoContent();
         });
 
@@ -258,32 +280,117 @@ public static class AuthEndpoints
             // Used by both flows:
             // - Web flow: client exchanges the nonce for tokens (one-time)
             // - Extension flow: extension polls continuously until OAuth completes
-            var AuthStackState = await authStates.GetAsync(state);
-            if (AuthStackState is null)
-                return Results.NotFound(new { message = "State token not found or expired." });
+            var authState = await authStates.GetAsync(state);
+            if (authState is null)
+                return Results.NotFound(new { error = "token_invalid", message = "State token not found or expired." });
 
-            if (AuthStackState.UserId is null || AuthStackState.RefreshToken is null)
-                return Results.Accepted(value: new { message = "Pending — OAuth not yet complete." });
+            // Pending registration — new user has authenticated but not yet confirmed their account
+            if (authState.Email is not null && authState.UserId is null)
+                return Results.Ok(new { status = "registration_required", email = authState.Email, displayName = authState.DisplayName });
 
-            var AuthStackIdentity = await users.GetAsync(AuthStackState.UserId);
-            if (AuthStackIdentity is null)
-                return Results.Problem(statusCode: 500, title: "AuthStackIdentity not found after OAuth.");
+            // Extension flow polling — OAuth not yet complete
+            if (authState.UserId is null || authState.SessionId is null)
+                return Results.Ok(new { status = "pending" });
 
-            var accessToken = auth.IssueAccessToken(AuthStackIdentity);
-            var refreshToken = AuthStackState.RefreshToken;
+            // Completed — issue tokens
+            var identity = await users.GetAsync(authState.UserId);
+            if (identity is null)
+                return Results.Problem(statusCode: 500, title: "Identity not found after OAuth.");
+
+            var accessToken = auth.IssueAccessToken(identity);
+            var sessionId = authState.SessionId;
             await authStates.DeleteAsync(state);
 
             // Prevent caching of tokens by browsers and intermediary proxies
             context.Response.Headers.CacheControl = "no-store";
 
-            var opts = options.Value;
-            if (opts.UseRefreshCookies)
+            AppendRefreshCookie(context, options.Value, sessionId!, prefix);
+            if (options.Value.UseAccessTokenCookie)
             {
-                AppendRefreshCookie(context, opts, refreshToken, prefix);
-                return Results.Ok(new { accessToken });
+                AppendAccessTokenCookie(context, options.Value, accessToken);
+                return Results.Ok(new { status = "ok", accessTokenInCookie = true });
+            }
+            return Results.Ok(new { status = "ok", accessToken });
+        });
+
+        // POST /register — confirm opt-in registration after a new user verifies via OAuth
+        group.MapPost("register", async (
+            RegisterRequest body,
+            IAuthStackIdentityStore users,
+            IAuthStackSessionStore sessions,
+            IAuthStackStateStore authStates,
+            IAuthStackHooks hooks,
+            IAuthService auth,
+            IOptions<AuthStackOptions> options,
+            HttpContext context) =>
+        {
+            if (string.IsNullOrWhiteSpace(body.State))
+                return Results.BadRequest(new { error = "token_invalid", message = "state is required." });
+
+            if (string.IsNullOrWhiteSpace(body.DisplayName))
+                return Results.BadRequest(new { error = "validation_error", message = "displayName is required." });
+
+            var authState = await authStates.GetAsync(body.State);
+            if (authState is null || authState.Email is null || authState.Provider is null)
+                return Results.BadRequest(new { error = "token_invalid", message = "Registration state not found or expired." });
+
+            // Race condition: concurrent submission — treat as sign-in if already registered
+            var existing = await users.GetByEmailAsync(authState.Email);
+            if (existing is not null)
+            {
+                if (!existing.Providers.Contains(authState.Provider, StringComparer.OrdinalIgnoreCase))
+                    existing.Providers.Add(authState.Provider);
+                existing.LastLoginAt = DateTimeOffset.UtcNow.ToString("O");
+                await users.SaveAsync(existing);
+
+                await hooks.OnSignedInAsync(existing, isNew: false);
+                var existingSessionId = auth.CreateRefreshToken();
+                var existingRefreshToken = auth.CreateRefreshToken();
+                await sessions.CreateAsync(existing.UserId, existingSessionId, existingRefreshToken, authState.Provider);
+                await authStates.DeleteAsync(body.State);
+
+                context.Response.Headers.CacheControl = "no-store";
+                AppendRefreshCookie(context, options.Value, existingSessionId, prefix);
+                var existingAt = auth.IssueAccessToken(existing);
+                if (options.Value.UseAccessTokenCookie)
+                {
+                    AppendAccessTokenCookie(context, options.Value, existingAt);
+                    return Results.Ok(new { accessTokenInCookie = true });
+                }
+                return Results.Ok(new { accessToken = existingAt });
             }
 
-            return Results.Ok(new { accessToken, refreshToken });
+            var identity = new AuthStackIdentity
+            {
+                UserId = Guid.NewGuid().ToString("N"),
+                Email = authState.Email,
+                DisplayName = body.DisplayName.Trim(),
+                Providers = [authState.Provider],
+                CreatedAt = DateTimeOffset.UtcNow.ToString("O"),
+                LastLoginAt = DateTimeOffset.UtcNow.ToString("O")
+            };
+
+            try { await users.CreateAsync(identity); }
+            catch (InvalidOperationException)
+            {
+                return Results.Conflict(new { error = "registration_conflict", message = "An account with this email already exists." });
+            }
+
+            await hooks.OnSignedInAsync(identity, isNew: true);
+            var newSessionId = auth.CreateRefreshToken();
+            var newRefreshToken = auth.CreateRefreshToken();
+            await sessions.CreateAsync(identity.UserId, newSessionId, newRefreshToken, authState.Provider);
+            await authStates.DeleteAsync(body.State);
+
+            context.Response.Headers.CacheControl = "no-store";
+            AppendRefreshCookie(context, options.Value, newSessionId, prefix);
+            var newAt = auth.IssueAccessToken(identity);
+            if (options.Value.UseAccessTokenCookie)
+            {
+                AppendAccessTokenCookie(context, options.Value, newAt);
+                return Results.Ok(new { accessTokenInCookie = true });
+            }
+            return Results.Ok(new { accessToken = newAt });
         });
 
         return app;
@@ -315,7 +422,7 @@ public static class AuthEndpoints
             HttpOnly = true,
             Secure = true,
             SameSite = SameSiteMode.Lax,
-            Path = $"/{prefix.Trim('/')}/refresh",
+            Path = $"/{prefix.Trim('/')}/",
             MaxAge = TimeSpan.FromDays(opts.RefreshTokenDays),
         });
 
@@ -325,33 +432,35 @@ public static class AuthEndpoints
             HttpOnly = true,
             Secure = true,
             SameSite = SameSiteMode.Lax,
-            Path = $"/{prefix.Trim('/')}/refresh",
+            Path = $"/{prefix.Trim('/')}/",
         });
 
-    private static async Task<(AuthStackIdentity AuthStackIdentity, bool isNew)> UpsertUserAsync(
-        IAuthStackIdentityStore users, AuthStackUserInfo info, string provider)
+    private static void AppendAccessTokenCookie(HttpContext ctx, AuthStackOptions opts, string token) =>
+        ctx.Response.Cookies.Append(opts.AccessTokenCookieName, token, new CookieOptions
+        {
+            HttpOnly = true,
+            Secure = true,
+            SameSite = SameSiteMode.Lax,
+            Path = "/",
+            MaxAge = TimeSpan.FromMinutes(opts.AccessTokenMinutes),
+        });
+
+    private static void DeleteAccessTokenCookie(HttpContext ctx, AuthStackOptions opts) =>
+        ctx.Response.Cookies.Delete(opts.AccessTokenCookieName, new CookieOptions
+        {
+            HttpOnly = true,
+            Secure = true,
+            SameSite = SameSiteMode.Lax,
+            Path = "/",
+        });
+
+    private static AuthStackIdentity NewIdentity(AuthStackUserInfo info, string provider) => new()
     {
-        // Atomically get or create AuthStackIdentity to prevent TOCTOU race condition
-        var (AuthStackIdentity, isNew) = await users.GetOrCreateAsync(info.Email, () => new AuthStackIdentity
-        {
-            UserId = Guid.NewGuid().ToString("N"),
-            Email = info.Email,
-            DisplayName = info.DisplayName,
-            Providers = [provider],
-            CreatedAt = DateTimeOffset.UtcNow.ToString("O"),
-            LastLoginAt = DateTimeOffset.UtcNow.ToString("O")
-        });
-
-        // If we didn't create the AuthStackIdentity, update it to add the provider and refresh login time
-        if (!isNew)
-        {
-            if (!AuthStackIdentity.Providers.Contains(provider, StringComparer.OrdinalIgnoreCase))
-                AuthStackIdentity.Providers.Add(provider);
-
-            AuthStackIdentity.LastLoginAt = DateTimeOffset.UtcNow.ToString("O");
-            await users.SaveAsync(AuthStackIdentity);
-        }
-
-        return (AuthStackIdentity, isNew);
-    }
+        UserId = Guid.NewGuid().ToString("N"),
+        Email = info.Email,
+        DisplayName = info.DisplayName,
+        Providers = [provider],
+        CreatedAt = DateTimeOffset.UtcNow.ToString("O"),
+        LastLoginAt = DateTimeOffset.UtcNow.ToString("O")
+    };
 }

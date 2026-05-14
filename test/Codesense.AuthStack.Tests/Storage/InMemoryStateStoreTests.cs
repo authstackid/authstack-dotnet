@@ -22,25 +22,25 @@ public class InMemoryStateStoreTests
         Assert.NotNull(result);
         Assert.Equal("state-token-1", result.StateToken);
         Assert.Null(result.UserId);
-        Assert.Null(result.RefreshToken);
+        Assert.Null(result.SessionId);
         Assert.True(result.Ttl > DateTimeOffset.UtcNow.ToUnixTimeSeconds());
     }
 
     [Fact]
-    public async Task CompleteAsync_SetsUserIdAndRefreshToken()
+    public async Task CompleteAsync_SetsUserIdAndSessionId()
     {
         await _sut.CreateAsync("state-token-1");
-        await _sut.CompleteAsync("state-token-1", "AuthStackIdentity-1", "refresh-abc");
+        await _sut.CompleteAsync("state-token-1", "user-1", "session-id-abc");
 
         var result = await _sut.GetAsync("state-token-1");
-        Assert.Equal("AuthStackIdentity-1", result!.UserId);
-        Assert.Equal("refresh-abc", result.RefreshToken);
+        Assert.Equal("user-1", result!.UserId);
+        Assert.Equal("session-id-abc", result.SessionId);
     }
 
     [Fact]
     public async Task CompleteAsync_NonExistent_DoesNotThrow()
     {
-        await _sut.CompleteAsync("unknown", "AuthStackIdentity-1", "refresh-abc"); // should not throw
+        await _sut.CompleteAsync("unknown", "user-1", "session-id-abc"); // should not throw
     }
 
     [Fact]
@@ -51,6 +51,26 @@ public class InMemoryStateStoreTests
 
         var result = await _sut.GetAsync("state-token-1");
         Assert.Null(result);
+    }
+
+    [Fact]
+    public async Task PendAsync_SetsRegistrationFields()
+    {
+        await _sut.CreateAsync("state-token-1");
+        await _sut.PendAsync("state-token-1", "user@example.com", "User Name", "google");
+
+        var result = await _sut.GetAsync("state-token-1");
+        Assert.Equal("user@example.com", result!.Email);
+        Assert.Equal("User Name", result.DisplayName);
+        Assert.Equal("google", result.Provider);
+        Assert.Null(result.UserId);
+        Assert.Null(result.SessionId);
+    }
+
+    [Fact]
+    public async Task PendAsync_NonExistent_DoesNotThrow()
+    {
+        await _sut.PendAsync("unknown", "user@example.com", null, "google"); // should not throw
     }
 
     [Fact]

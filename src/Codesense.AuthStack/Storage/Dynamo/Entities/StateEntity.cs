@@ -11,8 +11,17 @@ internal class StateEntity
     [DynamoDBProperty("userId")]
     public string? UserId { get; set; }
 
-    [DynamoDBProperty("refreshToken")]
-    public string? RefreshToken { get; set; }
+    [DynamoDBProperty("sessionId")]
+    public string? SessionId { get; set; }
+
+    [DynamoDBProperty("email")]
+    public string? Email { get; set; }
+
+    [DynamoDBProperty("displayName")]
+    public string? DisplayName { get; set; }
+
+    [DynamoDBProperty("provider")]
+    public string? Provider { get; set; }
 
     [DynamoDBProperty("expiresAt")]
     public string ExpiresAt { get; set; } = string.Empty;

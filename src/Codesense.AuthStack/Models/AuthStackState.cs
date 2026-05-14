@@ -6,7 +6,15 @@ public class AuthStackState
 {
     public string StateToken { get; set; } = string.Empty;
     public string? UserId { get; set; }
-    public string? RefreshToken { get; set; }
+    /// <summary>Opaque session ID to place in the cookie once the auth flow completes.
+    /// Never the raw refresh token — that is stored only in the session table.</summary>
+    public string? SessionId { get; set; }
+
+    /// <summary>Set when a new user has verified via OAuth but not yet registered.
+    /// Null for extension-flow polling states and completed sign-in states.</summary>
+    public string? Email { get; set; }
+    public string? DisplayName { get; set; }
+    public string? Provider { get; set; }
 
     /// <summary>ISO-8601 formatted expiration time (matches AuthStackSession.ExpiresAt format for consistency).
     /// The expiry time is computed by stores based on their configured TTL policy.</summary>

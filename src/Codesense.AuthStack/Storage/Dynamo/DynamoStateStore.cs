@@ -31,13 +31,24 @@ internal class DynamoStateStore(DynamoAuthDb db) : IAuthStackStateStore
         return entity is null ? null : ToModel(entity);
     }
 
-    public async Task CompleteAsync(string stateToken, string userId, string refreshToken)
+    public async Task PendAsync(string stateToken, string email, string? displayName, string provider)
+    {
+        var entity = await db.GetAsync<StateEntity>(stateToken);
+        if (entity is null) return;
+
+        entity.Email = email;
+        entity.DisplayName = displayName;
+        entity.Provider = provider;
+        await db.SaveAsync(entity);
+    }
+
+    public async Task CompleteAsync(string stateToken, string userId, string sessionId)
     {
         var entity = await db.GetAsync<StateEntity>(stateToken);
         if (entity is null) return;
 
         entity.UserId = userId;
-        entity.RefreshToken = refreshToken;
+        entity.SessionId = sessionId;
         await db.SaveAsync(entity);
     }
 
@@ -48,7 +59,10 @@ internal class DynamoStateStore(DynamoAuthDb db) : IAuthStackStateStore
     {
         StateToken = e.StateToken,
         UserId = e.UserId,
-        RefreshToken = e.RefreshToken,
+        SessionId = e.SessionId,
+        Email = e.Email,
+        DisplayName = e.DisplayName,
+        Provider = e.Provider,
         ExpiresAt = e.ExpiresAt,
         Ttl = e.Ttl,
         CreatedAt = e.CreatedAt

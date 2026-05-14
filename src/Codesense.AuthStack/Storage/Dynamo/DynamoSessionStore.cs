@@ -9,10 +9,11 @@ internal class DynamoSessionStore(DynamoAuthDb db, IOptions<AuthStackOptions> op
 {
     private readonly int _refreshTokenDays = options.Value.RefreshTokenDays;
 
-    public async Task<AuthStackSession> CreateAsync(string userId, string refreshToken, string provider)
+    public async Task<AuthStackSession> CreateAsync(string userId, string sessionId, string refreshToken, string provider)
     {
         var AuthStackSession = new AuthStackSession
         {
+            SessionId = sessionId,
             RefreshToken = refreshToken,
             UserId = userId,
             Provider = provider,
@@ -23,17 +24,18 @@ internal class DynamoSessionStore(DynamoAuthDb db, IOptions<AuthStackOptions> op
         return AuthStackSession;
     }
 
-    public async Task<AuthStackSession?> GetAsync(string refreshToken)
+    public async Task<AuthStackSession?> GetAsync(string sessionId)
     {
-        var entity = await db.GetAsync<SessionEntity>(refreshToken);
+        var entity = await db.GetAsync<SessionEntity>(sessionId);
         return entity is null ? null : ToModel(entity);
     }
 
-    public Task DeleteAsync(string refreshToken) =>
-        db.DeleteAsync<SessionEntity>(refreshToken);
+    public Task DeleteAsync(string sessionId) =>
+        db.DeleteAsync<SessionEntity>(sessionId);
 
     private static AuthStackSession ToModel(SessionEntity e) => new()
     {
+        SessionId = e.SessionId,
         RefreshToken = e.RefreshToken,
         UserId = e.UserId,
         Provider = e.Provider,
@@ -43,6 +45,7 @@ internal class DynamoSessionStore(DynamoAuthDb db, IOptions<AuthStackOptions> op
 
     private static SessionEntity ToEntity(AuthStackSession s) => new()
     {
+        SessionId = s.SessionId,
         RefreshToken = s.RefreshToken,
         UserId = s.UserId,
         Provider = s.Provider,

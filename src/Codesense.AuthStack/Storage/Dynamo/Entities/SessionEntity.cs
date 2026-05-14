@@ -5,7 +5,10 @@ namespace Codesense.AuthStack.Storage.Dynamo.Entities;
 [DynamoDBTable("sessions")]
 internal class SessionEntity
 {
-    [DynamoDBHashKey("refreshToken")]
+    [DynamoDBHashKey("sessionId")]
+    public string SessionId { get; set; } = string.Empty;
+
+    [DynamoDBProperty("refreshToken")]
     public string RefreshToken { get; set; } = string.Empty;
 
     [DynamoDBProperty("userId")]

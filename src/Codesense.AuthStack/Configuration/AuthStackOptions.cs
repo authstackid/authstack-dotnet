@@ -28,13 +28,15 @@ public class AuthStackOptions
     /// When false (default), uses a path-based URL (/auth/callback?nonce=...) for History API SPAs.</summary>
     public bool UseHashCallback { get; set; } = false;
 
-    /// <summary>When true, the refresh token is issued and consumed via an HttpOnly cookie
-    /// instead of the JSON response body. Requires HTTPS in production.</summary>
-    public bool UseRefreshCookies { get; set; } = false;
-
-    /// <summary>Name of the HttpOnly cookie used to store the refresh token.
-    /// Only relevant when UseRefreshCookies is true.</summary>
+    /// <summary>Name of the HttpOnly cookie used to carry the refresh token.</summary>
     public string RefreshCookieName { get; set; } = "auth_rt";
+
+    /// <summary>When true, the access token is issued as an HttpOnly cookie instead of being returned
+    /// in the response body. The frontend receives { accessTokenInCookie: true } instead of the token string.</summary>
+    public bool UseAccessTokenCookie { get; set; } = false;
+
+    /// <summary>Name of the HttpOnly cookie used to carry the access token when UseAccessTokenCookie is true.</summary>
+    public string AccessTokenCookieName { get; set; } = "auth_at";
 
     public ProviderOptions Google { get; set; } = new();
     public MicrosoftProviderOptions Microsoft { get; set; } = new();

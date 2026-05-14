@@ -14,14 +14,15 @@ public class InMemorySessionStoreTests
     [Fact]
     public async Task CreateAsync_ReturnsSessionWithExpiry()
     {
-        var AuthStackSession = await _sut.CreateAsync("AuthStackIdentity-1", "token-abc", "google");
+        var session = await _sut.CreateAsync("user-1", "session-id-1", "token-abc", "google");
 
-        Assert.Equal("AuthStackIdentity-1", AuthStackSession.UserId);
-        Assert.Equal("token-abc", AuthStackSession.RefreshToken);
-        Assert.Equal("google", AuthStackSession.Provider);
-        Assert.NotEmpty(AuthStackSession.ExpiresAt);
+        Assert.Equal("session-id-1", session.SessionId);
+        Assert.Equal("token-abc", session.RefreshToken);
+        Assert.Equal("user-1", session.UserId);
+        Assert.Equal("google", session.Provider);
+        Assert.NotEmpty(session.ExpiresAt);
 
-        var expiry = DateTimeOffset.Parse(AuthStackSession.ExpiresAt);
+        var expiry = DateTimeOffset.Parse(session.ExpiresAt);
         Assert.True(expiry > DateTimeOffset.UtcNow.AddDays(29));
     }
 
@@ -35,21 +36,33 @@ public class InMemorySessionStoreTests
     [Fact]
     public async Task GetAsync_AfterCreate_ReturnsSession()
     {
-        await _sut.CreateAsync("AuthStackIdentity-1", "token-abc", "github");
+        await _sut.CreateAsync("user-1", "session-id-1", "token-abc", "github");
+
+        var result = await _sut.GetAsync("session-id-1");
+        Assert.NotNull(result);
+        Assert.Equal("session-id-1", result.SessionId);
+        Assert.Equal("token-abc", result.RefreshToken);
+        Assert.Equal("user-1", result.UserId);
+        Assert.Equal("github", result.Provider);
+    }
+
+    [Fact]
+    public async Task GetAsync_ByRefreshToken_ReturnsNull()
+    {
+        // Lookup must be by sessionId, not by refreshToken
+        await _sut.CreateAsync("user-1", "session-id-1", "token-abc", "github");
 
         var result = await _sut.GetAsync("token-abc");
-        Assert.NotNull(result);
-        Assert.Equal("AuthStackIdentity-1", result.UserId);
-        Assert.Equal("github", result.Provider);
+        Assert.Null(result);
     }
 
     [Fact]
     public async Task DeleteAsync_RemovesSession()
     {
-        await _sut.CreateAsync("AuthStackIdentity-1", "token-abc", "microsoft");
-        await _sut.DeleteAsync("token-abc");
+        await _sut.CreateAsync("user-1", "session-id-1", "token-abc", "microsoft");
+        await _sut.DeleteAsync("session-id-1");
 
-        var result = await _sut.GetAsync("token-abc");
+        var result = await _sut.GetAsync("session-id-1");
         Assert.Null(result);
     }
 

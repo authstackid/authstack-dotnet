@@ -48,7 +48,9 @@ public class ExtensionFlowTests
         var response = await web.Client.GetAsync(
             $"/api/v1/auth/exchange?state={Uri.EscapeDataString(extState)}");
 
-        Assert.Equal(System.Net.HttpStatusCode.Accepted, response.StatusCode);
+        Assert.Equal(System.Net.HttpStatusCode.OK, response.StatusCode);
+        var json = await response.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("pending", json.GetProperty("status").GetString());
     }
 
     [Fact]
@@ -89,8 +91,8 @@ public class ExtensionFlowTests
 
         Assert.Equal(System.Net.HttpStatusCode.OK, exchangeResponse.StatusCode);
         var json = await exchangeResponse.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("ok", json.GetProperty("status").GetString());
         Assert.NotEmpty(json.GetProperty("accessToken").GetString()!);
-        Assert.NotEmpty(json.GetProperty("refreshToken").GetString()!);
 
         // Step 5: state is cleaned up — second exchange returns 404
         var exchangeAgain = await web.Client.GetAsync(
