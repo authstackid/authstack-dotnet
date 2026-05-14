@@ -1,6 +1,6 @@
 # Codesense.AuthStack
 
-Backend SDK for AuthStack — OAuth endpoints, token issuance, session management, and pluggable storage for ASP.NET Core.
+OAuth integration layer for ASP.NET Core. Pair with @codesense/authstack-ui to get ready-to-use sign-in components for web apps. Supports GitHub, Google, Microsoft, or any OIDC compliant IDP.
 
 ## Installation
 
