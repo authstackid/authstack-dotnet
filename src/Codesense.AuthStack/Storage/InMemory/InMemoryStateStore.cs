@@ -7,6 +7,7 @@ public class InMemoryStateStore : IAuthStackStateStore
 {
     private const int TtlMinutes = 10;
     private readonly ConcurrentDictionary<string, AuthStackState> _states = new();
+    private readonly ConcurrentDictionary<string, long> _consumedJtis = new();
 
     public Task CreateAsync(string stateToken)
     {
@@ -66,5 +67,13 @@ public class InMemoryStateStore : IAuthStackStateStore
     {
         _states.TryRemove(stateToken, out _);
         return Task.CompletedTask;
+    }
+
+    public Task<bool> TryMarkStateJtiConsumedAsync(string jti)
+    {
+        // TryAdd is lock-free and atomic: only one caller wins the race, all others get false.
+        // TTL matches the 5-min JWT lifetime (not the 10-min state TTL) — entries expire naturally.
+        var expiryUnix = DateTimeOffset.UtcNow.AddMinutes(5).ToUnixTimeSeconds();
+        return Task.FromResult(_consumedJtis.TryAdd(jti, expiryUnix));
     }
 }

@@ -15,4 +15,7 @@ public interface IAuthStackStateStore
     /// <param name="redirectUrl">Optional URL from the hook result; included in the /exchange response.</param>
     Task CompleteAsync(string stateToken, string userId, string sessionId, string? redirectUrl = null);
     Task DeleteAsync(string stateToken);
+    /// <summary>Atomically marks a state JWT nonce as consumed. Returns true on first use, false if already seen
+    /// (indicating a replay attempt). TTL matches the state JWT lifetime (5 minutes).</summary>
+    Task<bool> TryMarkStateJtiConsumedAsync(string jti);
 }

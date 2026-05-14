@@ -64,6 +64,11 @@ public static class AuthEndpoints
                 return Results.BadRequest(new { message = ex.Message });
             }
 
+            // Enforce single-use before any external calls: a valid JWT signature is not enough —
+            // the same signed token could be replayed within its 5-min window if not consumed here.
+            if (!await authStates.TryMarkStateJtiConsumedAsync(payload.Nonce))
+                return Results.BadRequest(new { error = "state_replayed", message = "State token has already been used." });
+
             var oauthProvider = GetProvider(providers, payload.Provider);
             if (oauthProvider is null)
                 return Results.BadRequest(new { message = $"Unknown provider '{payload.Provider}' in state token." });
@@ -186,6 +191,8 @@ public static class AuthEndpoints
 
             AppendRefreshCookie(context, opts, newSessionId, prefix);
             var refreshedAccessToken = auth.IssueAccessToken(AuthStackIdentity);
+            // Prevent caching of tokens by browsers and intermediary proxies
+            context.Response.Headers.CacheControl = "no-store";
             if (opts.UseAccessTokenCookie)
             {
                 AppendAccessTokenCookie(context, opts, refreshedAccessToken);

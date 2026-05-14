@@ -16,7 +16,8 @@ internal class DynamoIdentityStore(DynamoAuthDb db) : IAuthStackIdentityStore
 
     public async Task<AuthStackIdentity?> GetByEmailAsync(string email)
     {
-        var results = await db.QueryIndexAsync<IdentityEntity>("email-index", "email", email);
+        // Normalize before querying so the GSI lookup matches the lowercase value stored at write time.
+        var results = await db.QueryIndexAsync<IdentityEntity>("email-index", "email", email.ToLowerInvariant());
         var entity = results.FirstOrDefault();
         return entity is null ? null : ToModel(entity);
     }
@@ -79,7 +80,8 @@ internal class DynamoIdentityStore(DynamoAuthDb db) : IAuthStackIdentityStore
     private static Dictionary<string, AttributeValue> UserToAttributeMap(AuthStackIdentity u) => new()
     {
         ["userId"] = new AttributeValue { S = u.UserId },
-        ["email"] = new AttributeValue { S = u.Email },
+        // Lowercase mirrors the sentinel hash normalization so GSI lookups are case-insensitive.
+        ["email"] = new AttributeValue { S = u.Email.ToLowerInvariant() },
         ["displayName"] = new AttributeValue { S = u.DisplayName },
         ["providers"] = new AttributeValue
         {
@@ -103,7 +105,7 @@ internal class DynamoIdentityStore(DynamoAuthDb db) : IAuthStackIdentityStore
     private static IdentityEntity ToEntity(AuthStackIdentity u) => new()
     {
         UserId = u.UserId,
-        Email = u.Email,
+        Email = u.Email.ToLowerInvariant(),
         DisplayName = u.DisplayName,
         Providers = u.Providers,
         CreatedAt = u.CreatedAt,

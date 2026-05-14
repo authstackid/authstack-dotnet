@@ -157,6 +157,24 @@ public class CallbackEndpointTests
     }
 
     [Fact]
+    public async Task Callback_ReplayedState_ReturnsBadRequest()
+    {
+        await using var web = await TestWebApp.CreateAsync();
+        var state = GetStateToken(web);
+
+        // First use — valid
+        var first = await web.Client.GetAsync(
+            $"/api/v1/auth/callback?code=any&state={Uri.EscapeDataString(state)}",
+            HttpCompletionOption.ResponseHeadersRead);
+        Assert.Equal(System.Net.HttpStatusCode.Redirect, first.StatusCode);
+
+        // Replay the same state JWT — must be rejected
+        var second = await web.Client.GetAsync(
+            $"/api/v1/auth/callback?code=any&state={Uri.EscapeDataString(state)}");
+        Assert.Equal(System.Net.HttpStatusCode.BadRequest, second.StatusCode);
+    }
+
+    [Fact]
     public async Task Callback_ProviderThrowsUnexpectedException_Returns502()
     {
         await using var web = await TestWebApp.CreateAsync();

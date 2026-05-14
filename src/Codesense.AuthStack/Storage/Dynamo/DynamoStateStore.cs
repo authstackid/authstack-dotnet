@@ -1,4 +1,5 @@
-﻿using Codesense.AuthStack.Models;
+﻿using Amazon.DynamoDBv2.Model;
+using Codesense.AuthStack.Models;
 using Codesense.AuthStack.Storage.Dynamo.Entities;
 
 namespace Codesense.AuthStack.Storage.Dynamo;
@@ -55,6 +56,33 @@ internal class DynamoStateStore(DynamoAuthDb db) : IAuthStackStateStore
 
     public Task DeleteAsync(string stateToken) =>
         db.DeleteAsync<StateEntity>(stateToken);
+
+    public async Task<bool> TryMarkStateJtiConsumedAsync(string jti)
+    {
+        // Raw PutItem with ConditionExpression is the only truly atomic check-and-set in DynamoDB.
+        // DynamoDBContext.SaveAsync has no conditional-write support, so we bypass the ORM here.
+        // The "jti:" prefix prevents collisions with real state tokens (which are never prefixed).
+        var expiresAt = DateTimeOffset.UtcNow.AddMinutes(5); // TTL matches JWT lifetime, not state TTL
+        try
+        {
+            await db.RawClient.PutItemAsync(new PutItemRequest
+            {
+                TableName = $"{db.TablePrefix}auth-states",
+                Item = new Dictionary<string, AttributeValue>
+                {
+                    ["stateToken"] = new AttributeValue { S = $"jti:{jti}" },
+                    ["ttl"] = new AttributeValue { N = expiresAt.ToUnixTimeSeconds().ToString() },
+                    ["createdAt"] = new AttributeValue { S = DateTimeOffset.UtcNow.ToString("O") }
+                },
+                ConditionExpression = "attribute_not_exists(stateToken)"
+            });
+            return true;
+        }
+        catch (ConditionalCheckFailedException)
+        {
+            return false;
+        }
+    }
 
     private static AuthStackState ToModel(StateEntity e) => new()
     {

@@ -18,6 +18,7 @@ public class AuthService(IOptions<AuthStackOptions> options) : IAuthService
 
     public string CreateStateToken(string provider, string? extState = null)
     {
+        // 16 random bytes → 128-bit nonce; serves as both CSRF entropy and the per-token JTI for replay prevention.
         var nonce = Convert.ToBase64String(RandomNumberGenerator.GetBytes(16));
         var claims = new Dictionary<string, object>
         {
@@ -46,6 +47,7 @@ public class AuthService(IOptions<AuthStackOptions> options) : IAuthService
             ValidateAudience = false,
             ValidateLifetime = true,
             IssuerSigningKey = _key,
+            // Zero skew: any tolerance would extend the effective replay window beyond the 5-min JWT lifetime.
             ClockSkew = TimeSpan.Zero
         };
 
@@ -54,8 +56,10 @@ public class AuthService(IOptions<AuthStackOptions> options) : IAuthService
             var principal = _handler.ValidateToken(state, validationParams, out _);
             var provider = principal.FindFirstValue("provider")
                 ?? throw new InvalidOperationException("Missing provider claim in state token.");
+            var nonce = principal.FindFirstValue("nonce")
+                ?? throw new InvalidOperationException("Missing nonce claim in state token.");
             var extState = principal.FindFirstValue("extState");
-            return new StateTokenPayload(provider, extState);
+            return new StateTokenPayload(provider, extState, nonce);
         }
         catch (Exception ex) when (ex is not InvalidOperationException)
         {

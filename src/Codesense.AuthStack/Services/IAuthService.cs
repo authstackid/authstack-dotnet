@@ -2,7 +2,9 @@
 
 namespace Codesense.AuthStack.Services;
 
-public record StateTokenPayload(string Provider, string? ExtState);
+// Nonce doubles as the JTI: it's a random value already embedded in the JWT that /callback
+// uses as a single-use token to enforce replay prevention without a separate jti claim.
+public record StateTokenPayload(string Provider, string? ExtState, string Nonce);
 
 public interface IAuthService
 {
