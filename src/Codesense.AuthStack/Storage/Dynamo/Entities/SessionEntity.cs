@@ -1,0 +1,22 @@
+﻿using Amazon.DynamoDBv2.DataModel;
+
+namespace Codesense.AuthStack.Storage.Dynamo.Entities;
+
+[DynamoDBTable("sessions")]
+internal class SessionEntity
+{
+    [DynamoDBHashKey("refreshToken")]
+    public string RefreshToken { get; set; } = string.Empty;
+
+    [DynamoDBProperty("userId")]
+    public string UserId { get; set; } = string.Empty;
+
+    [DynamoDBProperty("provider")]
+    public string Provider { get; set; } = string.Empty;
+
+    [DynamoDBProperty("expiresAt")]
+    public string ExpiresAt { get; set; } = string.Empty;
+
+    [DynamoDBProperty("createdAt")]
+    public string CreatedAt { get; set; } = string.Empty;
+}

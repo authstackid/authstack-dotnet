@@ -1,0 +1,27 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net9.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <PackageId>Codesense.AuthStack</PackageId>
+    <Version>0.0.0</Version>
+    <Authors>codesensedev</Authors>
+    <Description>Plug-and-play OAuth 2.0 backend for ASP.NET Core Minimal API. Pairs with the @codesensedev/auth-kit npm package to deliver end-to-end authentication with GitHub, Google, and Microsoft providers out of the box.</Description>
+    <RepositoryUrl>https://github.com/codesensedev/auth-kit</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <PackageReference Include="AWSSDK.DynamoDBv2" Version="3.7.*" />
+    <PackageReference Include="System.IdentityModel.Tokens.Jwt" Version="8.9.0" />
+    <PackageReference Include="Microsoft.IdentityModel.Protocols.OpenIdConnect" Version="8.9.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Codesense.AuthStack.Tests" />
+  </ItemGroup>
+
+</Project>
