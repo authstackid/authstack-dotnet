@@ -1,4 +1,6 @@
 ﻿using System.Security.Claims;
+using System.Security.Cryptography;
+using System.Text;
 using Codesense.AuthStack.Configuration;
 using Codesense.AuthStack.Hooks;
 using Codesense.AuthStack.Models;
@@ -29,6 +31,7 @@ public static class AuthEndpoints
             IEnumerable<IAuthStackOAuthProvider> providers,
             IAuthService auth,
             IOptions<AuthStackOptions> options,
+            HttpContext context,
             HttpRequest request) =>
         {
             if (string.IsNullOrWhiteSpace(provider))
@@ -38,7 +41,13 @@ public static class AuthEndpoints
             if (oauthProvider is null)
                 return Results.BadRequest(new { message = $"Unknown provider '{provider}'." });
 
-            var state = auth.CreateStateToken(provider);
+            // Bind state JWT to a per-login CSRF token: raw token in HttpOnly cookie, its SHA-256
+            // hash in the signed JWT. /callback verifies they match, preventing login-CSRF where an
+            // attacker injects their own state into the victim's browser.
+            var csrfToken = GenerateCsrfToken();
+            AppendCsrfCookie(context, options.Value, csrfToken, prefix);
+
+            var state = auth.CreateStateToken(provider, csrfHash: HashCsrfToken(csrfToken));
             var callbackUri = BuildCallbackUri(options.Value, request, prefix);
             return Results.Redirect(oauthProvider.BuildAuthorizationUrl(callbackUri, state));
         });
@@ -54,6 +63,7 @@ public static class AuthEndpoints
             IAuthStackStateStore authStates,
             IAuthStackHooks hooks,
             IOptions<AuthStackOptions> options,
+            HttpContext context,
             HttpRequest request,
             ILogger<AuthService> logger) =>
         {
@@ -68,6 +78,17 @@ public static class AuthEndpoints
             // the same signed token could be replayed within its 5-min window if not consumed here.
             if (!await authStates.TryMarkStateJtiConsumedAsync(payload.Nonce))
                 return Results.BadRequest(new { error = "state_replayed", message = "State token has already been used." });
+
+            // Verify the CSRF binding: the raw cookie value must hash to the value embedded in the JWT.
+            // This prevents login-CSRF — an attacker who injects their own state into the victim's
+            // browser cannot produce a cookie that matches the hash in the signed JWT.
+            var csrfCookieValue = context.Request.Cookies[options.Value.StateCsrfCookieName];
+            if (string.IsNullOrEmpty(csrfCookieValue) || string.IsNullOrEmpty(payload.CsrfHash))
+                return Results.BadRequest(new { error = "csrf_missing", message = "CSRF binding cookie is missing." });
+            if (!string.Equals(HashCsrfToken(csrfCookieValue), payload.CsrfHash, StringComparison.Ordinal))
+                return Results.BadRequest(new { error = "csrf_invalid", message = "CSRF binding token does not match." });
+            // Delete the CSRF cookie — it's single-use and bound to this state JWT only.
+            DeleteCsrfCookie(context, options.Value, prefix);
 
             var oauthProvider = GetProvider(providers, payload.Provider);
             if (oauthProvider is null)
@@ -254,6 +275,7 @@ public static class AuthEndpoints
                 IAuthService auth,
                 IAuthStackStateStore authStates,
                 IOptions<AuthStackOptions> options,
+                HttpContext context,
                 HttpRequest request) =>
             {
                 if (string.IsNullOrWhiteSpace(state))
@@ -266,8 +288,12 @@ public static class AuthEndpoints
                 if (oauthProvider is null)
                     return Results.BadRequest(new { message = $"Unknown provider '{provider}'." });
 
+                // Same CSRF binding as /login — the extension flow also lands at /callback.
+                var csrfToken = GenerateCsrfToken();
+                AppendCsrfCookie(context, options.Value, csrfToken, prefix);
+
                 await authStates.CreateAsync(state);
-                var internalState = auth.CreateStateToken(provider, extState: state);
+                var internalState = auth.CreateStateToken(provider, extState: state, csrfHash: HashCsrfToken(csrfToken));
                 var callbackUri = BuildCallbackUri(options.Value, request, prefix);
                 return Results.Redirect(oauthProvider.BuildAuthorizationUrl(callbackUri, internalState));
         // Note: /exchange is always registered (not flow-conditional) because it's used by both flows:
@@ -470,4 +496,37 @@ public static class AuthEndpoints
         CreatedAt = DateTimeOffset.UtcNow.ToString("O"),
         LastLoginAt = DateTimeOffset.UtcNow.ToString("O")
     };
+
+    // ── CSRF helpers ──────────────────────────────────────────────────────────
+
+    // Base64url-encoded 32 random bytes — unpredictable enough to serve as a CSRF binding token.
+    private static string GenerateCsrfToken() =>
+        Convert.ToBase64String(RandomNumberGenerator.GetBytes(32))
+            .Replace("+", "-").Replace("/", "_").TrimEnd('=');
+
+    // SHA-256 hex of the raw token — what gets embedded in the signed JWT (not the raw value itself).
+    private static string HashCsrfToken(string token) =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token))).ToLowerInvariant();
+
+    private static void AppendCsrfCookie(HttpContext ctx, AuthStackOptions opts, string csrfToken, string prefix) =>
+        ctx.Response.Cookies.Append(opts.StateCsrfCookieName, csrfToken, new CookieOptions
+        {
+            HttpOnly = true,
+            Secure = true,
+            // Lax (not Strict): the OAuth provider redirect is a cross-site top-level navigation;
+            // Strict would block this cookie from being sent at /callback.
+            SameSite = SameSiteMode.Lax,
+            // Scoped to the callback path — no other endpoint should read this cookie.
+            Path = $"/{prefix.Trim('/')}/callback",
+            MaxAge = TimeSpan.FromMinutes(10),
+        });
+
+    private static void DeleteCsrfCookie(HttpContext ctx, AuthStackOptions opts, string prefix) =>
+        ctx.Response.Cookies.Delete(opts.StateCsrfCookieName, new CookieOptions
+        {
+            HttpOnly = true,
+            Secure = true,
+            SameSite = SameSiteMode.Lax,
+            Path = $"/{prefix.Trim('/')}/callback",
+        });
 }

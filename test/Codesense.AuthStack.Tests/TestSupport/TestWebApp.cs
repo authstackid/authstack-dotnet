@@ -1,8 +1,11 @@
-﻿using Codesense.AuthStack.Configuration;
+﻿using System.Security.Cryptography;
+using System.Text;
+using Codesense.AuthStack.Configuration;
 using Codesense.AuthStack.Endpoints;
 using Codesense.AuthStack.Extensions;
 using Codesense.AuthStack.Hooks;
 using Codesense.AuthStack.Providers;
+using Codesense.AuthStack.Services;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
@@ -89,6 +92,27 @@ public class TestWebApp : IAsyncDisposable
     /// <summary>Overrides the refresh token cookie — useful for testing token rotation rejection.</summary>
     public void SetRefreshToken(string value) => _cookieHandler.SetCookieValue("auth_rt", value);
 
+    /// <summary>Seeds the CSRF binding cookie — mirrors what /login sets so tests that bypass /login
+    /// can still call /callback with a valid CSRF-bound state.</summary>
+    public void SetCsrfCookie(string value) => _cookieHandler.SetCookieValue("auth_state_csrf", value);
+
+    /// <summary>Removes the CSRF binding cookie — use to simulate a missing-cookie scenario.</summary>
+    public void ClearCsrfCookie() => _cookieHandler.ClearCookie("auth_state_csrf");
+
+    /// <summary>Creates a CSRF-bound state JWT and seeds the matching cookie in the jar —
+    /// the same two-step setup that /login performs, usable from any test that needs to call /callback.</summary>
+    public string CreateTestState(string provider = "test")
+    {
+        using var scope = GetServiceScope();
+        var auth = scope.ServiceProvider.GetRequiredService<IAuthService>();
+        var csrfRaw = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32))
+            .Replace("+", "-").Replace("/", "_").TrimEnd('=');
+        var csrfHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(csrfRaw))).ToLowerInvariant();
+        var state = auth.CreateStateToken(provider, csrfHash: csrfHash);
+        SetCsrfCookie(csrfRaw);
+        return state;
+    }
+
     public async ValueTask DisposeAsync()
     {
         Client.Dispose();
@@ -107,6 +131,8 @@ internal sealed class CookieHandler(HttpMessageHandler inner) : DelegatingHandle
         _jar.TryGetValue(name, out var v) ? v : null;
 
     public void SetCookieValue(string name, string value) => _jar[name] = value;
+
+    public void ClearCookie(string name) => _jar.Remove(name);
 
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
     {

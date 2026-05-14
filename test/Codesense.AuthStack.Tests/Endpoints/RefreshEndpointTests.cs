@@ -11,9 +11,8 @@ public class RefreshEndpointTests
 {
     private static async Task SignInAsync(TestWebApp web)
     {
-        using var scope = web.GetServiceScope();
-        var authService = scope.ServiceProvider.GetRequiredService<IAuthService>();
-        var state = authService.CreateStateToken("test");
+        // CreateTestState mirrors /login: generates a CSRF token, seeds the cookie, returns the state JWT.
+        var state = web.CreateTestState("test");
 
         // Step 1: callback → get nonce
         var callbackResponse = await web.Client.GetAsync(

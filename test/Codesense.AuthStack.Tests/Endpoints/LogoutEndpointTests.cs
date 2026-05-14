@@ -1,8 +1,6 @@
 ﻿using System.Net.Http.Json;
 using System.Text.Json;
-using Codesense.AuthStack.Services;
 using Codesense.AuthStack.Tests.TestSupport;
-using Microsoft.Extensions.DependencyInjection;
 
 namespace Codesense.AuthStack.Tests.Endpoints;
 
@@ -10,8 +8,8 @@ public class LogoutEndpointTests
 {
     private static async Task SignInAsync(TestWebApp web)
     {
-        using var scope = web.GetServiceScope();
-        var state = scope.ServiceProvider.GetRequiredService<IAuthService>().CreateStateToken("test");
+        // CreateTestState mirrors /login: generates a CSRF token, seeds the cookie, returns the state JWT.
+        var state = web.CreateTestState("test");
 
         // Step 1: callback → get nonce
         var callbackResponse = await web.Client.GetAsync(

@@ -1,4 +1,6 @@
 using System.Net.Http.Json;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using Codesense.AuthStack.Models;
 using Codesense.AuthStack.Services;
@@ -12,8 +14,16 @@ public class CallbackEndpointTests
 {
     private static string GetStateToken(TestWebApp web, string provider = "test")
     {
+        // Mirrors what /login does: generate a CSRF raw token, set it as the binding cookie,
+        // embed its SHA-256 hash in the signed state JWT.
         using var scope = web.GetServiceScope();
-        return scope.ServiceProvider.GetRequiredService<IAuthService>().CreateStateToken(provider);
+        var auth = scope.ServiceProvider.GetRequiredService<IAuthService>();
+        var csrfRaw = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32))
+            .Replace("+", "-").Replace("/", "_").TrimEnd('=');
+        var csrfHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(csrfRaw))).ToLowerInvariant();
+        var state = auth.CreateStateToken(provider, csrfHash: csrfHash);
+        web.SetCsrfCookie(csrfRaw);
+        return state;
     }
 
     private static async Task RegisterUserAsync(TestWebApp web, string displayName = "Test User")
@@ -262,6 +272,37 @@ public class CallbackEndpointTests
             new { state = "does-not-exist", displayName = "Test User" });
 
         Assert.Equal(System.Net.HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Callback_MissingCsrfCookie_ReturnsBadRequest()
+    {
+        await using var web = await TestWebApp.CreateAsync();
+        var state = GetStateToken(web);
+        web.ClearCsrfCookie();
+
+        var response = await web.Client.GetAsync(
+            $"/api/v1/auth/callback?code=any&state={Uri.EscapeDataString(state)}");
+
+        Assert.Equal(System.Net.HttpStatusCode.BadRequest, response.StatusCode);
+        var json = await response.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("csrf_missing", json.GetProperty("error").GetString());
+    }
+
+    [Fact]
+    public async Task Callback_WrongCsrfCookie_ReturnsBadRequest()
+    {
+        await using var web = await TestWebApp.CreateAsync();
+        var state = GetStateToken(web);
+        // Replace the correct CSRF cookie with a different value
+        web.SetCsrfCookie("wrong-csrf-token-value");
+
+        var response = await web.Client.GetAsync(
+            $"/api/v1/auth/callback?code=any&state={Uri.EscapeDataString(state)}");
+
+        Assert.Equal(System.Net.HttpStatusCode.BadRequest, response.StatusCode);
+        var json = await response.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("csrf_invalid", json.GetProperty("error").GetString());
     }
 
     [Fact]

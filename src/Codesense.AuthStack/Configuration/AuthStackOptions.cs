@@ -38,6 +38,10 @@ public class AuthStackOptions
     /// <summary>Name of the HttpOnly cookie used to carry the access token when UseAccessTokenCookie is true.</summary>
     public string AccessTokenCookieName { get; set; } = "auth_at";
 
+    /// <summary>Name of the HttpOnly cookie that carries the per-login CSRF binding token.
+    /// Its SHA-256 hash is embedded in the signed state JWT so /callback can verify the two match.</summary>
+    public string StateCsrfCookieName { get; set; } = "auth_state_csrf";
+
     public ProviderOptions Google { get; set; } = new();
     public MicrosoftProviderOptions Microsoft { get; set; } = new();
     public ProviderOptions GitHub { get; set; } = new();

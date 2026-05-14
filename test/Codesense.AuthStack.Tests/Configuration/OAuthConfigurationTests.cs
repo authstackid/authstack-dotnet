@@ -1,4 +1,6 @@
 ﻿using System.Net.Http.Json;
+using System.Security.Cryptography;
+using System.Text;
 using Codesense.AuthStack.Configuration;
 using Codesense.AuthStack.Endpoints;
 using Codesense.AuthStack.Extensions;
@@ -46,11 +48,16 @@ public class OAuthConfigurationTests
 
         using var scope = app.Services.CreateScope();
         var authService = scope.ServiceProvider.GetRequiredService<IAuthService>();
-        var state = authService.CreateStateToken("test");
+        var csrfRaw = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32))
+            .Replace("+", "-").Replace("/", "_").TrimEnd('=');
+        var csrfHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(csrfRaw))).ToLowerInvariant();
+        var state = authService.CreateStateToken("test", csrfHash: csrfHash);
 
-        var response = await client.GetAsync(
-            $"/api/v1/auth/callback?code=any&state={Uri.EscapeDataString(state)}",
-            HttpCompletionOption.ResponseHeadersRead);
+        // GetTestClient() has no cookie jar; set the CSRF binding cookie manually on the request.
+        var callbackRequest = new HttpRequestMessage(HttpMethod.Get,
+            $"/api/v1/auth/callback?code=any&state={Uri.EscapeDataString(state)}");
+        callbackRequest.Headers.Add("Cookie", $"auth_state_csrf={csrfRaw}");
+        var response = await client.SendAsync(callbackRequest, HttpCompletionOption.ResponseHeadersRead);
 
         var location = response.Headers.Location?.ToString();
         Assert.NotNull(location);
@@ -97,11 +104,16 @@ public class OAuthConfigurationTests
 
         using var scope = app.Services.CreateScope();
         var authService = scope.ServiceProvider.GetRequiredService<IAuthService>();
-        var state = authService.CreateStateToken("test");
+        var csrfRaw2 = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32))
+            .Replace("+", "-").Replace("/", "_").TrimEnd('=');
+        var csrfHash2 = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(csrfRaw2))).ToLowerInvariant();
+        var state = authService.CreateStateToken("test", csrfHash: csrfHash2);
 
-        var callbackResponse = await client.GetAsync(
-            $"/api/v1/auth/callback?code=any&state={Uri.EscapeDataString(state)}",
-            HttpCompletionOption.ResponseHeadersRead);
+        // GetTestClient() has no cookie jar; set the CSRF binding cookie manually on the request.
+        var callbackRequest = new HttpRequestMessage(HttpMethod.Get,
+            $"/api/v1/auth/callback?code=any&state={Uri.EscapeDataString(state)}");
+        callbackRequest.Headers.Add("Cookie", $"auth_state_csrf={csrfRaw2}");
+        var callbackResponse = await client.SendAsync(callbackRequest, HttpCompletionOption.ResponseHeadersRead);
 
         // Extract nonce and complete registration so the hook fires
         var location = callbackResponse.Headers.Location!.ToString();
