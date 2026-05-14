@@ -1,0 +1,45 @@
+name: Publish
+
+on:
+  release:
+    types: [published]
+
+jobs:
+  publish-nuget:
+    name: Publish NuGet
+    runs-on: ubuntu-latest
+    permissions:
+      packages: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '9.x'
+
+      - name: Restore
+        run: dotnet restore Codesense.AuthStack.sln
+
+      - name: Build
+        run: dotnet build Codesense.AuthStack.sln -c Release --no-restore
+
+      - name: Test
+        run: dotnet test Codesense.AuthStack.sln -c Release --no-build
+
+      - name: Pack
+        run: |
+          VERSION="${{ github.event.release.tag_name }}"
+          VERSION="${VERSION#v}"
+          dotnet pack src/Codesense.AuthStack/Codesense.AuthStack.csproj \
+            -c Release --no-build \
+            /p:Version=$VERSION \
+            -o nupkg
+
+      - name: Push
+        run: |
+          dotnet nuget push nupkg/Codesense.AuthStack.*.nupkg \
+            --source "https://nuget.pkg.github.com/codesensedev/index.json" \
+            --api-key ${{ secrets.GITHUB_TOKEN }} \
+            --skip-duplicate
