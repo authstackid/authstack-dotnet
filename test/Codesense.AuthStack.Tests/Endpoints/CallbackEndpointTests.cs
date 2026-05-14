@@ -124,7 +124,7 @@ public class CallbackEndpointTests
 
         Assert.Single(web.Hooks.SignInCalls);
         Assert.True(web.Hooks.SignInCalls[0].IsNew);
-        Assert.Equal("test@example.com", web.Hooks.SignInCalls[0].AuthStackIdentity.Email);
+        Assert.Equal("test@example.com", web.Hooks.SignInCalls[0].Identity.Email);
     }
 
     [Fact]
@@ -203,7 +203,7 @@ public class CallbackEndpointTests
 
         // Register via "test" provider
         await RegisterUserAsync(web, displayName: "Test User");
-        var firstUser = web.Hooks.SignInCalls[0].AuthStackIdentity;
+        var firstUser = web.Hooks.SignInCalls[0].Identity;
         Assert.Contains("test", firstUser.Providers);
 
         // Second sign-in with same email/provider
@@ -212,7 +212,7 @@ public class CallbackEndpointTests
             $"/api/v1/auth/callback?code=any&state={Uri.EscapeDataString(state2)}",
             HttpCompletionOption.ResponseHeadersRead);
 
-        var secondUser = web.Hooks.SignInCalls[1].AuthStackIdentity;
+        var secondUser = web.Hooks.SignInCalls[1].Identity;
         Assert.Contains("test", secondUser.Providers, StringComparer.OrdinalIgnoreCase);
     }
 

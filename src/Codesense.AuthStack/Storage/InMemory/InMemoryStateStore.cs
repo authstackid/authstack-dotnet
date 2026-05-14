@@ -51,12 +51,13 @@ public class InMemoryStateStore : IAuthStackStateStore
         return Task.CompletedTask;
     }
 
-    public Task CompleteAsync(string stateToken, string userId, string sessionId)
+    public Task CompleteAsync(string stateToken, string userId, string sessionId, string? redirectUrl = null)
     {
         if (_states.TryGetValue(stateToken, out var state))
         {
             state.UserId = userId;
             state.SessionId = sessionId;
+            state.RedirectUrl = redirectUrl;
         }
         return Task.CompletedTask;
     }

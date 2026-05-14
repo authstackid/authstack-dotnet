@@ -5,13 +5,13 @@ namespace Codesense.AuthStack.Tests.TestSupport;
 
 public class TestAuthHooks : IAuthStackHooks
 {
-    public List<(AuthStackIdentity AuthStackIdentity, bool IsNew)> SignInCalls { get; } = [];
+    public List<(AuthStackIdentity Identity, string Provider, bool IsNew)> SignInCalls { get; } = [];
     public List<(string UserId, string Provider)> LogoutCalls { get; } = [];
 
-    public Task OnSignedInAsync(AuthStackIdentity AuthStackIdentity, bool isNew)
+    public Task<AuthStackResult> OnSignedInAsync(AuthStackIdentity identity, string provider, bool isNew)
     {
-        SignInCalls.Add((AuthStackIdentity, isNew));
-        return Task.CompletedTask;
+        SignInCalls.Add((identity, provider, isNew));
+        return Task.FromResult(AuthStackResult.Default());
     }
 
     public Task OnSignedOutAsync(string userId, string provider)

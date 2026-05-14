@@ -110,11 +110,11 @@ public static class AuthEndpoints
                     }
                 }
 
-                await hooks.OnSignedInAsync(extIdentity, extIsNew);
+                var extResult = await hooks.OnSignedInAsync(extIdentity, payload.Provider, extIsNew);
                 var extSessionId = auth.CreateRefreshToken();
                 var extRefreshToken = auth.CreateRefreshToken();
                 await sessions.CreateAsync(extIdentity.UserId, extSessionId, extRefreshToken, payload.Provider);
-                await authStates.CompleteAsync(payload.ExtState, extIdentity.UserId, extSessionId);
+                await authStates.CompleteAsync(payload.ExtState, extIdentity.UserId, extSessionId, extResult.RedirectUrl);
                 var extPath = useHash ? "/#/ext-connected?state=" : "/ext-connected?state=";
                 return Results.Redirect($"{frontendBase}{extPath}{Uri.EscapeDataString(payload.ExtState)}");
             }
@@ -131,11 +131,11 @@ public static class AuthEndpoints
                 existingIdentity.LastLoginAt = DateTimeOffset.UtcNow.ToString("O");
                 await users.SaveAsync(existingIdentity);
 
-                await hooks.OnSignedInAsync(existingIdentity, isNew: false);
+                var hookResult = await hooks.OnSignedInAsync(existingIdentity, payload.Provider, isNew: false);
                 var sessionId = auth.CreateRefreshToken();
                 var refreshToken = auth.CreateRefreshToken();
                 await sessions.CreateAsync(existingIdentity.UserId, sessionId, refreshToken, payload.Provider);
-                await authStates.CompleteAsync(nonce, existingIdentity.UserId, sessionId);
+                await authStates.CompleteAsync(nonce, existingIdentity.UserId, sessionId, hookResult.RedirectUrl);
             }
             else
             {
@@ -308,9 +308,9 @@ public static class AuthEndpoints
             if (options.Value.UseAccessTokenCookie)
             {
                 AppendAccessTokenCookie(context, options.Value, accessToken);
-                return Results.Ok(new { status = "ok", accessTokenInCookie = true });
+                return Results.Ok(new { status = "ok", accessTokenInCookie = true, redirectUrl = authState.RedirectUrl });
             }
-            return Results.Ok(new { status = "ok", accessToken });
+            return Results.Ok(new { status = "ok", accessToken, redirectUrl = authState.RedirectUrl });
         });
 
         // POST /register — confirm opt-in registration after a new user verifies via OAuth
@@ -343,7 +343,7 @@ public static class AuthEndpoints
                 existing.LastLoginAt = DateTimeOffset.UtcNow.ToString("O");
                 await users.SaveAsync(existing);
 
-                await hooks.OnSignedInAsync(existing, isNew: false);
+                var existingHookResult = await hooks.OnSignedInAsync(existing, authState.Provider!, isNew: false);
                 var existingSessionId = auth.CreateRefreshToken();
                 var existingRefreshToken = auth.CreateRefreshToken();
                 await sessions.CreateAsync(existing.UserId, existingSessionId, existingRefreshToken, authState.Provider);
@@ -355,9 +355,9 @@ public static class AuthEndpoints
                 if (options.Value.UseAccessTokenCookie)
                 {
                     AppendAccessTokenCookie(context, options.Value, existingAt);
-                    return Results.Ok(new { accessTokenInCookie = true });
+                    return Results.Ok(new { accessTokenInCookie = true, redirectUrl = existingHookResult.RedirectUrl });
                 }
-                return Results.Ok(new { accessToken = existingAt });
+                return Results.Ok(new { accessToken = existingAt, redirectUrl = existingHookResult.RedirectUrl });
             }
 
             var identity = new AuthStackIdentity
@@ -376,7 +376,7 @@ public static class AuthEndpoints
                 return Results.Conflict(new { error = "registration_conflict", message = "An account with this email already exists." });
             }
 
-            await hooks.OnSignedInAsync(identity, isNew: true);
+            var newHookResult = await hooks.OnSignedInAsync(identity, authState.Provider!, isNew: true);
             var newSessionId = auth.CreateRefreshToken();
             var newRefreshToken = auth.CreateRefreshToken();
             await sessions.CreateAsync(identity.UserId, newSessionId, newRefreshToken, authState.Provider);
@@ -388,9 +388,9 @@ public static class AuthEndpoints
             if (options.Value.UseAccessTokenCookie)
             {
                 AppendAccessTokenCookie(context, options.Value, newAt);
-                return Results.Ok(new { accessTokenInCookie = true });
+                return Results.Ok(new { accessTokenInCookie = true, redirectUrl = newHookResult.RedirectUrl });
             }
-            return Results.Ok(new { accessToken = newAt });
+            return Results.Ok(new { accessToken = newAt, redirectUrl = newHookResult.RedirectUrl });
         });
 
         return app;

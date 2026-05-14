@@ -12,6 +12,7 @@ public interface IAuthStackStateStore
     /// without setting UserId or RefreshToken — the state remains until /register completes it.</summary>
     Task PendAsync(string stateToken, string email, string? displayName, string provider);
     /// <param name="sessionId">Opaque session ID to place in the cookie — not the refresh token.</param>
-    Task CompleteAsync(string stateToken, string userId, string sessionId);
+    /// <param name="redirectUrl">Optional URL from the hook result; included in the /exchange response.</param>
+    Task CompleteAsync(string stateToken, string userId, string sessionId, string? redirectUrl = null);
     Task DeleteAsync(string stateToken);
 }

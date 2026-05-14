@@ -42,13 +42,14 @@ internal class DynamoStateStore(DynamoAuthDb db) : IAuthStackStateStore
         await db.SaveAsync(entity);
     }
 
-    public async Task CompleteAsync(string stateToken, string userId, string sessionId)
+    public async Task CompleteAsync(string stateToken, string userId, string sessionId, string? redirectUrl = null)
     {
         var entity = await db.GetAsync<StateEntity>(stateToken);
         if (entity is null) return;
 
         entity.UserId = userId;
         entity.SessionId = sessionId;
+        entity.RedirectUrl = redirectUrl;
         await db.SaveAsync(entity);
     }
 
@@ -63,6 +64,7 @@ internal class DynamoStateStore(DynamoAuthDb db) : IAuthStackStateStore
         Email = e.Email,
         DisplayName = e.DisplayName,
         Provider = e.Provider,
+        RedirectUrl = e.RedirectUrl,
         ExpiresAt = e.ExpiresAt,
         Ttl = e.Ttl,
         CreatedAt = e.CreatedAt

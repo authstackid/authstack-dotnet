@@ -23,6 +23,9 @@ internal class StateEntity
     [DynamoDBProperty("provider")]
     public string? Provider { get; set; }
 
+    [DynamoDBProperty("redirectUrl")]
+    public string? RedirectUrl { get; set; }
+
     [DynamoDBProperty("expiresAt")]
     public string ExpiresAt { get; set; } = string.Empty;
 

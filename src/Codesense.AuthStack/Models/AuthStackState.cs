@@ -16,6 +16,10 @@ public class AuthStackState
     public string? DisplayName { get; set; }
     public string? Provider { get; set; }
 
+    /// <summary>Optional redirect URL returned by <see cref="Hooks.IAuthStackHooks.OnSignedInAsync"/>.
+    /// When set, /exchange includes it in the response so authstack-ui can navigate there.</summary>
+    public string? RedirectUrl { get; set; }
+
     /// <summary>ISO-8601 formatted expiration time (matches AuthStackSession.ExpiresAt format for consistency).
     /// The expiry time is computed by stores based on their configured TTL policy.</summary>
     public string ExpiresAt { get; set; } = string.Empty;
