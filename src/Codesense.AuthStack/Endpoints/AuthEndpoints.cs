@@ -191,6 +191,16 @@ public static class AuthEndpoints
             if (AuthStackSession is null)
                 return Results.Unauthorized();
 
+            // RFC 6819 §5.2.2.3: a rotated-tombstone appearing here means the old cookie was
+            // replayed after rotation — which implies theft. Cascade-revoke all user sessions so
+            // neither the attacker nor the real user retains a valid session; both must re-authenticate.
+            if (AuthStackSession.IsRotated)
+            {
+                await sessions.DeleteAllForUserAsync(AuthStackSession.UserId);
+                DeleteRefreshCookie(context, opts, prefix);
+                return Results.Unauthorized();
+            }
+
             // Note: DynamoDB TTL eviction may have up to ~48h lag; we enforce expiry at the application level
             // to ensure immediate revocation. InMemory store is redundant but harmless.
             if (!DateTimeOffset.TryParse(AuthStackSession.ExpiresAt, out var expiresAt) || expiresAt < DateTimeOffset.UtcNow)
@@ -203,9 +213,9 @@ public static class AuthEndpoints
             if (AuthStackIdentity is null)
                 return Results.Unauthorized();
 
-            // Rotate: delete old session, create new one with fresh sessionId and refreshToken.
-            // Sliding expiry: repeated refreshes extend the session lifetime indefinitely.
-            await sessions.DeleteAsync(incomingSessionId);
+            // Rotate: mark old session as a consumed tombstone (kept briefly for reuse detection),
+            // then create a new session. Sliding expiry extends the session lifetime on each refresh.
+            await sessions.MarkRotatedAsync(incomingSessionId);
             var newSessionId = auth.CreateRefreshToken();
             var newRefreshToken = auth.CreateRefreshToken();
             await sessions.CreateAsync(AuthStackIdentity.UserId, newSessionId, newRefreshToken, AuthStackSession.Provider);

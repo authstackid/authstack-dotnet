@@ -11,6 +11,7 @@ internal class SessionEntity
     [DynamoDBProperty("refreshToken")]
     public string RefreshToken { get; set; } = string.Empty;
 
+    [DynamoDBGlobalSecondaryIndexHashKey("userId-index")]
     [DynamoDBProperty("userId")]
     public string UserId { get; set; } = string.Empty;
 
@@ -22,4 +23,7 @@ internal class SessionEntity
 
     [DynamoDBProperty("createdAt")]
     public string CreatedAt { get; set; } = string.Empty;
+
+    [DynamoDBProperty("isRotated")]
+    public bool IsRotated { get; set; }
 }

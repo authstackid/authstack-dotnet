@@ -132,6 +132,31 @@ public class RefreshEndpointTests
     }
 
     [Fact]
+    public async Task Refresh_TokenReuse_CascadesRevocationAndRejectsLegitimateSession()
+    {
+        await using var web = await TestWebApp.CreateAsync();
+        await SignInAsync(web);
+        var originalToken = web.GetRefreshToken()!;
+
+        // Legitimate rotation: S1 → S2 (S1 is now a tombstone for the detection window)
+        var r1 = await web.Client.PostAsync("/api/v1/auth/refresh", null);
+        Assert.Equal(System.Net.HttpStatusCode.OK, r1.StatusCode);
+        var legitimateToken = web.GetRefreshToken()!;
+
+        // Attacker replays the already-rotated S1
+        web.SetRefreshToken(originalToken);
+        var reuseResponse = await web.Client.PostAsync("/api/v1/auth/refresh", null);
+
+        // Reuse is detected → cascade-revoke → 401
+        Assert.Equal(System.Net.HttpStatusCode.Unauthorized, reuseResponse.StatusCode);
+
+        // Legitimate session S2 is also revoked: even the real user must re-authenticate
+        web.SetRefreshToken(legitimateToken);
+        var legitimateResponse = await web.Client.PostAsync("/api/v1/auth/refresh", null);
+        Assert.Equal(System.Net.HttpStatusCode.Unauthorized, legitimateResponse.StatusCode);
+    }
+
+    [Fact]
     public async Task Refresh_UserDeletedAfterSessionCreation_ReturnsUnauthorized()
     {
         await using var web = await TestWebApp.CreateAsync();

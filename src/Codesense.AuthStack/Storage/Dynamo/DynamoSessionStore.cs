@@ -30,6 +30,24 @@ internal class DynamoSessionStore(DynamoAuthDb db, IOptions<AuthStackOptions> op
         return entity is null ? null : ToModel(entity);
     }
 
+    public async Task MarkRotatedAsync(string sessionId)
+    {
+        var entity = await db.GetAsync<SessionEntity>(sessionId);
+        if (entity is null) return;
+        entity.IsRotated = true;
+        // Short detection window: if the attacker replays within 5 minutes, cascade-revoke is triggered.
+        entity.ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(5).ToString("O");
+        await db.SaveAsync(entity);
+    }
+
+    public async Task DeleteAllForUserAsync(string userId)
+    {
+        // Queries the userId-index GSI to enumerate all sessions (live + tombstones) for this user.
+        var sessions = await db.QueryIndexAsync<SessionEntity>("userId-index", "userId", userId);
+        foreach (var s in sessions)
+            await db.DeleteAsync<SessionEntity>(s.SessionId);
+    }
+
     public Task DeleteAsync(string sessionId) =>
         db.DeleteAsync<SessionEntity>(sessionId);
 
@@ -40,7 +58,8 @@ internal class DynamoSessionStore(DynamoAuthDb db, IOptions<AuthStackOptions> op
         UserId = e.UserId,
         Provider = e.Provider,
         ExpiresAt = e.ExpiresAt,
-        CreatedAt = e.CreatedAt
+        CreatedAt = e.CreatedAt,
+        IsRotated = e.IsRotated,
     };
 
     private static SessionEntity ToEntity(AuthStackSession s) => new()
@@ -50,6 +69,7 @@ internal class DynamoSessionStore(DynamoAuthDb db, IOptions<AuthStackOptions> op
         UserId = s.UserId,
         Provider = s.Provider,
         ExpiresAt = s.ExpiresAt,
-        CreatedAt = s.CreatedAt
+        CreatedAt = s.CreatedAt,
+        IsRotated = s.IsRotated,
     };
 }

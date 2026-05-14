@@ -31,6 +31,7 @@ public class InMemorySessionStore(IOptions<AuthStackOptions> options) : IAuthSta
             return Task.FromResult<AuthStackSession?>(null);
 
         // Enforce expiry at the store level for consistency with the DynamoDB TTL contract.
+        // Rotated tombstones have a short ExpiresAt set by MarkRotatedAsync and are evicted here.
         if (DateTimeOffset.TryParse(AuthStackSession.ExpiresAt, out var expiresAt) && expiresAt < DateTimeOffset.UtcNow)
         {
             _sessions.TryRemove(sessionId, out _);
@@ -38,6 +39,38 @@ public class InMemorySessionStore(IOptions<AuthStackOptions> options) : IAuthSta
         }
 
         return Task.FromResult<AuthStackSession?>(AuthStackSession);
+    }
+
+    public Task MarkRotatedAsync(string sessionId)
+    {
+        if (_sessions.TryGetValue(sessionId, out var session))
+        {
+            // Replace with an immutable copy so the ConcurrentDictionary swap is atomic.
+            // 5-minute window: long enough to catch immediate replay, short enough to bound store growth.
+            var tombstone = new AuthStackSession
+            {
+                SessionId = session.SessionId,
+                RefreshToken = session.RefreshToken,
+                UserId = session.UserId,
+                Provider = session.Provider,
+                CreatedAt = session.CreatedAt,
+                IsRotated = true,
+                ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(5).ToString("O"),
+            };
+            _sessions[sessionId] = tombstone;
+        }
+        return Task.CompletedTask;
+    }
+
+    public Task DeleteAllForUserAsync(string userId)
+    {
+        var keys = _sessions
+            .Where(kv => kv.Value.UserId == userId)
+            .Select(kv => kv.Key)
+            .ToList();
+        foreach (var key in keys)
+            _sessions.TryRemove(key, out _);
+        return Task.CompletedTask;
     }
 
     public Task DeleteAsync(string sessionId)
