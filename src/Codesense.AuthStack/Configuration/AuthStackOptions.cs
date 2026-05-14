@@ -4,7 +4,7 @@ namespace Codesense.AuthStack.Configuration;
 
 public class AuthStackOptions
 {
-    public const string SectionName = "CodesenseAuthKit";
+    public const string SectionName = "AuthStack";
 
     public string JwtSecret { get; set; } = string.Empty;
     public string JwtIssuer { get; set; } = string.Empty;

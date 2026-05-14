@@ -16,9 +16,9 @@ namespace Codesense.AuthStack.Extensions;
 
 public static class ServiceCollectionExtensions
 {
-    /// <summary>Registers Codesense.AuthStack services. Chain .AddDynamoStores() or .AddInMemoryStores()
+    /// <summary>Registers AuthStack services. Chain .AddDynamoStores() or .AddInMemoryStores()
     /// to complete the setup.</summary>
-    public static AuthStackBuilder AddCodesenseAuthKit(
+    public static AuthStackBuilder AddAuthStack(
         this IServiceCollection services,
         IConfiguration configuration)
     {

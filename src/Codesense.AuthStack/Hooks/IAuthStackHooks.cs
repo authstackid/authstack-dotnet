@@ -3,7 +3,7 @@
 namespace Codesense.AuthStack.Hooks;
 
 /// <summary>Implement this interface in the consuming app to hook into auth lifecycle events.
-/// Register via services.AddCodesenseAuthKit().WithHooks&lt;T&gt;().</summary>
+/// Register via services.AddAuthStack().WithHooks&lt;T&gt;().</summary>
 public interface IAuthStackHooks
 {
     /// <summary>Called after a AuthStackIdentity successfully signs in via OAuth.

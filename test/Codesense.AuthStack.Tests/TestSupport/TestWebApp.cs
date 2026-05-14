@@ -43,13 +43,13 @@ public class TestWebApp : IAsyncDisposable
         var config = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
             {
-                ["CodesenseAuthKit:JwtSecret"] = "test-secret-must-be-at-least-32-chars!!",
-                ["CodesenseAuthKit:JwtIssuer"] = "test-issuer",
-                ["CodesenseAuthKit:AccessTokenMinutes"] = "15",
-                ["CodesenseAuthKit:RefreshTokenDays"] = "30",
-                ["CodesenseAuthKit:Flows"] = flows.ToString(),
-                ["CodesenseAuthKit:FrontendUrl"] = "http://localhost:5173",
-                ["CodesenseAuthKit:UseHashCallback"] = useHashCallback ? "true" : "false",
+                ["AuthStack:JwtSecret"] = "test-secret-must-be-at-least-32-chars!!",
+                ["AuthStack:JwtIssuer"] = "test-issuer",
+                ["AuthStack:AccessTokenMinutes"] = "15",
+                ["AuthStack:RefreshTokenDays"] = "30",
+                ["AuthStack:Flows"] = flows.ToString(),
+                ["AuthStack:FrontendUrl"] = "http://localhost:5173",
+                ["AuthStack:UseHashCallback"] = useHashCallback ? "true" : "false",
                 ["Logging:LogLevel:Default"] = "None",
             })
             .Build();
@@ -61,7 +61,7 @@ public class TestWebApp : IAsyncDisposable
         builder.Logging.SetMinimumLevel(LogLevel.None);
 
         builder.Services
-            .AddCodesenseAuthKit(builder.Configuration)
+            .AddAuthStack(builder.Configuration)
             .AddInMemoryStores();
 
         // Override NullAuthStackHooks with our singleton so all scopes share it
