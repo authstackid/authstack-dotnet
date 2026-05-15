@@ -1,4 +1,5 @@
-﻿using Codesense.AuthStack.Configuration;
+﻿using Amazon.DynamoDBv2.Model;
+using Codesense.AuthStack.Configuration;
 using Codesense.AuthStack.Models;
 using Codesense.AuthStack.Storage.Dynamo.Entities;
 using Microsoft.Extensions.Options;
@@ -30,14 +31,37 @@ internal class DynamoSessionStore(DynamoAuthDb db, IOptions<AuthStackOptions> op
         return entity is null ? null : ToModel(entity);
     }
 
-    public async Task MarkRotatedAsync(string sessionId)
+    public async Task<bool> MarkRotatedAsync(string sessionId)
     {
-        var entity = await db.GetAsync<SessionEntity>(sessionId);
-        if (entity is null) return;
-        entity.IsRotated = true;
-        // Short detection window: if the attacker replays within 5 minutes, cascade-revoke is triggered.
-        entity.ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(5).ToString("O");
-        await db.SaveAsync(entity);
+        // Conditional UpdateItem: succeeds only if the session exists and has not already been rotated.
+        // Two concurrent /refresh calls race here — one wins the condition (returns true) and owns
+        // the rotation; the other catches ConditionalCheckFailedException (returns false → 401).
+        // This prevents the double-session creation race described in RFC 6819 §5.2.2.3.
+        try
+        {
+            await db.RawClient.UpdateItemAsync(new UpdateItemRequest
+            {
+                TableName = $"{db.TablePrefix}sessions",
+                Key = new Dictionary<string, AttributeValue>
+                {
+                    ["sessionId"] = new AttributeValue { S = sessionId }
+                },
+                UpdateExpression = "SET isRotated = :t, expiresAt = :exp",
+                // Allow both: explicitly-false isRotated and absent isRotated (newly created sessions)
+                ConditionExpression = "attribute_exists(sessionId) AND (attribute_not_exists(isRotated) OR isRotated = :f)",
+                ExpressionAttributeValues = new Dictionary<string, AttributeValue>
+                {
+                    [":t"] = new AttributeValue { BOOL = true },
+                    [":f"] = new AttributeValue { BOOL = false },
+                    [":exp"] = new AttributeValue { S = DateTimeOffset.UtcNow.AddMinutes(5).ToString("O") }
+                }
+            });
+            return true;
+        }
+        catch (ConditionalCheckFailedException)
+        {
+            return false;
+        }
     }
 
     public async Task DeleteAllForUserAsync(string userId)

@@ -41,25 +41,25 @@ public class InMemorySessionStore(IOptions<AuthStackOptions> options) : IAuthSta
         return Task.FromResult<AuthStackSession?>(AuthStackSession);
     }
 
-    public Task MarkRotatedAsync(string sessionId)
+    public Task<bool> MarkRotatedAsync(string sessionId)
     {
-        if (_sessions.TryGetValue(sessionId, out var session))
+        if (!_sessions.TryGetValue(sessionId, out var session) || session.IsRotated)
+            return Task.FromResult(false);
+
+        // 5-minute tombstone: long enough to catch immediate replay, short enough to bound growth.
+        var tombstone = new AuthStackSession
         {
-            // Replace with an immutable copy so the ConcurrentDictionary swap is atomic.
-            // 5-minute window: long enough to catch immediate replay, short enough to bound store growth.
-            var tombstone = new AuthStackSession
-            {
-                SessionId = session.SessionId,
-                RefreshToken = session.RefreshToken,
-                UserId = session.UserId,
-                Provider = session.Provider,
-                CreatedAt = session.CreatedAt,
-                IsRotated = true,
-                ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(5).ToString("O"),
-            };
-            _sessions[sessionId] = tombstone;
-        }
-        return Task.CompletedTask;
+            SessionId = session.SessionId,
+            RefreshToken = session.RefreshToken,
+            UserId = session.UserId,
+            Provider = session.Provider,
+            CreatedAt = session.CreatedAt,
+            IsRotated = true,
+            ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(5).ToString("O"),
+        };
+        // TryUpdate is a CAS: succeeds only if the current value is still the same reference.
+        // Two concurrent /refresh calls race here — one wins (true), the other sees the tombstone (false).
+        return Task.FromResult(_sessions.TryUpdate(sessionId, tombstone, session));
     }
 
     public Task DeleteAllForUserAsync(string userId)

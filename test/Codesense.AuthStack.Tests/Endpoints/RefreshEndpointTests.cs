@@ -157,6 +157,24 @@ public class RefreshEndpointTests
     }
 
     [Fact]
+    public async Task Refresh_ConcurrentRequests_OnlyOneSucceeds()
+    {
+        // Two simultaneous /refresh calls for the same session must not both succeed.
+        // The first to win the MarkRotatedAsync CAS gets 200; the other gets 401.
+        await using var web = await TestWebApp.CreateAsync();
+        await SignInAsync(web);
+
+        // Fire both refresh requests concurrently before either can set a new cookie.
+        var t1 = web.Client.PostAsync("/api/v1/auth/refresh", null);
+        var t2 = web.Client.PostAsync("/api/v1/auth/refresh", null);
+        var responses = await Task.WhenAll(t1, t2);
+
+        var statuses = responses.Select(r => (int)r.StatusCode).OrderBy(s => s).ToArray();
+        // Exactly one 200 and one 401 — no double-session creation.
+        Assert.Equal([200, 401], statuses);
+    }
+
+    [Fact]
     public async Task Refresh_UserDeletedAfterSessionCreation_ReturnsUnauthorized()
     {
         await using var web = await TestWebApp.CreateAsync();

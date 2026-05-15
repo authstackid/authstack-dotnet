@@ -213,9 +213,12 @@ public static class AuthEndpoints
             if (AuthStackIdentity is null)
                 return Results.Unauthorized();
 
-            // Rotate: mark old session as a consumed tombstone (kept briefly for reuse detection),
-            // then create a new session. Sliding expiry extends the session lifetime on each refresh.
-            await sessions.MarkRotatedAsync(incomingSessionId);
+            // Rotate: atomically claim the session via CAS. A false return means a concurrent /refresh
+            // request already rotated this session — the winning request already set the new cookie,
+            // so the client will retry with it. Return 401 without creating a second new session.
+            if (!await sessions.MarkRotatedAsync(incomingSessionId))
+                return Results.Unauthorized();
+
             var newSessionId = auth.CreateRefreshToken();
             var newRefreshToken = auth.CreateRefreshToken();
             await sessions.CreateAsync(AuthStackIdentity.UserId, newSessionId, newRefreshToken, AuthStackSession.Provider);
