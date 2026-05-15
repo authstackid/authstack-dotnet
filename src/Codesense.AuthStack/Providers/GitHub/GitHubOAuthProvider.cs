@@ -15,7 +15,7 @@ public class GitHubOAuthProvider(IHttpClientFactory http, IOptions<AuthStackOpti
 
     public string Name => "github";
 
-    public string BuildAuthorizationUrl(string redirectUri, string state)
+    public string BuildAuthorizationUrl(string redirectUri, string state, string? oidcNonce = null)
     {
         var query = QueryString.Create(
         [
@@ -27,7 +27,7 @@ public class GitHubOAuthProvider(IHttpClientFactory http, IOptions<AuthStackOpti
         return "https://github.com/login/oauth/authorize" + query;
     }
 
-    public async Task<AuthStackUserInfo> ExchangeCodeAsync(string code, string redirectUri)
+    public async Task<AuthStackUserInfo> ExchangeCodeAsync(string code, string redirectUri, string? oidcNonce = null)
     {
         var client = http.CreateClient();
 

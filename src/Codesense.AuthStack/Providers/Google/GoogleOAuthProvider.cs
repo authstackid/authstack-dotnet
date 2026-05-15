@@ -15,7 +15,7 @@ public class GoogleOAuthProvider(IHttpClientFactory http, IOptions<AuthStackOpti
 
     public string Name => "google";
 
-    public string BuildAuthorizationUrl(string redirectUri, string state)
+    public string BuildAuthorizationUrl(string redirectUri, string state, string? oidcNonce = null)
     {
         var query = QueryString.Create(
         [
@@ -29,7 +29,7 @@ public class GoogleOAuthProvider(IHttpClientFactory http, IOptions<AuthStackOpti
         return "https://accounts.google.com/o/oauth2/v2/auth" + query;
     }
 
-    public async Task<AuthStackUserInfo> ExchangeCodeAsync(string code, string redirectUri)
+    public async Task<AuthStackUserInfo> ExchangeCodeAsync(string code, string redirectUri, string? oidcNonce = null)
     {
         var client = http.CreateClient();
 

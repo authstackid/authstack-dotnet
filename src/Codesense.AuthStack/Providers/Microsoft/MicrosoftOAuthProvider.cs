@@ -52,21 +52,26 @@ public class MicrosoftOAuthProvider : IAuthStackOAuthProvider
 
     public string Name => "microsoft";
 
-    public string BuildAuthorizationUrl(string redirectUri, string state)
+    public string BuildAuthorizationUrl(string redirectUri, string state, string? oidcNonce = null)
     {
-        var query = QueryString.Create(
-        [
+        var pairs = new List<KeyValuePair<string, string?>>
+        {
             KeyValuePair.Create<string, string?>("client_id", _clientId),
             KeyValuePair.Create<string, string?>("response_type", "code"),
             KeyValuePair.Create<string, string?>("redirect_uri", redirectUri),
             KeyValuePair.Create<string, string?>("scope", "openid email profile"),
             KeyValuePair.Create<string, string?>("state", state),
             KeyValuePair.Create<string, string?>("response_mode", "query")
-        ]);
-        return _microsoftOptions.GetAuthorizationEndpoint() + query;
+        };
+        // OIDC nonce prevents id_token replay: Microsoft embeds this value in the id_token
+        // nonce claim and we verify it in ExchangeCodeAsync (OIDC core §3.1.2.1).
+        if (oidcNonce is not null)
+            pairs.Add(KeyValuePair.Create<string, string?>("nonce", oidcNonce));
+
+        return _microsoftOptions.GetAuthorizationEndpoint() + QueryString.Create(pairs);
     }
 
-    public async Task<AuthStackUserInfo> ExchangeCodeAsync(string code, string redirectUri)
+    public async Task<AuthStackUserInfo> ExchangeCodeAsync(string code, string redirectUri, string? oidcNonce = null)
     {
         var client = _http.CreateClient();
 
@@ -121,6 +126,17 @@ public class MicrosoftOAuthProvider : IAuthStackOAuthProvider
 
             if (validatedToken is not JwtSecurityToken jwt)
                 throw new InvalidOperationException("Token validation did not return a valid JWT.");
+
+            // Verify the OIDC nonce claim to prevent id_token replay: Microsoft embeds the nonce
+            // value from the authorization request as-is in the id_token nonce claim.
+            if (oidcNonce is not null)
+            {
+                var nonceClaim = jwt.Claims.FirstOrDefault(c => c.Type == "nonce")?.Value;
+                if (nonceClaim is null)
+                    throw new InvalidOperationException("Microsoft id_token is missing the nonce claim.");
+                if (!string.Equals(nonceClaim, oidcNonce, StringComparison.Ordinal))
+                    throw new InvalidOperationException("Microsoft id_token nonce claim does not match the expected value.");
+            }
 
             var email = jwt.Claims.FirstOrDefault(c => c.Type == "email")?.Value
                 ?? jwt.Claims.FirstOrDefault(c => c.Type == "preferred_username")?.Value

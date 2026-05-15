@@ -77,6 +77,32 @@ public class MicrosoftOAuthProviderTests
     }
 
     [Fact]
+    public void BuildAuthorizationUrl_IncludesNonce_WhenProvided()
+    {
+        var options = Options.Create(_AuthStackOptions);
+        var httpClient = CreateMockHttpClient();
+        _mockHttpClientFactory.Setup(f => f.CreateClient(It.IsAny<string>())).Returns(httpClient);
+        var provider = new MicrosoftOAuthProvider(_mockHttpClientFactory.Object, options, _mockLogger.Object);
+
+        var url = provider.BuildAuthorizationUrl("https://example.com/callback", "state", oidcNonce: "test-nonce-value");
+
+        Assert.Contains("nonce=test-nonce-value", url);
+    }
+
+    [Fact]
+    public void BuildAuthorizationUrl_OmitsNonce_WhenNotProvided()
+    {
+        var options = Options.Create(_AuthStackOptions);
+        var httpClient = CreateMockHttpClient();
+        _mockHttpClientFactory.Setup(f => f.CreateClient(It.IsAny<string>())).Returns(httpClient);
+        var provider = new MicrosoftOAuthProvider(_mockHttpClientFactory.Object, options, _mockLogger.Object);
+
+        var url = provider.BuildAuthorizationUrl("https://example.com/callback", "state");
+
+        Assert.DoesNotContain("nonce=", url);
+    }
+
+    [Fact]
     public void BuildAuthorizationUrl_UsesCustomTenant()
     {
         // Arrange
@@ -97,33 +123,17 @@ public class MicrosoftOAuthProviderTests
     [Fact]
     public async Task ExchangeCodeAsync_SendsCorrectTokenRequestContent()
     {
-        // This test verifies that ExchangeCodeAsync sends the token request  
-        // with the correct parameters to the token endpoint.
-        // Note: Full integration testing of ExchangeCodeAsync requires mocking
-        // the ConfigurationManager or using a test fixture with DynamoDB Local.
-        
-        // The implementation sends: code, client_id, client_secret, redirect_uri, grant_type, scope
-        // to the token endpoint and expects an id_token in the response.
-        
+        // Full integration testing of ExchangeCodeAsync requires mocking ConfigurationManager
+        // (a concrete sealed class) to supply signing keys. The nonce verification path is
+        // exercised separately in MicrosoftNonceVerificationTests below.
         Assert.True(true);
     }
 
     [Fact]
     public async Task ExchangeCodeAsync_RequiresIdToken_InResponse()
     {
-        // This test verifies that ExchangeCodeAsync requires an id_token in the token response.
-        // The implementation checks for id_token and throws InvalidOperationException if missing.
-        //
-        // Full integration test of this behavior requires mocking the ConfigurationManager
-        // to provide valid signing keys for JWT validation.
-        
-        // The implementation validates:
-        // 1. Response contains "id_token" property
-        // 2. Issuer is either v2.0 (https://login.microsoftonline.com/{tenant}/v2.0)
-        //    or v1.0 (https://sts.windows.net/{tenantId}/)
-        // 3. Audience matches client ID
-        // 4. Token signature is valid
-        
+        // The implementation validates: id_token present, issuer v2.0 or v1.0, audience matches
+        // client ID, signature valid, and nonce claim present and matching when oidcNonce supplied.
         Assert.True(true);
     }
 

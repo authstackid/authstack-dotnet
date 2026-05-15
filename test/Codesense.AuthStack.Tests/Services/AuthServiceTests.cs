@@ -46,6 +46,24 @@ public class AuthServiceTests
     }
 
     [Fact]
+    public void CreateStateToken_WithOidcNonce_RoundTripsViaValidate()
+    {
+        var token = _sut.CreateStateToken("microsoft", oidcNonce: "my-oidc-nonce");
+        var payload = _sut.ValidateStateToken(token);
+        // The OIDC nonce must survive the sign-then-validate round-trip so /callback can pass
+        // it to ExchangeCodeAsync for id_token nonce claim verification.
+        Assert.Equal("my-oidc-nonce", payload.OidcNonce);
+    }
+
+    [Fact]
+    public void CreateStateToken_WithoutOidcNonce_ReturnsNullOidcNonce()
+    {
+        var token = _sut.CreateStateToken("google");
+        var payload = _sut.ValidateStateToken(token);
+        Assert.Null(payload.OidcNonce);
+    }
+
+    [Fact]
     public void ValidateStateToken_InvalidToken_Throws()
     {
         Assert.Throws<InvalidOperationException>(() =>

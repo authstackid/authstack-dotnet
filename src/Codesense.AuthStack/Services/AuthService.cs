@@ -16,7 +16,7 @@ public class AuthService(IOptions<AuthStackOptions> options) : IAuthService
     private readonly SymmetricSecurityKey _key =
         new(Encoding.UTF8.GetBytes(options.Value.JwtSecret));
 
-    public string CreateStateToken(string provider, string? extState = null, string? csrfHash = null)
+    public string CreateStateToken(string provider, string? extState = null, string? csrfHash = null, string? oidcNonce = null)
     {
         // 16 random bytes → 128-bit nonce; serves as both CSRF entropy and the per-token JTI for replay prevention.
         var nonce = Convert.ToBase64String(RandomNumberGenerator.GetBytes(16));
@@ -30,6 +30,9 @@ public class AuthService(IOptions<AuthStackOptions> options) : IAuthService
         // Embed the hash (not the raw token) so a leaked JWT doesn't expose the cookie value.
         if (csrfHash is not null)
             claims["csrfHash"] = csrfHash;
+        // OIDC nonce: carried through the state JWT so /callback can verify the id_token nonce claim.
+        if (oidcNonce is not null)
+            claims["oidcNonce"] = oidcNonce;
 
         var descriptor = new SecurityTokenDescriptor
         {
@@ -63,7 +66,8 @@ public class AuthService(IOptions<AuthStackOptions> options) : IAuthService
                 ?? throw new InvalidOperationException("Missing nonce claim in state token.");
             var extState = principal.FindFirstValue("extState");
             var csrfHash = principal.FindFirstValue("csrfHash");
-            return new StateTokenPayload(provider, extState, nonce, csrfHash);
+            var oidcNonce = principal.FindFirstValue("oidcNonce");
+            return new StateTokenPayload(provider, extState, nonce, csrfHash, oidcNonce);
         }
         catch (Exception ex) when (ex is not InvalidOperationException)
         {

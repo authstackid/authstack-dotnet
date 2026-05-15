@@ -2,18 +2,20 @@
 
 namespace Codesense.AuthStack.Services;
 
-// Nonce doubles as the JTI: it's a random value already embedded in the JWT that /callback
-// uses as a single-use token to enforce replay prevention without a separate jti claim.
-// CsrfHash is the SHA-256 hex of the per-login CSRF cookie value — /callback verifies the
-// cookie matches the hash to bind the state to the originating user agent.
-public record StateTokenPayload(string Provider, string? ExtState, string Nonce, string? CsrfHash);
+// Nonce doubles as the JTI: a random value embedded in the JWT that /callback uses as a
+// single-use token for replay prevention. CsrfHash is the SHA-256 hex of the per-login
+// CSRF cookie — /callback verifies it to bind the state to the originating user agent.
+// OidcNonce is a separate random value sent to OIDC providers (Microsoft) so the returned
+// id_token can be bound to this specific authorization request (OIDC core §3.1.2.1).
+public record StateTokenPayload(string Provider, string? ExtState, string Nonce, string? CsrfHash, string? OidcNonce);
 
 public interface IAuthService
 {
     /// <summary>Creates a short-lived signed JWT encoding the OAuth provider name.
     /// Optionally embeds an extension state token for the ext-connect flow.
-    /// Pass csrfHash (SHA-256 hex of the CSRF binding cookie) to bind the JWT to the user agent.</summary>
-    string CreateStateToken(string provider, string? extState = null, string? csrfHash = null);
+    /// Pass csrfHash (SHA-256 hex of the CSRF binding cookie) to bind the JWT to the user agent.
+    /// Pass oidcNonce to carry the OIDC nonce for id_token verification at /callback.</summary>
+    string CreateStateToken(string provider, string? extState = null, string? csrfHash = null, string? oidcNonce = null);
 
     /// <summary>Validates the state JWT and returns the embedded provider and optional extState.
     /// Throws <see cref="InvalidOperationException"/> if the token is invalid or expired.</summary>

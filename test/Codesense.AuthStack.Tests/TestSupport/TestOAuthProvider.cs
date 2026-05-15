@@ -17,10 +17,10 @@ public class TestOAuthProvider : IAuthStackOAuthProvider
     /// <summary>When set, RevokeTokenAsync throws this exception instead of completing successfully.</summary>
     public Exception? RevokeException { get; set; }
 
-    public string BuildAuthorizationUrl(string redirectUri, string state) =>
+    public string BuildAuthorizationUrl(string redirectUri, string state, string? oidcNonce = null) =>
         $"{AuthorizationUrlBase}?redirect_uri={Uri.EscapeDataString(redirectUri)}&state={Uri.EscapeDataString(state)}";
 
-    public Task<AuthStackUserInfo> ExchangeCodeAsync(string code, string redirectUri)
+    public Task<AuthStackUserInfo> ExchangeCodeAsync(string code, string redirectUri, string? oidcNonce = null)
     {
         if (ExchangeException is not null)
             throw ExchangeException;

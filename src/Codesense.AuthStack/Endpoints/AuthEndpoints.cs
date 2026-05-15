@@ -47,9 +47,12 @@ public static class AuthEndpoints
             var csrfToken = GenerateCsrfToken();
             AppendCsrfCookie(context, options.Value, csrfToken, prefix);
 
-            var state = auth.CreateStateToken(provider, csrfHash: HashCsrfToken(csrfToken));
+            // Generate a per-login OIDC nonce and carry it in the signed state JWT so /callback
+            // can verify the id_token nonce claim. Non-OIDC providers (GitHub, Google) ignore it.
+            var oidcNonce = GenerateOidcNonce();
+            var state = auth.CreateStateToken(provider, csrfHash: HashCsrfToken(csrfToken), oidcNonce: oidcNonce);
             var callbackUri = BuildCallbackUri(options.Value, request, prefix);
-            return Results.Redirect(oauthProvider.BuildAuthorizationUrl(callbackUri, state));
+            return Results.Redirect(oauthProvider.BuildAuthorizationUrl(callbackUri, state, oidcNonce));
         });
 
         // GET /callback?code=...&state=...
@@ -95,7 +98,7 @@ public static class AuthEndpoints
                 return Results.BadRequest(new { message = $"Unknown provider '{payload.Provider}' in state token." });
 
             AuthStackUserInfo userInfo;
-            try { userInfo = await oauthProvider.ExchangeCodeAsync(code, BuildCallbackUri(options.Value, request, prefix)); }
+            try { userInfo = await oauthProvider.ExchangeCodeAsync(code, BuildCallbackUri(options.Value, request, prefix), payload.OidcNonce); }
             catch (InvalidOperationException ex)
             {
                 return Results.BadRequest(new { message = ex.Message });
@@ -305,10 +308,11 @@ public static class AuthEndpoints
                 var csrfToken = GenerateCsrfToken();
                 AppendCsrfCookie(context, options.Value, csrfToken, prefix);
 
+                var extOidcNonce = GenerateOidcNonce();
                 await authStates.CreateAsync(state);
-                var internalState = auth.CreateStateToken(provider, extState: state, csrfHash: HashCsrfToken(csrfToken));
+                var internalState = auth.CreateStateToken(provider, extState: state, csrfHash: HashCsrfToken(csrfToken), oidcNonce: extOidcNonce);
                 var callbackUri = BuildCallbackUri(options.Value, request, prefix);
-                return Results.Redirect(oauthProvider.BuildAuthorizationUrl(callbackUri, internalState));
+                return Results.Redirect(oauthProvider.BuildAuthorizationUrl(callbackUri, internalState, extOidcNonce));
         // Note: /exchange is always registered (not flow-conditional) because it's used by both flows:
         // - Web flow: one-time nonce exchange for tokens at callback
         // - Extension flow: extension polls for pending auth state
@@ -511,6 +515,12 @@ public static class AuthEndpoints
     };
 
     // ── CSRF helpers ──────────────────────────────────────────────────────────
+
+    // Base64url-encoded 16 random bytes — sent to OIDC providers as the nonce param and verified
+    // against the id_token nonce claim on return to prevent token replay (OIDC core §3.1.2.1).
+    private static string GenerateOidcNonce() =>
+        Convert.ToBase64String(RandomNumberGenerator.GetBytes(16))
+            .Replace("+", "-").Replace("/", "_").TrimEnd('=');
 
     // Base64url-encoded 32 random bytes — unpredictable enough to serve as a CSRF binding token.
     private static string GenerateCsrfToken() =>
