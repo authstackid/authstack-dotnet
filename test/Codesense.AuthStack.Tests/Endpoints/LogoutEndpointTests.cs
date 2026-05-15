@@ -88,15 +88,14 @@ public class LogoutEndpointTests
     }
 
     [Fact]
-    public async Task Logout_ProviderRevocationThrows_StillDeletesSession()
+    public async Task Logout_HookThrows_StillDeletesSession()
     {
         await using var web = await TestWebApp.CreateAsync();
         await SignInAsync(web);
 
-        // Configure provider to throw on revocation
-        web.Provider.RevokeException = new InvalidOperationException("Provider offline");
+        web.Hooks.ThrowOnSignedOut = new InvalidOperationException("Hook failure");
 
-        // Logout should still succeed despite provider error
+        // Logout should still clear the session even if the hook throws
         var response = await web.Client.PostAsync("/api/v1/auth/logout", null);
 
         Assert.Equal(System.Net.HttpStatusCode.NoContent, response.StatusCode);

@@ -85,8 +85,7 @@ internal class DynamoIdentityStore(DynamoAuthDb db) : IAuthStackIdentityStore
         ["displayName"] = new AttributeValue { S = u.DisplayName },
         ["providers"] = new AttributeValue
         {
-            L = u.Providers.Select(p => new AttributeValue { S = p }).ToList(),
-            IsLSet = true
+            L = u.Providers.Select(p => new AttributeValue { S = p }).ToList()
         },
         ["createdAt"] = new AttributeValue { S = u.CreatedAt },
         ["lastLoginAt"] = new AttributeValue { S = u.LastLoginAt }

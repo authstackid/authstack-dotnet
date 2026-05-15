@@ -34,11 +34,18 @@ public class MicrosoftOAuthProviderTests
         };
     }
 
+    private IOptionsMonitor<AuthStackOptions> CreateOptionsMonitor(AuthStackOptions opts)
+    {
+        var mock = new Mock<IOptionsMonitor<AuthStackOptions>>();
+        mock.Setup(m => m.CurrentValue).Returns(opts);
+        return mock.Object;
+    }
+
     [Fact]
     public void Name_ReturnsMicrosoft()
     {
         // Arrange
-        var options = Options.Create(_AuthStackOptions);
+        var options = CreateOptionsMonitor(_AuthStackOptions);
         var httpClient = CreateMockHttpClient();
         _mockHttpClientFactory.Setup(f => f.CreateClient(It.IsAny<string>())).Returns(httpClient);
 
@@ -55,7 +62,7 @@ public class MicrosoftOAuthProviderTests
     public void BuildAuthorizationUrl_IncludesRequiredParameters()
     {
         // Arrange
-        var options = Options.Create(_AuthStackOptions);
+        var options = CreateOptionsMonitor(_AuthStackOptions);
         var httpClient = CreateMockHttpClient();
         _mockHttpClientFactory.Setup(f => f.CreateClient(It.IsAny<string>())).Returns(httpClient);
 
@@ -79,7 +86,7 @@ public class MicrosoftOAuthProviderTests
     [Fact]
     public void BuildAuthorizationUrl_IncludesNonce_WhenProvided()
     {
-        var options = Options.Create(_AuthStackOptions);
+        var options = CreateOptionsMonitor(_AuthStackOptions);
         var httpClient = CreateMockHttpClient();
         _mockHttpClientFactory.Setup(f => f.CreateClient(It.IsAny<string>())).Returns(httpClient);
         var provider = new MicrosoftOAuthProvider(_mockHttpClientFactory.Object, options, _mockLogger.Object);
@@ -92,7 +99,7 @@ public class MicrosoftOAuthProviderTests
     [Fact]
     public void BuildAuthorizationUrl_OmitsNonce_WhenNotProvided()
     {
-        var options = Options.Create(_AuthStackOptions);
+        var options = CreateOptionsMonitor(_AuthStackOptions);
         var httpClient = CreateMockHttpClient();
         _mockHttpClientFactory.Setup(f => f.CreateClient(It.IsAny<string>())).Returns(httpClient);
         var provider = new MicrosoftOAuthProvider(_mockHttpClientFactory.Object, options, _mockLogger.Object);
@@ -107,7 +114,7 @@ public class MicrosoftOAuthProviderTests
     {
         // Arrange
         _AuthStackOptions.Microsoft.Tenant = "contoso.onmicrosoft.com";
-        var options = Options.Create(_AuthStackOptions);
+        var options = CreateOptionsMonitor(_AuthStackOptions); // monitor re-reads CurrentValue each call
         var httpClient = CreateMockHttpClient();
         _mockHttpClientFactory.Setup(f => f.CreateClient(It.IsAny<string>())).Returns(httpClient);
 
@@ -142,7 +149,7 @@ public class MicrosoftOAuthProviderTests
     {
         // Arrange
         var refreshToken = "refresh-token-123";
-        var options = Options.Create(_AuthStackOptions);
+        var options = CreateOptionsMonitor(_AuthStackOptions);
         var httpClient = CreateMockHttpClient();
         _mockHttpClientFactory.Setup(f => f.CreateClient(It.IsAny<string>())).Returns(httpClient);
 
@@ -161,7 +168,7 @@ public class MicrosoftOAuthProviderTests
     {
         // Arrange
         var refreshToken = "refresh-token-456";
-        var options = Options.Create(_AuthStackOptions);
+        var options = CreateOptionsMonitor(_AuthStackOptions);
         var httpClient = CreateMockHttpClient();
         _mockHttpClientFactory.Setup(f => f.CreateClient(It.IsAny<string>())).Returns(httpClient);
 

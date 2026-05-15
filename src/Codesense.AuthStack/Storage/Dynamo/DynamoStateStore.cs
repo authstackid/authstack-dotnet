@@ -57,6 +57,30 @@ internal class DynamoStateStore(DynamoAuthDb db) : IAuthStackStateStore
     public Task DeleteAsync(string stateToken) =>
         db.DeleteAsync<StateEntity>(stateToken);
 
+    public async Task MarkEmailRevealedAsync(string stateToken)
+    {
+        // UpdateItem rather than read-modify-write to avoid a lost-update race between concurrent
+        // /exchange calls for the same registration_required nonce.
+        try
+        {
+            await db.RawClient.UpdateItemAsync(new UpdateItemRequest
+            {
+                TableName = $"{db.TablePrefix}auth-states",
+                Key = new Dictionary<string, AttributeValue>
+                {
+                    ["stateToken"] = new AttributeValue { S = stateToken }
+                },
+                UpdateExpression = "SET isEmailRevealed = :t",
+                ConditionExpression = "attribute_exists(stateToken)",
+                ExpressionAttributeValues = new Dictionary<string, AttributeValue>
+                {
+                    [":t"] = new AttributeValue { BOOL = true }
+                }
+            });
+        }
+        catch (ConditionalCheckFailedException) { }
+    }
+
     public async Task<bool> TryMarkStateJtiConsumedAsync(string jti)
     {
         // Raw PutItem with ConditionExpression is the only truly atomic check-and-set in DynamoDB.
@@ -93,6 +117,7 @@ internal class DynamoStateStore(DynamoAuthDb db) : IAuthStackStateStore
         DisplayName = e.DisplayName,
         Provider = e.Provider,
         RedirectUrl = e.RedirectUrl,
+        IsEmailRevealed = e.IsEmailRevealed,
         ExpiresAt = e.ExpiresAt,
         Ttl = e.Ttl,
         CreatedAt = e.CreatedAt

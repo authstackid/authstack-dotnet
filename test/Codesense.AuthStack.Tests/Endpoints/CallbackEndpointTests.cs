@@ -127,6 +127,33 @@ public class CallbackEndpointTests
     }
 
     [Fact]
+    public async Task Exchange_RegistrationRequired_SecondCallOmitsPii()
+    {
+        await using var web = await TestWebApp.CreateAsync();
+        var state = GetStateToken(web);
+
+        var callbackResponse = await web.Client.GetAsync(
+            $"/api/v1/auth/callback?code=any&state={Uri.EscapeDataString(state)}",
+            HttpCompletionOption.ResponseHeadersRead);
+
+        var location = callbackResponse.Headers.Location!.ToString();
+        var nonce = Uri.UnescapeDataString(new Uri(location).Query.TrimStart('?')
+            .Split('&').Select(p => p.Split('=')).First(p => p[0] == "nonce")[1]);
+
+        // First call returns email+displayName
+        var first = await web.Client.GetAsync($"/api/v1/auth/exchange?state={Uri.EscapeDataString(nonce)}");
+        var firstJson = await first.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("registration_required", firstJson.GetProperty("status").GetString());
+        Assert.Equal("test@example.com", firstJson.GetProperty("email").GetString());
+
+        // Second call must return status only — no PII
+        var second = await web.Client.GetAsync($"/api/v1/auth/exchange?state={Uri.EscapeDataString(nonce)}");
+        var secondJson = await second.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("registration_required", secondJson.GetProperty("status").GetString());
+        Assert.False(secondJson.TryGetProperty("email", out _), "email must not be present after first reveal");
+    }
+
+    [Fact]
     public async Task Callback_NewUser_Register_HookCalledWithIsNewTrue()
     {
         await using var web = await TestWebApp.CreateAsync();

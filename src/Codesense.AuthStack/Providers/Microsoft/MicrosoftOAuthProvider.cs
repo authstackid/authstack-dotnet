@@ -13,36 +13,38 @@ namespace Codesense.AuthStack.Providers.Microsoft;
 
 public class MicrosoftOAuthProvider : IAuthStackOAuthProvider
 {
-    private readonly string _clientId;
-    private readonly string _clientSecret;
-    private readonly MicrosoftProviderOptions _microsoftOptions;
+    private readonly IOptionsMonitor<AuthStackOptions> _optionsMonitor;
     private readonly ILogger<MicrosoftOAuthProvider>? _logger;
     private readonly IHttpClientFactory _http;
     private readonly ConfigurationManager<OpenIdConnectConfiguration> _configManager;
 
     public MicrosoftOAuthProvider(
         IHttpClientFactory http,
-        IOptions<AuthStackOptions> options,
+        IOptionsMonitor<AuthStackOptions> optionsMonitor,
         ILogger<MicrosoftOAuthProvider>? logger = null)
     {
-        _clientId = options.Value.Microsoft.ClientId;
-        _clientSecret = options.Value.Microsoft.ClientSecret;
-        _microsoftOptions = options.Value.Microsoft;
+        _optionsMonitor = optionsMonitor;
         _logger = logger;
         _http = http;
 
-        var metadataAddress = _microsoftOptions.GetMetadataAddress();
+        // Snapshot options once to build the JWKS ConfigurationManager — the cache must survive
+        // across requests, so it lives on the singleton. Metadata address changes require a restart
+        // (acceptable: this is a startup-time environment-level setting).
+        var initialOpts = optionsMonitor.CurrentValue.Microsoft;
+        var metadataAddress = initialOpts.GetMetadataAddress();
+
+        // Use the named HttpClient ("authstack-microsoft-metadata") so DI-registered handlers
+        // (Polly retries, request logging) are applied — avoids the raw `new HttpClient` anti-pattern.
+        // CreateClient is called once here because ConfigurationManager holds the retriever for
+        // the singleton lifetime; the underlying handler pool is managed by IHttpClientFactory.
         _configManager = new ConfigurationManager<OpenIdConnectConfiguration>(
             metadataAddress,
             new OpenIdConnectConfigurationRetriever(),
-            new HttpDocumentRetriever(new HttpClient
-            {
-                Timeout = TimeSpan.FromSeconds(_microsoftOptions.HttpTimeoutSeconds)
-            })
+            new HttpDocumentRetriever(http.CreateClient("authstack-microsoft-metadata"))
         )
         {
-            AutomaticRefreshInterval = TimeSpan.FromHours(_microsoftOptions.MetadataRefreshIntervalHours),
-            RefreshInterval = TimeSpan.FromHours(_microsoftOptions.MetadataCacheHours)
+            AutomaticRefreshInterval = TimeSpan.FromHours(initialOpts.MetadataRefreshIntervalHours),
+            RefreshInterval = TimeSpan.FromHours(initialOpts.MetadataCacheHours)
         };
 
         _logger?.LogInformation(
@@ -54,9 +56,12 @@ public class MicrosoftOAuthProvider : IAuthStackOAuthProvider
 
     public string BuildAuthorizationUrl(string redirectUri, string state, string? oidcNonce = null)
     {
+        // Read CurrentValue so config reloads (e.g. rotated client credentials) are picked up
+        // without requiring a restart. The JWKS ConfigurationManager is still built once above.
+        var opts = _optionsMonitor.CurrentValue.Microsoft;
         var pairs = new List<KeyValuePair<string, string?>>
         {
-            KeyValuePair.Create<string, string?>("client_id", _clientId),
+            KeyValuePair.Create<string, string?>("client_id", opts.ClientId),
             KeyValuePair.Create<string, string?>("response_type", "code"),
             KeyValuePair.Create<string, string?>("redirect_uri", redirectUri),
             KeyValuePair.Create<string, string?>("scope", "openid email profile"),
@@ -68,20 +73,21 @@ public class MicrosoftOAuthProvider : IAuthStackOAuthProvider
         if (oidcNonce is not null)
             pairs.Add(KeyValuePair.Create<string, string?>("nonce", oidcNonce));
 
-        return _microsoftOptions.GetAuthorizationEndpoint() + QueryString.Create(pairs);
+        return opts.GetAuthorizationEndpoint() + QueryString.Create(pairs);
     }
 
     public async Task<AuthStackUserInfo> ExchangeCodeAsync(string code, string redirectUri, string? oidcNonce = null)
     {
+        var opts = _optionsMonitor.CurrentValue.Microsoft;
         var client = _http.CreateClient();
 
         var tokenResponse = await client.PostAsync(
-            _microsoftOptions.GetTokenEndpoint(),
+            opts.GetTokenEndpoint(),
             new FormUrlEncodedContent(
             [
                 KeyValuePair.Create("code", code),
-                KeyValuePair.Create("client_id", _clientId),
-                KeyValuePair.Create("client_secret", _clientSecret),
+                KeyValuePair.Create("client_id", opts.ClientId),
+                KeyValuePair.Create("client_secret", opts.ClientSecret),
                 KeyValuePair.Create("redirect_uri", redirectUri),
                 KeyValuePair.Create("grant_type", "authorization_code"),
                 KeyValuePair.Create("scope", "openid email profile")
@@ -113,7 +119,7 @@ public class MicrosoftOAuthProvider : IAuthStackOAuthProvider
                     throw new SecurityTokenInvalidIssuerException($"Invalid issuer: {issuer}");
                 },
                 ValidateAudience = true,
-                ValidAudience = _clientId,
+                ValidAudience = opts.ClientId,
                 ValidateLifetime = true,
                 ClockSkew = TimeSpan.FromSeconds(60),
                 ValidateIssuerSigningKey = true,

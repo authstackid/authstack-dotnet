@@ -2,10 +2,8 @@
 
 public class AuthStackSession
 {
-    /// <summary>Opaque random ID stored in the cookie. Never equals RefreshToken.</summary>
+    /// <summary>Opaque random ID stored in the cookie.</summary>
     public string SessionId { get; set; } = string.Empty;
-    /// <summary>Server-side credential. Never exposed to the client.</summary>
-    public string RefreshToken { get; set; } = string.Empty;
     /// <summary>True when this session has been consumed by rotation. Kept briefly so /refresh
     /// can detect reuse of the old cookie and cascade-revoke the user's live sessions.</summary>
     public bool IsRotated { get; set; }

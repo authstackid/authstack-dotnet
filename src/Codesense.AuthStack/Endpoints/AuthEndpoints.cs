@@ -141,8 +141,7 @@ public static class AuthEndpoints
 
                 var extResult = await hooks.OnSignedInAsync(extIdentity, payload.Provider, extIsNew);
                 var extSessionId = auth.CreateRefreshToken();
-                var extRefreshToken = auth.CreateRefreshToken();
-                await sessions.CreateAsync(extIdentity.UserId, extSessionId, extRefreshToken, payload.Provider);
+                await sessions.CreateAsync(extIdentity.UserId, extSessionId, payload.Provider);
                 await authStates.CompleteAsync(payload.ExtState, extIdentity.UserId, extSessionId, extResult.RedirectUrl);
                 var extPath = useHash ? "/#/ext-connected?state=" : "/ext-connected?state=";
                 return Results.Redirect($"{frontendBase}{extPath}{Uri.EscapeDataString(payload.ExtState)}");
@@ -162,8 +161,7 @@ public static class AuthEndpoints
 
                 var hookResult = await hooks.OnSignedInAsync(existingIdentity, payload.Provider, isNew: false);
                 var sessionId = auth.CreateRefreshToken();
-                var refreshToken = auth.CreateRefreshToken();
-                await sessions.CreateAsync(existingIdentity.UserId, sessionId, refreshToken, payload.Provider);
+                await sessions.CreateAsync(existingIdentity.UserId, sessionId, payload.Provider);
                 await authStates.CompleteAsync(nonce, existingIdentity.UserId, sessionId, hookResult.RedirectUrl);
             }
             else
@@ -223,8 +221,7 @@ public static class AuthEndpoints
                 return Results.Unauthorized();
 
             var newSessionId = auth.CreateRefreshToken();
-            var newRefreshToken = auth.CreateRefreshToken();
-            await sessions.CreateAsync(AuthStackIdentity.UserId, newSessionId, newRefreshToken, AuthStackSession.Provider);
+            await sessions.CreateAsync(AuthStackIdentity.UserId, newSessionId, AuthStackSession.Provider);
 
             AppendRefreshCookie(context, opts, newSessionId, prefix);
             var refreshedAccessToken = auth.IssueAccessToken(AuthStackIdentity);
@@ -241,10 +238,10 @@ public static class AuthEndpoints
         // POST /logout
         group.MapPost("logout", async (
             IAuthStackSessionStore sessions,
-            IEnumerable<IAuthStackOAuthProvider> providers,
             IAuthStackHooks hooks,
             IOptions<AuthStackOptions> options,
-            HttpContext context) =>
+            HttpContext context,
+            ILogger<AuthService> logger) =>
         {
             var opts = options.Value;
             var incomingSessionId = context.Request.Cookies[opts.RefreshCookieName];
@@ -255,22 +252,19 @@ public static class AuthEndpoints
 
             if (AuthStackSession is not null)
             {
-                // Revoke the server-side refresh token with the OAuth provider (not the cookie session ID)
-                var provider = GetProvider(providers, AuthStackSession.Provider);
-                if (provider is not null)
-                {
-                    try
-                    {
-                        await provider.RevokeTokenAsync(AuthStackSession.RefreshToken);
-                    }
-                    catch
-                    {
-                        // Provider revocation failures should not prevent logout
-                        // The session is still deleted from our store
-                    }
-                }
+                // OAuth provider refresh-token revocation is not performed here: the session store
+                // never held the provider's OAuth refresh token — only an internal session ID.
+                // Provider-side revocation would require storing the OAuth token separately (future work).
 
-                await hooks.OnSignedOutAsync(AuthStackSession.UserId, AuthStackSession.Provider);
+                try
+                {
+                    await hooks.OnSignedOutAsync(AuthStackSession.UserId, AuthStackSession.Provider);
+                }
+                catch (Exception ex)
+                {
+                    // Hook failures should not prevent local logout — the session is still deleted.
+                    logger.LogWarning(ex, "OnSignedOutAsync hook threw during logout for user {UserId}", AuthStackSession.UserId);
+                }
                 await sessions.DeleteAsync(incomingSessionId!);
             }
 
@@ -334,9 +328,16 @@ public static class AuthEndpoints
             if (authState is null)
                 return Results.NotFound(new { error = "token_invalid", message = "State token not found or expired." });
 
-            // Pending registration — new user has authenticated but not yet confirmed their account
+            // Pending registration — new user has authenticated but not yet confirmed their account.
+            // Email+displayName are only returned once (first call) to limit the exposure window;
+            // subsequent calls return the status flag only — the client already has the PII.
             if (authState.Email is not null && authState.UserId is null)
+            {
+                if (authState.IsEmailRevealed)
+                    return Results.Ok(new { status = "registration_required" });
+                await authStates.MarkEmailRevealedAsync(state);
                 return Results.Ok(new { status = "registration_required", email = authState.Email, displayName = authState.DisplayName });
+            }
 
             // Extension flow polling — OAuth not yet complete
             if (authState.UserId is null || authState.SessionId is null)
@@ -395,8 +396,7 @@ public static class AuthEndpoints
 
                 var existingHookResult = await hooks.OnSignedInAsync(existing, authState.Provider!, isNew: false);
                 var existingSessionId = auth.CreateRefreshToken();
-                var existingRefreshToken = auth.CreateRefreshToken();
-                await sessions.CreateAsync(existing.UserId, existingSessionId, existingRefreshToken, authState.Provider);
+                await sessions.CreateAsync(existing.UserId, existingSessionId, authState.Provider);
                 await authStates.DeleteAsync(body.State);
 
                 context.Response.Headers.CacheControl = "no-store";
@@ -428,8 +428,7 @@ public static class AuthEndpoints
 
             var newHookResult = await hooks.OnSignedInAsync(identity, authState.Provider!, isNew: true);
             var newSessionId = auth.CreateRefreshToken();
-            var newRefreshToken = auth.CreateRefreshToken();
-            await sessions.CreateAsync(identity.UserId, newSessionId, newRefreshToken, authState.Provider);
+            await sessions.CreateAsync(identity.UserId, newSessionId, authState.Provider);
             await authStates.DeleteAsync(body.State);
 
             context.Response.Headers.CacheControl = "no-store";

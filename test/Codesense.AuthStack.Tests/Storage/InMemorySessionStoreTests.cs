@@ -1,4 +1,4 @@
-﻿using Codesense.AuthStack.Configuration;
+using Codesense.AuthStack.Configuration;
 using Codesense.AuthStack.Storage.InMemory;
 using Microsoft.Extensions.Options;
 
@@ -14,10 +14,9 @@ public class InMemorySessionStoreTests
     [Fact]
     public async Task CreateAsync_ReturnsSessionWithExpiry()
     {
-        var session = await _sut.CreateAsync("user-1", "session-id-1", "token-abc", "google");
+        var session = await _sut.CreateAsync("user-1", "session-id-1", "google");
 
         Assert.Equal("session-id-1", session.SessionId);
-        Assert.Equal("token-abc", session.RefreshToken);
         Assert.Equal("user-1", session.UserId);
         Assert.Equal("google", session.Provider);
         Assert.NotEmpty(session.ExpiresAt);
@@ -36,30 +35,19 @@ public class InMemorySessionStoreTests
     [Fact]
     public async Task GetAsync_AfterCreate_ReturnsSession()
     {
-        await _sut.CreateAsync("user-1", "session-id-1", "token-abc", "github");
+        await _sut.CreateAsync("user-1", "session-id-1", "github");
 
         var result = await _sut.GetAsync("session-id-1");
         Assert.NotNull(result);
         Assert.Equal("session-id-1", result.SessionId);
-        Assert.Equal("token-abc", result.RefreshToken);
         Assert.Equal("user-1", result.UserId);
         Assert.Equal("github", result.Provider);
     }
 
     [Fact]
-    public async Task GetAsync_ByRefreshToken_ReturnsNull()
-    {
-        // Lookup must be by sessionId, not by refreshToken
-        await _sut.CreateAsync("user-1", "session-id-1", "token-abc", "github");
-
-        var result = await _sut.GetAsync("token-abc");
-        Assert.Null(result);
-    }
-
-    [Fact]
     public async Task DeleteAsync_RemovesSession()
     {
-        await _sut.CreateAsync("user-1", "session-id-1", "token-abc", "microsoft");
+        await _sut.CreateAsync("user-1", "session-id-1", "microsoft");
         await _sut.DeleteAsync("session-id-1");
 
         var result = await _sut.GetAsync("session-id-1");

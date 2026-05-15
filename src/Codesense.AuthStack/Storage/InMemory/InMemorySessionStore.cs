@@ -10,12 +10,11 @@ public class InMemorySessionStore(IOptions<AuthStackOptions> options) : IAuthSta
     private readonly int _refreshTokenDays = options.Value.RefreshTokenDays;
     private readonly ConcurrentDictionary<string, AuthStackSession> _sessions = new();
 
-    public Task<AuthStackSession> CreateAsync(string userId, string sessionId, string refreshToken, string provider)
+    public Task<AuthStackSession> CreateAsync(string userId, string sessionId, string provider)
     {
         var AuthStackSession = new AuthStackSession
         {
             SessionId = sessionId,
-            RefreshToken = refreshToken,
             UserId = userId,
             Provider = provider,
             ExpiresAt = DateTimeOffset.UtcNow.AddDays(_refreshTokenDays).ToString("O"),
@@ -50,7 +49,6 @@ public class InMemorySessionStore(IOptions<AuthStackOptions> options) : IAuthSta
         var tombstone = new AuthStackSession
         {
             SessionId = session.SessionId,
-            RefreshToken = session.RefreshToken,
             UserId = session.UserId,
             Provider = session.Provider,
             CreatedAt = session.CreatedAt,

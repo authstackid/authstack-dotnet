@@ -95,8 +95,7 @@ public class RefreshEndpointTests
         var authService = scope.ServiceProvider.GetRequiredService<IAuthService>();
 
         var sessionId = authService.CreateRefreshToken();
-        var refreshToken = authService.CreateRefreshToken();
-        await sessions.CreateAsync("user-1", sessionId, refreshToken, "test");
+        await sessions.CreateAsync("user-1", sessionId, "test");
         await sessions.DeleteAsync(sessionId);
 
         web.SetRefreshToken(sessionId);
@@ -185,8 +184,7 @@ public class RefreshEndpointTests
 
         // Create a session for a user ID that doesn't exist (simulating user was deleted)
         var sessionId = authService.CreateRefreshToken();
-        var refreshToken = authService.CreateRefreshToken();
-        await sessions.CreateAsync("user-that-doesnt-exist", sessionId, refreshToken, "test");
+        await sessions.CreateAsync("user-that-doesnt-exist", sessionId, "test");
 
         web.SetRefreshToken(sessionId);
         var response = await web.Client.PostAsync("/api/v1/auth/refresh", null);

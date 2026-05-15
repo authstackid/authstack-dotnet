@@ -26,6 +26,9 @@ internal class StateEntity
     [DynamoDBProperty("redirectUrl")]
     public string? RedirectUrl { get; set; }
 
+    [DynamoDBProperty("isEmailRevealed")]
+    public bool IsEmailRevealed { get; set; }
+
     [DynamoDBProperty("expiresAt")]
     public string ExpiresAt { get; set; } = string.Empty;
 

@@ -4,9 +4,8 @@ namespace Codesense.AuthStack.Storage;
 
 public interface IAuthStackSessionStore
 {
-    /// <param name="sessionId">Opaque ID that goes in the cookie.</param>
-    /// <param name="refreshToken">Server-side credential — never exposed to the client.</param>
-    Task<AuthStackSession> CreateAsync(string userId, string sessionId, string refreshToken, string provider);
+    /// <param name="sessionId">Opaque random ID that goes in the HttpOnly cookie.</param>
+    Task<AuthStackSession> CreateAsync(string userId, string sessionId, string provider);
     Task<AuthStackSession?> GetAsync(string sessionId);
     /// <summary>Atomically mark a session as consumed by rotation. The tombstone is kept for a short
     /// detection window so /refresh can distinguish reuse of a stale cookie (triggers cascade revocation)

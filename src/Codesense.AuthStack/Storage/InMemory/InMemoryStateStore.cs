@@ -6,11 +6,20 @@ namespace Codesense.AuthStack.Storage.InMemory;
 public class InMemoryStateStore : IAuthStackStateStore
 {
     private const int TtlMinutes = 10;
+    // Hard cap on live state entries. Without a bound, an unauthenticated caller can fill the
+    // dictionary unboundedly. Expired entries are pruned before each CreateAsync so legitimate
+    // traffic never hits the cap under normal load.
+    private const int MaxCapacity = 1_000;
     private readonly ConcurrentDictionary<string, AuthStackState> _states = new();
     private readonly ConcurrentDictionary<string, long> _consumedJtis = new();
 
     public Task CreateAsync(string stateToken)
     {
+        PurgeExpiredStates();
+
+        if (_states.Count >= MaxCapacity)
+            throw new InvalidOperationException("State store capacity exceeded. Too many pending auth flows.");
+
         var expiresAt = DateTimeOffset.UtcNow.AddMinutes(TtlMinutes);
         var AuthStackState = new AuthStackState
         {
@@ -19,11 +28,24 @@ public class InMemoryStateStore : IAuthStackStateStore
             Ttl = expiresAt.ToUnixTimeSeconds(),
             CreatedAt = DateTimeOffset.UtcNow.ToString("O")
         };
-        
+
         if (!_states.TryAdd(stateToken, AuthStackState))
             throw new InvalidOperationException($"State token '{stateToken}' already exists. Possible duplicate or replay attempt.");
-        
+
         return Task.CompletedTask;
+    }
+
+    // Evicts entries whose ExpiresAt has passed. Called before CreateAsync so legitimate traffic
+    // never hits MaxCapacity under normal load. The O(n) scan is acceptable — the dictionary is
+    // bounded and this runs infrequently relative to request volume.
+    private void PurgeExpiredStates()
+    {
+        var now = DateTimeOffset.UtcNow;
+        foreach (var (key, state) in _states)
+        {
+            if (DateTimeOffset.TryParse(state.ExpiresAt, out var exp) && exp < now)
+                _states.TryRemove(key, out _);
+        }
     }
 
     public Task<AuthStackState?> GetAsync(string stateToken)
@@ -66,6 +88,13 @@ public class InMemoryStateStore : IAuthStackStateStore
     public Task DeleteAsync(string stateToken)
     {
         _states.TryRemove(stateToken, out _);
+        return Task.CompletedTask;
+    }
+
+    public Task MarkEmailRevealedAsync(string stateToken)
+    {
+        if (_states.TryGetValue(stateToken, out var state))
+            state.IsEmailRevealed = true;
         return Task.CompletedTask;
     }
 

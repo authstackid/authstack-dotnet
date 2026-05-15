@@ -40,11 +40,10 @@ public class InMemoryConcurrencyTests
         var store = new InMemorySessionStore(options);
 
         var sessionIds = Enumerable.Range(0, 50).Select(i => $"session-{i}").ToList();
-        var refreshTokens = Enumerable.Range(0, 50).Select(i => $"token-{i}").ToList();
 
         // Concurrent creates
         var createTasks = sessionIds.Select((sid, i) =>
-            store.CreateAsync($"user-{i}", sid, refreshTokens[i], "google"));
+            store.CreateAsync($"user-{i}", sid, "google"));
         await Task.WhenAll(createTasks);
 
         // Concurrent reads by sessionId

@@ -74,6 +74,38 @@ public class InMemoryStateStoreTests
     }
 
     [Fact]
+    public async Task MarkEmailRevealedAsync_SetsFlag()
+    {
+        await _sut.CreateAsync("state-token-1");
+        await _sut.PendAsync("state-token-1", "user@example.com", "User", "google");
+
+        await _sut.MarkEmailRevealedAsync("state-token-1");
+
+        var result = await _sut.GetAsync("state-token-1");
+        Assert.True(result!.IsEmailRevealed);
+    }
+
+    [Fact]
+    public async Task MarkEmailRevealedAsync_NonExistent_DoesNotThrow()
+    {
+        await _sut.MarkEmailRevealedAsync("does-not-exist"); // should not throw
+    }
+
+    [Fact]
+    public async Task CreateAsync_AtCapacity_Throws()
+    {
+        // Fill to capacity — uses reflection to get MaxCapacity constant
+        var maxCapacity = (int)typeof(InMemoryStateStore)
+            .GetField("MaxCapacity", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!
+            .GetValue(null)!;
+
+        for (var i = 0; i < maxCapacity; i++)
+            await _sut.CreateAsync($"token-{i}");
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => _sut.CreateAsync("overflow-token"));
+    }
+
+    [Fact]
     public async Task GetAsync_AfterTtlExpiry_ReturnsNull()
     {
         // Create a state token and then manually expire it by overwriting it

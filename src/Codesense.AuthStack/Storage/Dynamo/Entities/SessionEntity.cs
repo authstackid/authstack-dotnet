@@ -8,9 +8,6 @@ internal class SessionEntity
     [DynamoDBHashKey("sessionId")]
     public string SessionId { get; set; } = string.Empty;
 
-    [DynamoDBProperty("refreshToken")]
-    public string RefreshToken { get; set; } = string.Empty;
-
     [DynamoDBGlobalSecondaryIndexHashKey("userId-index")]
     [DynamoDBProperty("userId")]
     public string UserId { get; set; } = string.Empty;

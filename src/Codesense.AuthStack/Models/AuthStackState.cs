@@ -20,6 +20,11 @@ public class AuthStackState
     /// When set, /exchange includes it in the response so authstack-ui can navigate there.</summary>
     public string? RedirectUrl { get; set; }
 
+    /// <summary>True once /exchange has returned email+displayName for a registration_required state.
+    /// Subsequent calls return the status flag only — no PII — to limit the exposure window from
+    /// 10 minutes (state TTL) to a single reveal.</summary>
+    public bool IsEmailRevealed { get; set; }
+
     /// <summary>ISO-8601 formatted expiration time (matches AuthStackSession.ExpiresAt format for consistency).
     /// The expiry time is computed by stores based on their configured TTL policy.</summary>
     public string ExpiresAt { get; set; } = string.Empty;

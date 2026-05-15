@@ -41,10 +41,18 @@ public static class ServiceCollectionExtensions
         if (opts.Google.IsConfigured)
             services.AddScoped<IAuthStackOAuthProvider, GoogleOAuthProvider>();
         if (opts.Microsoft.IsConfigured)
+        {
+            // Named client for OIDC metadata fetches — goes through any DI-registered handlers
+            // (Polly, logging) rather than bypassing them with `new HttpClient`.
+            services.AddHttpClient("authstack-microsoft-metadata", client =>
+            {
+                client.Timeout = TimeSpan.FromSeconds(opts.Microsoft.HttpTimeoutSeconds);
+            });
             // Singleton so the ConfigurationManager<OpenIdConnectConfiguration> (and its JWKS cache)
-            // survives across requests. All dependencies (IHttpClientFactory, IOptions, ILogger) support
-            // singleton lifetime.
+            // survives across requests. All dependencies (IHttpClientFactory, IOptionsMonitor, ILogger)
+            // support singleton lifetime.
             services.AddSingleton<IAuthStackOAuthProvider, MicrosoftOAuthProvider>();
+        }
         if (opts.GitHub.IsConfigured)
             services.AddScoped<IAuthStackOAuthProvider, GitHubOAuthProvider>();
 
