@@ -2,7 +2,7 @@ namespace Codesense.AuthStack.Configuration;
 
 public class ProviderEntry
 {
-    public string Id           { get; set; } = string.Empty;
+    // Id is intentionally absent — the owning Dictionary<string, ProviderEntry> key is the id.
     // "oauth" for standard authorization-code + userinfo (Google, GitHub)
     // "oidc" for discovery-based id_token validation (Microsoft, Okta, etc.)
     public string Type         { get; set; } = string.Empty;

@@ -38,9 +38,9 @@ public static class ServiceCollectionExtensions
         var opts = new AuthStackOptions();
         configuration.GetSection(AuthStackOptions.SectionName).Bind(opts);
 
-        foreach (var entry in opts.Providers.Where(p => p.IsConfigured))
+        foreach (var (id, entry) in opts.Providers.Where(kvp => kvp.Value.IsConfigured))
         {
-            switch (entry.Id.ToLowerInvariant())
+            switch (id.ToLowerInvariant())
             {
                 case "google":
                     services.AddScoped<IAuthStackOAuthProvider, GoogleOAuthProvider>();

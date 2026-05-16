@@ -9,8 +9,7 @@ namespace Codesense.AuthStack.Providers.Google;
 
 public class GoogleOAuthProvider(IHttpClientFactory http, IOptions<AuthStackOptions> options, ILogger<GoogleOAuthProvider>? logger = null) : IAuthStackOAuthProvider
 {
-    private readonly ProviderEntry _entry = options.Value.Providers
-        .First(p => p.Id.Equals("google", StringComparison.OrdinalIgnoreCase));
+    private readonly ProviderEntry _entry = options.Value.Providers["google"];
     private readonly ILogger<GoogleOAuthProvider>? _logger = logger;
 
     public string Name => "google";

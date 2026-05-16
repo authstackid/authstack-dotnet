@@ -9,8 +9,7 @@ namespace Codesense.AuthStack.Providers.GitHub;
 
 public class GitHubOAuthProvider(IHttpClientFactory http, IOptions<AuthStackOptions> options, ILogger<GitHubOAuthProvider>? logger = null) : IAuthStackOAuthProvider
 {
-    private readonly ProviderEntry _entry = options.Value.Providers
-        .First(p => p.Id.Equals("github", StringComparison.OrdinalIgnoreCase));
+    private readonly ProviderEntry _entry = options.Value.Providers["github"];
     private readonly ILogger<GitHubOAuthProvider>? _logger = logger;
 
     public string Name => "github";

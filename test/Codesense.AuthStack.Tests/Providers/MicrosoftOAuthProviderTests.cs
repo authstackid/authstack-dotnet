@@ -25,17 +25,16 @@ public class MicrosoftOAuthProviderTests
         _mockLogger = new Mock<ILogger<MicrosoftOAuthProvider>>();
         _AuthStackOptions = new AuthStackOptions
         {
-            Providers =
-            [
-                new ProviderEntry
+            Providers = new Dictionary<string, ProviderEntry>
+            {
+                ["microsoft"] = new ProviderEntry
                 {
-                    Id = "microsoft",
                     Type = "oidc",
                     ClientId = "test-client-id",
                     ClientSecret = "test-client-secret",
                     Tenant = "common"
                 }
-            ]
+            }
         };
     }
 
@@ -118,8 +117,7 @@ public class MicrosoftOAuthProviderTests
     public void BuildAuthorizationUrl_UsesCustomTenant()
     {
         // Arrange
-        _AuthStackOptions.Providers
-            .First(p => p.Id == "microsoft").Tenant = "contoso.onmicrosoft.com";
+        _AuthStackOptions.Providers["microsoft"].Tenant = "contoso.onmicrosoft.com";
         var options = CreateOptionsMonitor(_AuthStackOptions); // monitor re-reads CurrentValue each call
         var httpClient = CreateMockHttpClient();
         _mockHttpClientFactory.Setup(f => f.CreateClient(It.IsAny<string>())).Returns(httpClient);

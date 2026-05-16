@@ -47,5 +47,7 @@ public class AuthStackOptions
     /// Its SHA-256 hash is embedded in the signed state JWT so /callback can verify the two match.</summary>
     public string StateCsrfCookieName { get; set; } = "auth_state_csrf";
 
-    public List<ProviderEntry> Providers { get; set; } = [];
+    // Keyed by provider id (e.g. "google", "github") so flat secret keys are stable
+    // regardless of ordering: AuthStack:Providers:google:ClientSecret never shifts index.
+    public Dictionary<string, ProviderEntry> Providers { get; set; } = [];
 }

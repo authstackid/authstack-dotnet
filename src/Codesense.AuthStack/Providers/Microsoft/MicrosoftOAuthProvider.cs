@@ -30,8 +30,7 @@ public class MicrosoftOAuthProvider : IAuthStackOAuthProvider
         // Snapshot options once to build the JWKS ConfigurationManager — the cache must survive
         // across requests, so it lives on the singleton. Metadata address changes require a restart
         // (acceptable: this is a startup-time environment-level setting).
-        var initialOpts = optionsMonitor.CurrentValue.Providers
-            .First(p => p.Id.Equals("microsoft", StringComparison.OrdinalIgnoreCase));
+        var initialOpts = optionsMonitor.CurrentValue.Providers["microsoft"];
         var metadataAddress = initialOpts.GetMetadataAddress();
 
         // Use the named HttpClient ("authstack-microsoft-metadata") so DI-registered handlers
@@ -59,8 +58,7 @@ public class MicrosoftOAuthProvider : IAuthStackOAuthProvider
     {
         // Read CurrentValue so config reloads (e.g. rotated client credentials) are picked up
         // without requiring a restart. The JWKS ConfigurationManager is still built once above.
-        var opts = _optionsMonitor.CurrentValue.Providers
-            .First(p => p.Id.Equals("microsoft", StringComparison.OrdinalIgnoreCase));
+        var opts = _optionsMonitor.CurrentValue.Providers["microsoft"];
         var pairs = new List<KeyValuePair<string, string?>>
         {
             KeyValuePair.Create<string, string?>("client_id", opts.ClientId),
@@ -80,8 +78,7 @@ public class MicrosoftOAuthProvider : IAuthStackOAuthProvider
 
     public async Task<AuthStackUserInfo> ExchangeCodeAsync(string code, string redirectUri, string? oidcNonce = null)
     {
-        var opts = _optionsMonitor.CurrentValue.Providers
-            .First(p => p.Id.Equals("microsoft", StringComparison.OrdinalIgnoreCase));
+        var opts = _optionsMonitor.CurrentValue.Providers["microsoft"];
         var client = _http.CreateClient();
 
         var tokenResponse = await client.PostAsync(
