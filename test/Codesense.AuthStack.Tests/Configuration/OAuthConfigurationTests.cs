@@ -1,4 +1,4 @@
-﻿using System.Net.Http.Json;
+using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text;
 using Codesense.AuthStack.Configuration;
@@ -26,7 +26,7 @@ public class OAuthConfigurationTests
             {
                 ["AuthStack:JwtSecret"] = "test-secret-must-be-at-least-32-chars!!",
                 ["AuthStack:JwtIssuer"] = "test-issuer",
-                ["AuthStack:CallbackBaseUrl"] = "https://api.example.com",
+                ["AuthStack:BackendUrl"] = "https://api.example.com",
                 ["AuthStack:FrontendUrl"] = "https://app.example.com"
             })
             .Build();
@@ -41,7 +41,7 @@ public class OAuthConfigurationTests
         builder.Services.AddSingleton<IAuthStackOAuthProvider>(testProvider);
 
         var app = builder.Build();
-        app.MapOAuthRoutes(prefix: "api/v1/auth");
+        app.MapOAuthRoutes(prefix: "authstack");
         await app.StartAsync();
 
         var client = app.GetTestClient();
@@ -55,7 +55,7 @@ public class OAuthConfigurationTests
 
         // GetTestClient() has no cookie jar; set the CSRF binding cookie manually on the request.
         var callbackRequest = new HttpRequestMessage(HttpMethod.Get,
-            $"/api/v1/auth/callback?code=any&state={Uri.EscapeDataString(state)}");
+            $"/authstack/oauth/callback?code=any&state={Uri.EscapeDataString(state)}");
         callbackRequest.Headers.Add("Cookie", $"auth_state_csrf={csrfRaw}");
         var response = await client.SendAsync(callbackRequest, HttpCompletionOption.ResponseHeadersRead);
 
@@ -111,7 +111,7 @@ public class OAuthConfigurationTests
 
         // GetTestClient() has no cookie jar; set the CSRF binding cookie manually on the request.
         var callbackRequest = new HttpRequestMessage(HttpMethod.Get,
-            $"/api/v1/auth/callback?code=any&state={Uri.EscapeDataString(state)}");
+            $"/authstack/oauth/callback?code=any&state={Uri.EscapeDataString(state)}");
         callbackRequest.Headers.Add("Cookie", $"auth_state_csrf={csrfRaw2}");
         var callbackResponse = await client.SendAsync(callbackRequest, HttpCompletionOption.ResponseHeadersRead);
 
@@ -119,8 +119,8 @@ public class OAuthConfigurationTests
         var location = callbackResponse.Headers.Location!.ToString();
         var nonce = Uri.UnescapeDataString(
             System.Web.HttpUtility.ParseQueryString(new Uri(location).Query)["nonce"]!);
-        await client.PostAsJsonAsync("/api/v1/auth/register",
-            new { state = nonce, displayName = "Test User" });
+        await client.PostAsJsonAsync("/authstack/register",
+            new { state = nonce, name = "Test User" });
 
         // Verify the custom hooks were called
         Assert.Single(hooks.SignInCalls);

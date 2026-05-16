@@ -26,12 +26,12 @@ public class CallbackEndpointTests
         return state;
     }
 
-    private static async Task RegisterUserAsync(TestWebApp web, string displayName = "Test User")
+    private static async Task RegisterUserAsync(TestWebApp web, string name = "Test User")
     {
         // Full registration flow: callback → extract nonce → register
         var state = GetStateToken(web);
         var callbackResponse = await web.Client.GetAsync(
-            $"/api/v1/auth/callback?code=any&state={Uri.EscapeDataString(state)}",
+            $"/authstack/oauth/callback?code=any&state={Uri.EscapeDataString(state)}",
             HttpCompletionOption.ResponseHeadersRead);
 
         var location = callbackResponse.Headers.Location!.ToString();
@@ -41,14 +41,14 @@ public class CallbackEndpointTests
             .First(p => p[0] == "nonce")[1];
         nonce = Uri.UnescapeDataString(nonce);
 
-        await web.Client.PostAsJsonAsync("/api/v1/auth/register", new { state = nonce, displayName });
+        await web.Client.PostAsJsonAsync("/authstack/register", new { state = nonce, name });
     }
 
     [Fact]
     public async Task Callback_InvalidState_ReturnsBadRequest()
     {
         await using var web = await TestWebApp.CreateAsync();
-        var response = await web.Client.GetAsync("/api/v1/auth/callback?code=abc&state=invalid");
+        var response = await web.Client.GetAsync("/authstack/oauth/callback?code=abc&state=invalid");
 
         Assert.Equal(System.Net.HttpStatusCode.BadRequest, response.StatusCode);
     }
@@ -60,7 +60,7 @@ public class CallbackEndpointTests
         var state = GetStateToken(web, provider: "unknown");
 
         var response = await web.Client.GetAsync(
-            $"/api/v1/auth/callback?code=abc&state={Uri.EscapeDataString(state)}");
+            $"/authstack/oauth/callback?code=abc&state={Uri.EscapeDataString(state)}");
 
         Assert.Equal(System.Net.HttpStatusCode.BadRequest, response.StatusCode);
     }
@@ -72,7 +72,7 @@ public class CallbackEndpointTests
         var state = GetStateToken(web);
 
         var response = await web.Client.GetAsync(
-            $"/api/v1/auth/callback?code=any&state={Uri.EscapeDataString(state)}",
+            $"/authstack/oauth/callback?code=any&state={Uri.EscapeDataString(state)}",
             HttpCompletionOption.ResponseHeadersRead);
 
         Assert.Equal(System.Net.HttpStatusCode.Redirect, response.StatusCode);
@@ -89,7 +89,7 @@ public class CallbackEndpointTests
         var state = GetStateToken(web);
 
         var response = await web.Client.GetAsync(
-            $"/api/v1/auth/callback?code=any&state={Uri.EscapeDataString(state)}",
+            $"/authstack/oauth/callback?code=any&state={Uri.EscapeDataString(state)}",
             HttpCompletionOption.ResponseHeadersRead);
 
         Assert.Equal(System.Net.HttpStatusCode.Redirect, response.StatusCode);
@@ -106,7 +106,7 @@ public class CallbackEndpointTests
         var state = GetStateToken(web);
 
         var callbackResponse = await web.Client.GetAsync(
-            $"/api/v1/auth/callback?code=any&state={Uri.EscapeDataString(state)}",
+            $"/authstack/oauth/callback?code=any&state={Uri.EscapeDataString(state)}",
             HttpCompletionOption.ResponseHeadersRead);
 
         // No hook called yet — user must confirm registration first
@@ -118,7 +118,7 @@ public class CallbackEndpointTests
             .Split('&').Select(p => p.Split('=')).First(p => p[0] == "nonce")[1]);
 
         var exchangeResponse = await web.Client.GetAsync(
-            $"/api/v1/auth/exchange?state={Uri.EscapeDataString(nonce)}");
+            $"/authstack/exchange?state={Uri.EscapeDataString(nonce)}");
 
         Assert.Equal(System.Net.HttpStatusCode.OK, exchangeResponse.StatusCode);
         var json = await exchangeResponse.Content.ReadFromJsonAsync<JsonElement>();
@@ -133,7 +133,7 @@ public class CallbackEndpointTests
         var state = GetStateToken(web);
 
         var callbackResponse = await web.Client.GetAsync(
-            $"/api/v1/auth/callback?code=any&state={Uri.EscapeDataString(state)}",
+            $"/authstack/oauth/callback?code=any&state={Uri.EscapeDataString(state)}",
             HttpCompletionOption.ResponseHeadersRead);
 
         var location = callbackResponse.Headers.Location!.ToString();
@@ -141,13 +141,13 @@ public class CallbackEndpointTests
             .Split('&').Select(p => p.Split('=')).First(p => p[0] == "nonce")[1]);
 
         // First call returns email+displayName
-        var first = await web.Client.GetAsync($"/api/v1/auth/exchange?state={Uri.EscapeDataString(nonce)}");
+        var first = await web.Client.GetAsync($"/authstack/exchange?state={Uri.EscapeDataString(nonce)}");
         var firstJson = await first.Content.ReadFromJsonAsync<JsonElement>();
         Assert.Equal("registration_required", firstJson.GetProperty("status").GetString());
         Assert.Equal("test@example.com", firstJson.GetProperty("email").GetString());
 
         // Second call must return status only — no PII
-        var second = await web.Client.GetAsync($"/api/v1/auth/exchange?state={Uri.EscapeDataString(nonce)}");
+        var second = await web.Client.GetAsync($"/authstack/exchange?state={Uri.EscapeDataString(nonce)}");
         var secondJson = await second.Content.ReadFromJsonAsync<JsonElement>();
         Assert.Equal("registration_required", secondJson.GetProperty("status").GetString());
         Assert.False(secondJson.TryGetProperty("email", out _), "email must not be present after first reveal");
@@ -161,7 +161,7 @@ public class CallbackEndpointTests
 
         Assert.Single(web.Hooks.SignInCalls);
         Assert.True(web.Hooks.SignInCalls[0].IsNew);
-        Assert.Equal("test@example.com", web.Hooks.SignInCalls[0].Identity.Email);
+        Assert.Equal("test@example.com", web.Hooks.SignInCalls[0].user.Email);
     }
 
     [Fact]
@@ -172,10 +172,10 @@ public class CallbackEndpointTests
         // First: register the user
         await RegisterUserAsync(web);
 
-        // Second sign-in — same email, existing identity → hook isNew=false
+        // Second sign-in — same email, existing user → hook isNew=false
         var state2 = GetStateToken(web);
         var callbackResponse = await web.Client.GetAsync(
-            $"/api/v1/auth/callback?code=any&state={Uri.EscapeDataString(state2)}",
+            $"/authstack/oauth/callback?code=any&state={Uri.EscapeDataString(state2)}",
             HttpCompletionOption.ResponseHeadersRead);
 
         // Exchange returns ok with tokens for returning user
@@ -184,7 +184,7 @@ public class CallbackEndpointTests
             .Split('&').Select(p => p.Split('=')).First(p => p[0] == "nonce")[1]);
 
         var exchangeResponse = await web.Client.GetAsync(
-            $"/api/v1/auth/exchange?state={Uri.EscapeDataString(nonce)}");
+            $"/authstack/exchange?state={Uri.EscapeDataString(nonce)}");
         var json = await exchangeResponse.Content.ReadFromJsonAsync<JsonElement>();
         Assert.Equal("ok", json.GetProperty("status").GetString());
 
@@ -201,13 +201,13 @@ public class CallbackEndpointTests
 
         // First use — valid
         var first = await web.Client.GetAsync(
-            $"/api/v1/auth/callback?code=any&state={Uri.EscapeDataString(state)}",
+            $"/authstack/oauth/callback?code=any&state={Uri.EscapeDataString(state)}",
             HttpCompletionOption.ResponseHeadersRead);
         Assert.Equal(System.Net.HttpStatusCode.Redirect, first.StatusCode);
 
         // Replay the same state JWT — must be rejected
         var second = await web.Client.GetAsync(
-            $"/api/v1/auth/callback?code=any&state={Uri.EscapeDataString(state)}");
+            $"/authstack/oauth/callback?code=any&state={Uri.EscapeDataString(state)}");
         Assert.Equal(System.Net.HttpStatusCode.BadRequest, second.StatusCode);
     }
 
@@ -219,7 +219,7 @@ public class CallbackEndpointTests
         var state = GetStateToken(web);
 
         var response = await web.Client.GetAsync(
-            $"/api/v1/auth/callback?code=any&state={Uri.EscapeDataString(state)}");
+            $"/authstack/oauth/callback?code=any&state={Uri.EscapeDataString(state)}");
 
         Assert.Equal(System.Net.HttpStatusCode.BadGateway, response.StatusCode);
     }
@@ -232,7 +232,7 @@ public class CallbackEndpointTests
         var state = GetStateToken(web);
 
         var response = await web.Client.GetAsync(
-            $"/api/v1/auth/callback?code=invalid&state={Uri.EscapeDataString(state)}");
+            $"/authstack/oauth/callback?code=invalid&state={Uri.EscapeDataString(state)}");
 
         Assert.Equal(System.Net.HttpStatusCode.BadRequest, response.StatusCode);
     }
@@ -245,48 +245,46 @@ public class CallbackEndpointTests
 
         // ASP.NET will prevent this from reaching the handler; verify no side effects occur
         var response = await web.Client.GetAsync(
-            $"/api/v1/auth/callback?state={Uri.EscapeDataString(state)}");
+            $"/authstack/oauth/callback?state={Uri.EscapeDataString(state)}");
 
         // ASP.NET model binding will fail; expect BadRequest
         Assert.Equal(System.Net.HttpStatusCode.BadRequest, response.StatusCode);
     }
 
     [Fact]
-    public async Task Callback_ExistingUserWithNewProvider_AddsProviderToList()
+    public async Task Callback_ExistingUser_SecondSignInSucceeds()
     {
         await using var web = await TestWebApp.CreateAsync();
 
         // Register via "test" provider
-        await RegisterUserAsync(web, displayName: "Test User");
-        var firstUser = web.Hooks.SignInCalls[0].Identity;
-        Assert.Contains("test", firstUser.Providers);
+        await RegisterUserAsync(web, name: "Test User");
 
-        // Second sign-in with same email/provider
+        // Second sign-in with same email — should succeed and call the hook again
         var state2 = GetStateToken(web, provider: "test");
         await web.Client.GetAsync(
-            $"/api/v1/auth/callback?code=any&state={Uri.EscapeDataString(state2)}",
+            $"/authstack/oauth/callback?code=any&state={Uri.EscapeDataString(state2)}",
             HttpCompletionOption.ResponseHeadersRead);
 
-        var secondUser = web.Hooks.SignInCalls[1].Identity;
-        Assert.Contains("test", secondUser.Providers, StringComparer.OrdinalIgnoreCase);
+        Assert.Equal(2, web.Hooks.SignInCalls.Count);
+        Assert.False(web.Hooks.SignInCalls[1].IsNew);
     }
 
     [Fact]
     public async Task Register_MissingState_ReturnsBadRequest()
     {
         await using var web = await TestWebApp.CreateAsync();
-        var response = await web.Client.PostAsJsonAsync("/api/v1/auth/register",
-            new { state = "", displayName = "Test" });
+        var response = await web.Client.PostAsJsonAsync("/authstack/register",
+            new { state = "", name = "Test" });
 
         Assert.Equal(System.Net.HttpStatusCode.BadRequest, response.StatusCode);
     }
 
     [Fact]
-    public async Task Register_MissingDisplayName_ReturnsBadRequest()
+    public async Task Register_MissingName_ReturnsBadRequest()
     {
         await using var web = await TestWebApp.CreateAsync();
-        var response = await web.Client.PostAsJsonAsync("/api/v1/auth/register",
-            new { state = "some-state", displayName = "" });
+        var response = await web.Client.PostAsJsonAsync("/authstack/register",
+            new { state = "some-state", name = "" });
 
         Assert.Equal(System.Net.HttpStatusCode.BadRequest, response.StatusCode);
     }
@@ -295,8 +293,8 @@ public class CallbackEndpointTests
     public async Task Register_InvalidState_ReturnsBadRequest()
     {
         await using var web = await TestWebApp.CreateAsync();
-        var response = await web.Client.PostAsJsonAsync("/api/v1/auth/register",
-            new { state = "does-not-exist", displayName = "Test User" });
+        var response = await web.Client.PostAsJsonAsync("/authstack/register",
+            new { state = "does-not-exist", name = "Test User" });
 
         Assert.Equal(System.Net.HttpStatusCode.BadRequest, response.StatusCode);
     }
@@ -309,7 +307,7 @@ public class CallbackEndpointTests
         web.ClearCsrfCookie();
 
         var response = await web.Client.GetAsync(
-            $"/api/v1/auth/callback?code=any&state={Uri.EscapeDataString(state)}");
+            $"/authstack/oauth/callback?code=any&state={Uri.EscapeDataString(state)}");
 
         Assert.Equal(System.Net.HttpStatusCode.BadRequest, response.StatusCode);
         var json = await response.Content.ReadFromJsonAsync<JsonElement>();
@@ -325,7 +323,7 @@ public class CallbackEndpointTests
         web.SetCsrfCookie("wrong-csrf-token-value");
 
         var response = await web.Client.GetAsync(
-            $"/api/v1/auth/callback?code=any&state={Uri.EscapeDataString(state)}");
+            $"/authstack/oauth/callback?code=any&state={Uri.EscapeDataString(state)}");
 
         Assert.Equal(System.Net.HttpStatusCode.BadRequest, response.StatusCode);
         var json = await response.Content.ReadFromJsonAsync<JsonElement>();
@@ -340,7 +338,7 @@ public class CallbackEndpointTests
 
         // Callback — creates pending registration state
         var callbackResponse = await web.Client.GetAsync(
-            $"/api/v1/auth/callback?code=any&state={Uri.EscapeDataString(state)}",
+            $"/authstack/oauth/callback?code=any&state={Uri.EscapeDataString(state)}",
             HttpCompletionOption.ResponseHeadersRead);
 
         var location = callbackResponse.Headers.Location!.ToString();
@@ -348,8 +346,8 @@ public class CallbackEndpointTests
             .Split('&').Select(p => p.Split('=')).First(p => p[0] == "nonce")[1]);
 
         // Register
-        var registerResponse = await web.Client.PostAsJsonAsync("/api/v1/auth/register",
-            new { state = nonce, displayName = "Test User" });
+        var registerResponse = await web.Client.PostAsJsonAsync("/authstack/register",
+            new { state = nonce, name = "Test User" });
 
         Assert.Equal(System.Net.HttpStatusCode.OK, registerResponse.StatusCode);
         var json = await registerResponse.Content.ReadFromJsonAsync<JsonElement>();

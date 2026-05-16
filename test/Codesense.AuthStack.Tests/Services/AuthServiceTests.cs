@@ -82,34 +82,34 @@ public class AuthServiceTests
     [Fact]
     public void IssueAccessToken_ReturnsNonEmptyToken()
     {
-        var AuthStackIdentity = new AuthStackIdentity
+        var user = new AuthStackUser
         {
-            UserId = "AuthStackIdentity-1",
+            UserId = "user-1",
             Email = "test@example.com",
-            DisplayName = "Test AuthStackIdentity"
+            Name = "Test User"
         };
 
-        var token = _sut.IssueAccessToken(AuthStackIdentity);
+        var token = _sut.IssueAccessToken(user);
         Assert.NotEmpty(token);
     }
 
     [Fact]
     public void IssueAccessToken_ContainsExpectedClaims()
     {
-        var AuthStackIdentity = new AuthStackIdentity
+        var user = new AuthStackUser
         {
-            UserId = "AuthStackIdentity-1",
+            UserId = "user-1",
             Email = "test@example.com",
-            DisplayName = "Test AuthStackIdentity"
+            Name = "Test User"
         };
 
-        var token = _sut.IssueAccessToken(AuthStackIdentity);
+        var token = _sut.IssueAccessToken(user);
 
         // Decode without validation to inspect claims
         var handler = new System.IdentityModel.Tokens.Jwt.JwtSecurityTokenHandler();
         var jwt = handler.ReadJwtToken(token);
 
-        Assert.Equal("AuthStackIdentity-1", jwt.Claims.First(c => c.Type == "sub").Value);
+        Assert.Equal("user-1", jwt.Claims.First(c => c.Type == "sub").Value);
         Assert.Equal("test@example.com", jwt.Claims.First(c => c.Type == "email").Value);
     }
 
@@ -143,14 +143,14 @@ public class AuthServiceTests
         });
         var sut = new AuthService(options);
 
-        var AuthStackIdentity = new AuthStackIdentity
+        var user = new AuthStackUser
         {
-            UserId = "AuthStackIdentity-1",
+            UserId = "user-1",
             Email = "test@example.com",
-            DisplayName = "Test AuthStackIdentity"
+            Name = "Test User"
         };
 
-        var token = sut.IssueAccessToken(AuthStackIdentity);
+        var token = sut.IssueAccessToken(user);
 
         var handler = new System.IdentityModel.Tokens.Jwt.JwtSecurityTokenHandler();
         var jwt = handler.ReadJwtToken(token);
@@ -170,14 +170,14 @@ public class AuthServiceTests
         });
         var sut = new AuthService(options);
 
-        var AuthStackIdentity = new AuthStackIdentity
+        var user = new AuthStackUser
         {
-            UserId = "AuthStackIdentity-1",
+            UserId = "user-1",
             Email = "test@example.com",
-            DisplayName = "Test AuthStackIdentity"
+            Name = "Test User"
         };
 
-        var token = sut.IssueAccessToken(AuthStackIdentity);
+        var token = sut.IssueAccessToken(user);
 
         var handler = new System.IdentityModel.Tokens.Jwt.JwtSecurityTokenHandler();
         var jwt = handler.ReadJwtToken(token);
@@ -196,15 +196,15 @@ public class AuthServiceTests
         });
         var sut = new AuthService(options);
 
-        var AuthStackIdentity = new AuthStackIdentity
+        var user = new AuthStackUser
         {
-            UserId = "AuthStackIdentity-1",
+            UserId = "user-1",
             Email = "test@example.com",
-            DisplayName = "Test AuthStackIdentity"
+            Name = "Test User"
         };
 
         var beforeIssue = DateTimeOffset.UtcNow;
-        var token = sut.IssueAccessToken(AuthStackIdentity);
+        var token = sut.IssueAccessToken(user);
         var afterIssue = DateTimeOffset.UtcNow;
 
         var handler = new System.IdentityModel.Tokens.Jwt.JwtSecurityTokenHandler();

@@ -2,7 +2,7 @@
 
 namespace Codesense.AuthStack.Storage.Dynamo.Entities;
 
-[DynamoDBTable("auth-states")]
+[DynamoDBTable("authstack-states")]
 internal class StateEntity
 {
     [DynamoDBHashKey("stateToken")]
@@ -17,8 +17,8 @@ internal class StateEntity
     [DynamoDBProperty("email")]
     public string? Email { get; set; }
 
-    [DynamoDBProperty("displayName")]
-    public string? DisplayName { get; set; }
+    [DynamoDBProperty("name")]
+    public string? Name { get; set; }
 
     [DynamoDBProperty("provider")]
     public string? Provider { get; set; }

@@ -18,4 +18,4 @@ public interface IAuthStackOAuthProvider
     Task RevokeTokenAsync(string refreshToken);
 }
 
-public record AuthStackUserInfo(string Email, string DisplayName);
+public record AuthStackUserInfo(string Email, string Name);

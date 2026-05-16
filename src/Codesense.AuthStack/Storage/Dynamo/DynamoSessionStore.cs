@@ -1,4 +1,4 @@
-﻿using Amazon.DynamoDBv2.Model;
+using Amazon.DynamoDBv2.Model;
 using Codesense.AuthStack.Configuration;
 using Codesense.AuthStack.Models;
 using Codesense.AuthStack.Storage.Dynamo.Entities;
@@ -8,19 +8,21 @@ namespace Codesense.AuthStack.Storage.Dynamo;
 
 internal class DynamoSessionStore(DynamoAuthDb db, IOptions<AuthStackOptions> options) : IAuthStackSessionStore
 {
-    private readonly int _refreshTokenDays = options.Value.RefreshTokenDays;
+    private readonly int _sessionIdleMinutes = options.Value.SessionIdleMinutes;
 
-    public async Task<AuthStackSession> CreateAsync(string userId, string sessionId, string provider)
+    public async Task<AuthStackSession> CreateAsync(string userId, string sessionId, string provider, string loginAt)
     {
+        var expiresAt = DateTimeOffset.UtcNow.AddMinutes(_sessionIdleMinutes);
         var AuthStackSession = new AuthStackSession
         {
             SessionId = sessionId,
             UserId = userId,
             Provider = provider,
-            ExpiresAt = DateTimeOffset.UtcNow.AddDays(_refreshTokenDays).ToString("O"),
+            LoginAt = loginAt,
+            ExpiresAt = expiresAt.ToString("O"),
             CreatedAt = DateTimeOffset.UtcNow.ToString("O")
         };
-        await db.SaveAsync(ToEntity(AuthStackSession));
+        await db.SaveAsync(ToEntity(AuthStackSession, expiresAt));
         return AuthStackSession;
     }
 
@@ -40,19 +42,25 @@ internal class DynamoSessionStore(DynamoAuthDb db, IOptions<AuthStackOptions> op
         {
             await db.RawClient.UpdateItemAsync(new UpdateItemRequest
             {
-                TableName = $"{db.TablePrefix}sessions",
+                TableName = $"{db.TablePrefix}authstack-sessions",
                 Key = new Dictionary<string, AttributeValue>
                 {
                     ["sessionId"] = new AttributeValue { S = sessionId }
                 },
-                UpdateExpression = "SET isRotated = :t, expiresAt = :exp",
+                UpdateExpression = "SET isRotated = :t, expiresAt = :exp, #ttl = :ttl",
                 // Allow both: explicitly-false isRotated and absent isRotated (newly created sessions)
                 ConditionExpression = "attribute_exists(sessionId) AND (attribute_not_exists(isRotated) OR isRotated = :f)",
+                ExpressionAttributeNames = new Dictionary<string, string>
+                {
+                    // ttl is a DynamoDB reserved word, so it must be aliased
+                    ["#ttl"] = "ttl"
+                },
                 ExpressionAttributeValues = new Dictionary<string, AttributeValue>
                 {
                     [":t"] = new AttributeValue { BOOL = true },
                     [":f"] = new AttributeValue { BOOL = false },
-                    [":exp"] = new AttributeValue { S = DateTimeOffset.UtcNow.AddMinutes(5).ToString("O") }
+                    [":exp"] = new AttributeValue { S = DateTimeOffset.UtcNow.AddMinutes(5).ToString("O") },
+                    [":ttl"] = new AttributeValue { N = DateTimeOffset.UtcNow.AddMinutes(5).ToUnixTimeSeconds().ToString() }
                 }
             });
             return true;
@@ -79,18 +87,21 @@ internal class DynamoSessionStore(DynamoAuthDb db, IOptions<AuthStackOptions> op
         SessionId = e.SessionId,
         UserId = e.UserId,
         Provider = e.Provider,
+        LoginAt = e.LoginAt,
         ExpiresAt = e.ExpiresAt,
         CreatedAt = e.CreatedAt,
         IsRotated = e.IsRotated,
     };
 
-    private static SessionEntity ToEntity(AuthStackSession s) => new()
+    private static SessionEntity ToEntity(AuthStackSession s, DateTimeOffset expiresAt) => new()
     {
         SessionId = s.SessionId,
         UserId = s.UserId,
         Provider = s.Provider,
+        LoginAt = s.LoginAt,
         ExpiresAt = s.ExpiresAt,
         CreatedAt = s.CreatedAt,
         IsRotated = s.IsRotated,
+        Ttl = expiresAt.ToUnixTimeSeconds(),
     };
 }

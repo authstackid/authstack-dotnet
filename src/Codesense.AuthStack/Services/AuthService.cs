@@ -75,15 +75,15 @@ public class AuthService(IOptions<AuthStackOptions> options) : IAuthService
         }
     }
 
-    public string IssueAccessToken(AuthStackIdentity AuthStackIdentity)
+    public string IssueAccessToken(AuthStackUser user)
     {
         var descriptor = new SecurityTokenDescriptor
         {
             Subject = new ClaimsIdentity(
             [
-                new Claim("sub", AuthStackIdentity.UserId),
-                new Claim("email", AuthStackIdentity.Email),
-                new Claim("name", AuthStackIdentity.DisplayName)
+                new Claim("sub", user.UserId),
+                new Claim("email", user.Email),
+                new Claim("name", user.Name)
             ]),
             Expires = DateTime.UtcNow.AddMinutes(_options.AccessTokenMinutes),
             Issuer = _options.JwtIssuer,

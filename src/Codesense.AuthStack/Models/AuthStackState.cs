@@ -13,14 +13,14 @@ public class AuthStackState
     /// <summary>Set when a new user has verified via OAuth but not yet registered.
     /// Null for extension-flow polling states and completed sign-in states.</summary>
     public string? Email { get; set; }
-    public string? DisplayName { get; set; }
+    public string? Name { get; set; }
     public string? Provider { get; set; }
 
     /// <summary>Optional redirect URL returned by <see cref="Hooks.IAuthStackHooks.OnSignedInAsync"/>.
     /// When set, /exchange includes it in the response so authstack-ui can navigate there.</summary>
     public string? RedirectUrl { get; set; }
 
-    /// <summary>True once /exchange has returned email+displayName for a registration_required state.
+    /// <summary>True once /exchange has returned email+name for a registration_required state.
     /// Subsequent calls return the status flag only — no PII — to limit the exposure window from
     /// 10 minutes (state TTL) to a single reveal.</summary>
     public bool IsEmailRevealed { get; set; }

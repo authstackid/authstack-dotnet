@@ -11,4 +11,7 @@ public class AuthStackSession
     public string Provider { get; set; } = string.Empty;
     public string ExpiresAt { get; set; } = string.Empty;
     public string CreatedAt { get; set; } = string.Empty;
+    /// <summary>ISO-8601 timestamp of the original sign-in. Carried through every rotation so
+    /// the absolute session cap can be enforced regardless of how many times the session has been refreshed.</summary>
+    public string LoginAt { get; set; } = string.Empty;
 }

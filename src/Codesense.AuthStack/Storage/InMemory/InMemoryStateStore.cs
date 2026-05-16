@@ -63,12 +63,12 @@ public class InMemoryStateStore : IAuthStackStateStore
         return Task.FromResult<AuthStackState?>(state);
     }
 
-    public Task PendAsync(string stateToken, string email, string? displayName, string provider)
+    public Task PendAsync(string stateToken, string email, string? name, string provider)
     {
         if (_states.TryGetValue(stateToken, out var state))
         {
             state.Email = email;
-            state.DisplayName = displayName;
+            state.Name = name;
             state.Provider = provider;
         }
         return Task.CompletedTask;

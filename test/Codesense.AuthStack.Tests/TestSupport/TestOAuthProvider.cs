@@ -2,14 +2,14 @@
 
 namespace Codesense.AuthStack.Tests.TestSupport;
 
-/// <summary>Fake OAuth provider for testing. Returns predictable AuthStackIdentity info without any HTTP calls.</summary>
+/// <summary>Fake OAuth provider for testing. Returns predictable AuthStackUser info without any HTTP calls.</summary>
 public class TestOAuthProvider : IAuthStackOAuthProvider
 {
     public string Name => "test";
 
     public string AuthorizationUrlBase { get; set; } = "https://test.provider/authorize";
 
-    public AuthStackUserInfo UserInfo { get; set; } = new("test@example.com", "Test AuthStackIdentity");
+    public AuthStackUserInfo UserInfo { get; set; } = new("test@example.com", "Test User");
 
     /// <summary>When set, ExchangeCodeAsync throws this exception instead of returning UserInfo.</summary>
     public Exception? ExchangeException { get; set; }

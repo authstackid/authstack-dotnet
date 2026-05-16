@@ -5,7 +5,9 @@ namespace Codesense.AuthStack.Storage;
 public interface IAuthStackSessionStore
 {
     /// <param name="sessionId">Opaque random ID that goes in the HttpOnly cookie.</param>
-    Task<AuthStackSession> CreateAsync(string userId, string sessionId, string provider);
+    /// <param name="loginAt">ISO-8601 timestamp of the original sign-in. Pass DateTimeOffset.UtcNow for new logins;
+    /// carry forward from the existing session on rotation so the absolute cap anchors to the original sign-in.</param>
+    Task<AuthStackSession> CreateAsync(string userId, string sessionId, string provider, string loginAt);
     Task<AuthStackSession?> GetAsync(string sessionId);
     /// <summary>Atomically mark a session as consumed by rotation. The tombstone is kept for a short
     /// detection window so /refresh can distinguish reuse of a stale cookie (triggers cascade revocation)

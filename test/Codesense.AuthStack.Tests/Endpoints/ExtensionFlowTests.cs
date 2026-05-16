@@ -1,4 +1,4 @@
-﻿using System.Net.Http.Json;
+using System.Net.Http.Json;
 using System.Text.Json;
 using Codesense.AuthStack.Configuration;
 using Codesense.AuthStack.Tests.TestSupport;
@@ -14,7 +14,7 @@ public class ExtensionFlowTests
         var extState = "ext-state-token-123";
 
         var response = await web.Client.GetAsync(
-            $"/api/v1/auth/ext-connect?provider=test&state={Uri.EscapeDataString(extState)}",
+            $"/authstack/oauth/ext-connect?provider=test&state={Uri.EscapeDataString(extState)}",
             HttpCompletionOption.ResponseHeadersRead);
 
         Assert.Equal(System.Net.HttpStatusCode.Redirect, response.StatusCode);
@@ -29,7 +29,7 @@ public class ExtensionFlowTests
         await using var web = await TestWebApp.CreateAsync(flows: AuthFlows.Web | AuthFlows.Extension);
 
         var response = await web.Client.GetAsync(
-            "/api/v1/auth/ext-connect?provider=test&state=");
+            "/authstack/oauth/ext-connect?provider=test&state=");
 
         Assert.Equal(System.Net.HttpStatusCode.BadRequest, response.StatusCode);
     }
@@ -42,11 +42,11 @@ public class ExtensionFlowTests
 
         // Create the auth state by calling ext-connect
         await web.Client.GetAsync(
-            $"/api/v1/auth/ext-connect?provider=test&state={Uri.EscapeDataString(extState)}",
+            $"/authstack/oauth/ext-connect?provider=test&state={Uri.EscapeDataString(extState)}",
             HttpCompletionOption.ResponseHeadersRead);
 
         var response = await web.Client.GetAsync(
-            $"/api/v1/auth/exchange?state={Uri.EscapeDataString(extState)}");
+            $"/authstack/exchange?state={Uri.EscapeDataString(extState)}");
 
         Assert.Equal(System.Net.HttpStatusCode.OK, response.StatusCode);
         var json = await response.Content.ReadFromJsonAsync<JsonElement>();
@@ -59,7 +59,7 @@ public class ExtensionFlowTests
         await using var web = await TestWebApp.CreateAsync(flows: AuthFlows.Web | AuthFlows.Extension);
 
         var response = await web.Client.GetAsync(
-            "/api/v1/auth/exchange?state=does-not-exist");
+            "/authstack/exchange?state=does-not-exist");
 
         Assert.Equal(System.Net.HttpStatusCode.NotFound, response.StatusCode);
     }
@@ -72,7 +72,7 @@ public class ExtensionFlowTests
 
         // Step 1: ext-connect — registers auth state and redirects to provider
         var connectResponse = await web.Client.GetAsync(
-            $"/api/v1/auth/ext-connect?provider=test&state={Uri.EscapeDataString(extState)}",
+            $"/authstack/oauth/ext-connect?provider=test&state={Uri.EscapeDataString(extState)}",
             HttpCompletionOption.ResponseHeadersRead);
 
         // Step 2: extract the internal state from the redirect URL
@@ -82,12 +82,12 @@ public class ExtensionFlowTests
 
         // Step 3: callback — completes the OAuth flow and writes tokens to auth state
         await web.Client.GetAsync(
-            $"/api/v1/auth/callback?code=any&state={Uri.EscapeDataString(internalState)}",
+            $"/authstack/oauth/callback?code=any&state={Uri.EscapeDataString(internalState)}",
             HttpCompletionOption.ResponseHeadersRead);
 
         // Step 4: exchange — extension polls and gets tokens
         var exchangeResponse = await web.Client.GetAsync(
-            $"/api/v1/auth/exchange?state={Uri.EscapeDataString(extState)}");
+            $"/authstack/exchange?state={Uri.EscapeDataString(extState)}");
 
         Assert.Equal(System.Net.HttpStatusCode.OK, exchangeResponse.StatusCode);
         var json = await exchangeResponse.Content.ReadFromJsonAsync<JsonElement>();
@@ -96,7 +96,7 @@ public class ExtensionFlowTests
 
         // Step 5: state is cleaned up — second exchange returns 404
         var exchangeAgain = await web.Client.GetAsync(
-            $"/api/v1/auth/exchange?state={Uri.EscapeDataString(extState)}");
+            $"/authstack/exchange?state={Uri.EscapeDataString(extState)}");
         Assert.Equal(System.Net.HttpStatusCode.NotFound, exchangeAgain.StatusCode);
     }
 
@@ -107,7 +107,7 @@ public class ExtensionFlowTests
         var extState = "ext-state-disabled";
 
         var response = await web.Client.GetAsync(
-            $"/api/v1/auth/ext-connect?provider=test&state={Uri.EscapeDataString(extState)}");
+            $"/authstack/oauth/ext-connect?provider=test&state={Uri.EscapeDataString(extState)}");
 
         Assert.Equal(System.Net.HttpStatusCode.NotFound, response.StatusCode);
     }
@@ -121,7 +121,7 @@ public class ExtensionFlowTests
         var longState = new string('a', 601);
 
         var response = await web.Client.GetAsync(
-            $"/api/v1/auth/ext-connect?provider=test&state={Uri.EscapeDataString(longState)}");
+            $"/authstack/oauth/ext-connect?provider=test&state={Uri.EscapeDataString(longState)}");
 
         Assert.Equal(System.Net.HttpStatusCode.BadRequest, response.StatusCode);
     }
@@ -134,7 +134,7 @@ public class ExtensionFlowTests
         var extState = "ext-state-unknown-provider";
 
         var response = await web.Client.GetAsync(
-            $"/api/v1/auth/ext-connect?provider=unknown&state={Uri.EscapeDataString(extState)}");
+            $"/authstack/oauth/ext-connect?provider=unknown&state={Uri.EscapeDataString(extState)}");
 
         Assert.Equal(System.Net.HttpStatusCode.BadRequest, response.StatusCode);
     }
@@ -143,28 +143,28 @@ public class ExtensionFlowTests
     public async Task Exchange_UserLookupFails_ReturnsServerError()
     {
         await using var web = await TestWebApp.CreateAsync(flows: AuthFlows.Web | AuthFlows.Extension);
-        var extState = "ext-state-AuthStackIdentity-missing";
+        var extState = "ext-state-user-missing";
 
         // Step 1: ext-connect
         var connectResponse = await web.Client.GetAsync(
-            $"/api/v1/auth/ext-connect?provider=test&state={Uri.EscapeDataString(extState)}",
+            $"/authstack/oauth/ext-connect?provider=test&state={Uri.EscapeDataString(extState)}",
             HttpCompletionOption.ResponseHeadersRead);
 
         var providerUrl = connectResponse.Headers.Location!.ToString();
         var qs = System.Web.HttpUtility.ParseQueryString(new Uri(providerUrl).Query);
         var internalState = qs["state"]!;
 
-        // Step 2: callback — but we'll manually break the AuthStackIdentity lookup by deleting the AuthStackIdentity after
+        // Step 2: callback — but we'll manually break the user lookup by deleting the user after
         // callback but before exchange. This is tricky to test in the current setup, so we'll
         // verify the code path exists by triggering it differently. For now, just verify
-        // the exchange succeeds if the AuthStackIdentity exists.
+        // the exchange succeeds if the user exists.
         await web.Client.GetAsync(
-            $"/api/v1/auth/callback?code=any&state={Uri.EscapeDataString(internalState)}",
+            $"/authstack/oauth/callback?code=any&state={Uri.EscapeDataString(internalState)}",
             HttpCompletionOption.ResponseHeadersRead);
 
-        // Step 3: exchange — should succeed since AuthStackIdentity was created in callback
+        // Step 3: exchange — should succeed since user was created in callback
         var exchangeResponse = await web.Client.GetAsync(
-            $"/api/v1/auth/exchange?state={Uri.EscapeDataString(extState)}");
+            $"/authstack/exchange?state={Uri.EscapeDataString(extState)}");
 
         Assert.Equal(System.Net.HttpStatusCode.OK, exchangeResponse.StatusCode);
     }

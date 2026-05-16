@@ -8,21 +8,25 @@ public class InMemorySessionStoreTests
 {
     private readonly InMemorySessionStore _sut = new(Options.Create(new AuthStackOptions
     {
-        RefreshTokenDays = 30
+        SessionIdleMinutes = 43200 // 30 days
     }));
+
+    private static string LoginAt() => DateTimeOffset.UtcNow.ToString("O");
 
     [Fact]
     public async Task CreateAsync_ReturnsSessionWithExpiry()
     {
-        var session = await _sut.CreateAsync("user-1", "session-id-1", "google");
+        var session = await _sut.CreateAsync("user-1", "session-id-1", "google", LoginAt());
 
         Assert.Equal("session-id-1", session.SessionId);
         Assert.Equal("user-1", session.UserId);
         Assert.Equal("google", session.Provider);
         Assert.NotEmpty(session.ExpiresAt);
+        Assert.NotEmpty(session.LoginAt);
 
+        // Idle window should extend ~43200 minutes from now
         var expiry = DateTimeOffset.Parse(session.ExpiresAt);
-        Assert.True(expiry > DateTimeOffset.UtcNow.AddDays(29));
+        Assert.True(expiry > DateTimeOffset.UtcNow.AddMinutes(43190));
     }
 
     [Fact]
@@ -35,7 +39,7 @@ public class InMemorySessionStoreTests
     [Fact]
     public async Task GetAsync_AfterCreate_ReturnsSession()
     {
-        await _sut.CreateAsync("user-1", "session-id-1", "github");
+        await _sut.CreateAsync("user-1", "session-id-1", "github", LoginAt());
 
         var result = await _sut.GetAsync("session-id-1");
         Assert.NotNull(result);
@@ -47,7 +51,7 @@ public class InMemorySessionStoreTests
     [Fact]
     public async Task DeleteAsync_RemovesSession()
     {
-        await _sut.CreateAsync("user-1", "session-id-1", "microsoft");
+        await _sut.CreateAsync("user-1", "session-id-1", "microsoft", LoginAt());
         await _sut.DeleteAsync("session-id-1");
 
         var result = await _sut.GetAsync("session-id-1");
@@ -58,5 +62,17 @@ public class InMemorySessionStoreTests
     public async Task DeleteAsync_NonExistent_DoesNotThrow()
     {
         await _sut.DeleteAsync("unknown"); // should not throw
+    }
+
+    [Fact]
+    public async Task CreateAsync_LoginAt_IsRoundTripped()
+    {
+        var loginAt = DateTimeOffset.UtcNow.AddHours(-2).ToString("O");
+        var session = await _sut.CreateAsync("user-1", "session-id-1", "google", loginAt);
+
+        // LoginAt must survive storage so /refresh can enforce the absolute cap.
+        Assert.Equal(loginAt, session.LoginAt);
+        var retrieved = await _sut.GetAsync("session-id-1");
+        Assert.Equal(loginAt, retrieved!.LoginAt);
     }
 }

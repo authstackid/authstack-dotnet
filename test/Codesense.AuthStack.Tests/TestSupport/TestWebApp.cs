@@ -40,23 +40,29 @@ public class TestWebApp : IAsyncDisposable
     public static async Task<TestWebApp> CreateAsync(
         AuthFlows flows = AuthFlows.Web,
         bool includeTestProvider = true,
-        bool useHashCallback = false)
+        bool useHashCallback = false,
+        int sessionIdleMinutes = 43200,
+        int? sessionAbsoluteMinutes = null)
     {
         var hooks = new TestAuthHooks();
         var provider = new TestOAuthProvider();
 
+        var configValues = new Dictionary<string, string?>
+        {
+            ["AuthStack:JwtSecret"] = "test-secret-must-be-at-least-32-chars!!",
+            ["AuthStack:JwtIssuer"] = "test-issuer",
+            ["AuthStack:AccessTokenMinutes"] = "15",
+            ["AuthStack:SessionIdleMinutes"] = sessionIdleMinutes.ToString(),
+            ["AuthStack:Flows"] = flows.ToString(),
+            ["AuthStack:FrontendUrl"] = "http://localhost:5173",
+            ["AuthStack:UseHashCallback"] = useHashCallback ? "true" : "false",
+            ["Logging:LogLevel:Default"] = "None",
+        };
+        if (sessionAbsoluteMinutes.HasValue)
+            configValues["AuthStack:SessionAbsoluteMinutes"] = sessionAbsoluteMinutes.Value.ToString();
+
         var config = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?>
-            {
-                ["AuthStack:JwtSecret"] = "test-secret-must-be-at-least-32-chars!!",
-                ["AuthStack:JwtIssuer"] = "test-issuer",
-                ["AuthStack:AccessTokenMinutes"] = "15",
-                ["AuthStack:RefreshTokenDays"] = "30",
-                ["AuthStack:Flows"] = flows.ToString(),
-                ["AuthStack:FrontendUrl"] = "http://localhost:5173",
-                ["AuthStack:UseHashCallback"] = useHashCallback ? "true" : "false",
-                ["Logging:LogLevel:Default"] = "None",
-            })
+            .AddInMemoryCollection(configValues)
             .Build();
 
         var builder = WebApplication.CreateBuilder();

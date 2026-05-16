@@ -2,7 +2,7 @@
 
 namespace Codesense.AuthStack.Storage.Dynamo.Entities;
 
-[DynamoDBTable("sessions")]
+[DynamoDBTable("authstack-sessions")]
 internal class SessionEntity
 {
     [DynamoDBHashKey("sessionId")]
@@ -21,6 +21,14 @@ internal class SessionEntity
     [DynamoDBProperty("createdAt")]
     public string CreatedAt { get; set; } = string.Empty;
 
+    // Carried through every rotation — anchor for the absolute session cap.
+    [DynamoDBProperty("loginAt")]
+    public string LoginAt { get; set; } = string.Empty;
+
     [DynamoDBProperty("isRotated")]
     public bool IsRotated { get; set; }
+
+    // Unix epoch timestamp read by DynamoDB TTL to auto-delete expired sessions
+    [DynamoDBProperty("ttl")]
+    public long Ttl { get; set; }
 }

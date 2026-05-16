@@ -25,12 +25,17 @@ public class MicrosoftOAuthProviderTests
         _mockLogger = new Mock<ILogger<MicrosoftOAuthProvider>>();
         _AuthStackOptions = new AuthStackOptions
         {
-            Microsoft = new MicrosoftProviderOptions
-            {
-                ClientId = "test-client-id",
-                ClientSecret = "test-client-secret",
-                Tenant = "common"
-            }
+            Providers =
+            [
+                new ProviderEntry
+                {
+                    Id = "microsoft",
+                    Type = "oidc",
+                    ClientId = "test-client-id",
+                    ClientSecret = "test-client-secret",
+                    Tenant = "common"
+                }
+            ]
         };
     }
 
@@ -113,7 +118,8 @@ public class MicrosoftOAuthProviderTests
     public void BuildAuthorizationUrl_UsesCustomTenant()
     {
         // Arrange
-        _AuthStackOptions.Microsoft.Tenant = "contoso.onmicrosoft.com";
+        _AuthStackOptions.Providers
+            .First(p => p.Id == "microsoft").Tenant = "contoso.onmicrosoft.com";
         var options = CreateOptionsMonitor(_AuthStackOptions); // monitor re-reads CurrentValue each call
         var httpClient = CreateMockHttpClient();
         _mockHttpClientFactory.Setup(f => f.CreateClient(It.IsAny<string>())).Returns(httpClient);
@@ -206,114 +212,73 @@ public class MicrosoftOAuthProviderTests
     }
 }
 
-public class MicrosoftProviderOptionsTests
+public class ProviderEntryOidcTests
 {
     [Fact]
     public void GetMetadataAddress_UsesCustomAddress_WhenProvided()
     {
-        // Arrange
         var customAddress = "https://custom.metadata.example.com";
-        var options = new MicrosoftProviderOptions
-        {
-            MetadataAddress = customAddress
-        };
+        var entry = new ProviderEntry { Type = "oidc", MetadataAddress = customAddress };
 
-        // Act
-        var address = options.GetMetadataAddress();
-
-        // Assert
-        Assert.Equal(customAddress, address);
+        Assert.Equal(customAddress, entry.GetMetadataAddress());
     }
 
     [Fact]
     public void GetMetadataAddress_ConstructsFromTenant_WhenCustomNotProvided()
     {
-        // Arrange
-        var options = new MicrosoftProviderOptions
-        {
-            Tenant = "contoso.onmicrosoft.com",
-            MetadataAddress = null
-        };
+        var entry = new ProviderEntry { Type = "oidc", Tenant = "contoso.onmicrosoft.com" };
 
-        // Act
-        var address = options.GetMetadataAddress();
-
-        // Assert
         Assert.Equal(
             "https://login.microsoftonline.com/contoso.onmicrosoft.com/v2.0/.well-known/openid-configuration",
-            address);
+            entry.GetMetadataAddress());
     }
 
     [Fact]
     public void GetMetadataAddress_DefaultsTenantToCommon()
     {
-        // Arrange
-        var options = new MicrosoftProviderOptions();
+        var entry = new ProviderEntry { Type = "oidc" };
 
-        // Act
-        var address = options.GetMetadataAddress();
-
-        // Assert
         Assert.Equal(
             "https://login.microsoftonline.com/common/v2.0/.well-known/openid-configuration",
-            address);
+            entry.GetMetadataAddress());
     }
 
     [Fact]
     public void GetTokenEndpoint_ConstructsCorrectUrl()
     {
-        // Arrange
-        var options = new MicrosoftProviderOptions
-        {
-            Tenant = "organizations"
-        };
+        var entry = new ProviderEntry { Type = "oidc", Tenant = "organizations" };
 
-        // Act
-        var endpoint = options.GetTokenEndpoint();
-
-        // Assert
         Assert.Equal(
             "https://login.microsoftonline.com/organizations/oauth2/v2.0/token",
-            endpoint);
+            entry.GetTokenEndpoint());
     }
 
     [Fact]
     public void GetAuthorizationEndpoint_ConstructsCorrectUrl()
     {
-        // Arrange
-        var options = new MicrosoftProviderOptions
-        {
-            Tenant = "12345678-1234-1234-1234-123456789012"
-        };
+        var entry = new ProviderEntry { Type = "oidc", Tenant = "12345678-1234-1234-1234-123456789012" };
 
-        // Act
-        var endpoint = options.GetAuthorizationEndpoint();
-
-        // Assert
         Assert.Equal(
             "https://login.microsoftonline.com/12345678-1234-1234-1234-123456789012/oauth2/v2.0/authorize",
-            endpoint);
+            entry.GetAuthorizationEndpoint());
     }
 
     [Fact]
     public void DefaultValues_AreCorrect()
     {
-        // Arrange & Act
-        var options = new MicrosoftProviderOptions();
+        var entry = new ProviderEntry();
 
-        // Assert
-        Assert.Equal("common", options.Tenant);
-        Assert.Null(options.MetadataAddress);
-        Assert.Equal(24, options.MetadataCacheHours);
-        Assert.Equal(0.25, options.MetadataRefreshIntervalHours);
-        Assert.Equal(60, options.HttpTimeoutSeconds);
+        Assert.Null(entry.Tenant);
+        Assert.Null(entry.MetadataAddress);
+        Assert.Equal(24, entry.MetadataCacheHours);
+        Assert.Equal(12, entry.MetadataRefreshIntervalHours);
+        Assert.Equal(60, entry.HttpTimeoutSeconds);
     }
 
     [Fact]
     public void CustomValues_CanBeSet()
     {
-        // Arrange
-        var options = new MicrosoftProviderOptions
+        var entry = new ProviderEntry
         {
             Tenant = "custom-tenant",
             MetadataAddress = "https://custom.example.com",
@@ -322,12 +287,11 @@ public class MicrosoftProviderOptionsTests
             HttpTimeoutSeconds = 30
         };
 
-        // Act & Assert
-        Assert.Equal("custom-tenant", options.Tenant);
-        Assert.Equal("https://custom.example.com", options.MetadataAddress);
-        Assert.Equal(12, options.MetadataCacheHours);
-        Assert.Equal(0.5, options.MetadataRefreshIntervalHours);
-        Assert.Equal(30, options.HttpTimeoutSeconds);
+        Assert.Equal("custom-tenant", entry.Tenant);
+        Assert.Equal("https://custom.example.com", entry.MetadataAddress);
+        Assert.Equal(12, entry.MetadataCacheHours);
+        Assert.Equal(0.5, entry.MetadataRefreshIntervalHours);
+        Assert.Equal(30, entry.HttpTimeoutSeconds);
     }
 }
 

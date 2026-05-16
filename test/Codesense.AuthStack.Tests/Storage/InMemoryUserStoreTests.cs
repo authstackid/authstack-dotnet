@@ -1,18 +1,17 @@
-﻿using Codesense.AuthStack.Models;
+using Codesense.AuthStack.Models;
 using Codesense.AuthStack.Storage.InMemory;
 
 namespace Codesense.AuthStack.Tests.Storage;
 
-public class InMemoryIdentityStoreTests
+public class InMemoryUserStoreTests
 {
-    private readonly InMemoryIdentityStore _sut = new();
+    private readonly InMemoryUserStore _sut = new();
 
-    private static AuthStackIdentity MakeUser(string id = "AuthStackIdentity-1", string email = "test@example.com") => new()
+    private static AuthStackUser MakeUser(string id = "user-1", string email = "test@example.com") => new()
     {
         UserId = id,
         Email = email,
-        DisplayName = "Test AuthStackIdentity",
-        Providers = ["google"],
+        Name = "Test User",
         CreatedAt = DateTimeOffset.UtcNow.ToString("O"),
         LastLoginAt = DateTimeOffset.UtcNow.ToString("O")
     };
@@ -27,12 +26,12 @@ public class InMemoryIdentityStoreTests
     [Fact]
     public async Task SaveAndGetAsync_ReturnsUser()
     {
-        var AuthStackIdentity = MakeUser();
-        await _sut.SaveAsync(AuthStackIdentity);
+        var user = MakeUser();
+        await _sut.SaveAsync(user);
 
-        var result = await _sut.GetAsync("AuthStackIdentity-1");
+        var result = await _sut.GetAsync("user-1");
         Assert.NotNull(result);
-        Assert.Equal("AuthStackIdentity-1", result.UserId);
+        Assert.Equal("user-1", result.UserId);
         Assert.Equal("test@example.com", result.Email);
     }
 
@@ -55,26 +54,26 @@ public class InMemoryIdentityStoreTests
     [Fact]
     public async Task SaveAsync_OverwritesExisting()
     {
-        var AuthStackIdentity = MakeUser();
-        await _sut.SaveAsync(AuthStackIdentity);
+        var user = MakeUser();
+        await _sut.SaveAsync(user);
 
-        AuthStackIdentity.DisplayName = "Updated";
-        await _sut.SaveAsync(AuthStackIdentity);
+        user.Name = "Updated";
+        await _sut.SaveAsync(user);
 
-        var result = await _sut.GetAsync("AuthStackIdentity-1");
-        Assert.Equal("Updated", result!.DisplayName);
+        var result = await _sut.GetAsync("user-1");
+        Assert.Equal("Updated", result!.Name);
     }
 
     [Fact]
-    public async Task CreateAsync_NewUser_ReturnsIdentity()
+    public async Task CreateAsync_NewUser_ReturnsUser()
     {
-        var identity = MakeUser();
-        var result = await _sut.CreateAsync(identity);
+        var user = MakeUser();
+        var result = await _sut.CreateAsync(user);
 
-        Assert.Equal(identity.UserId, result.UserId);
-        Assert.Equal(identity.Email, result.Email);
+        Assert.Equal(user.UserId, result.UserId);
+        Assert.Equal(user.Email, result.Email);
 
-        var byId = await _sut.GetAsync(identity.UserId);
+        var byId = await _sut.GetAsync(user.UserId);
         Assert.NotNull(byId);
     }
 
@@ -84,7 +83,7 @@ public class InMemoryIdentityStoreTests
         await _sut.CreateAsync(MakeUser());
 
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            _sut.CreateAsync(MakeUser(id: "AuthStackIdentity-2")));
+            _sut.CreateAsync(MakeUser(id: "user-2")));
     }
 
     [Fact]
@@ -93,6 +92,6 @@ public class InMemoryIdentityStoreTests
         await _sut.CreateAsync(MakeUser(email: "Test@Example.COM"));
 
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            _sut.CreateAsync(MakeUser(id: "AuthStackIdentity-2", email: "test@example.com")));
+            _sut.CreateAsync(MakeUser(id: "user-2", email: "test@example.com")));
     }
 }

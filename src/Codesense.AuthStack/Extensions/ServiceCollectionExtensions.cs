@@ -38,23 +38,30 @@ public static class ServiceCollectionExtensions
         var opts = new AuthStackOptions();
         configuration.GetSection(AuthStackOptions.SectionName).Bind(opts);
 
-        if (opts.Google.IsConfigured)
-            services.AddScoped<IAuthStackOAuthProvider, GoogleOAuthProvider>();
-        if (opts.Microsoft.IsConfigured)
+        foreach (var entry in opts.Providers.Where(p => p.IsConfigured))
         {
-            // Named client for OIDC metadata fetches — goes through any DI-registered handlers
-            // (Polly, logging) rather than bypassing them with `new HttpClient`.
-            services.AddHttpClient("authstack-microsoft-metadata", client =>
+            switch (entry.Id.ToLowerInvariant())
             {
-                client.Timeout = TimeSpan.FromSeconds(opts.Microsoft.HttpTimeoutSeconds);
-            });
-            // Singleton so the ConfigurationManager<OpenIdConnectConfiguration> (and its JWKS cache)
-            // survives across requests. All dependencies (IHttpClientFactory, IOptionsMonitor, ILogger)
-            // support singleton lifetime.
-            services.AddSingleton<IAuthStackOAuthProvider, MicrosoftOAuthProvider>();
+                case "google":
+                    services.AddScoped<IAuthStackOAuthProvider, GoogleOAuthProvider>();
+                    break;
+                case "github":
+                    services.AddScoped<IAuthStackOAuthProvider, GitHubOAuthProvider>();
+                    break;
+                case "microsoft":
+                    // Named client for OIDC metadata fetches — goes through any DI-registered handlers
+                    // (Polly, logging) rather than bypassing them with `new HttpClient`.
+                    services.AddHttpClient("authstack-microsoft-metadata", client =>
+                    {
+                        client.Timeout = TimeSpan.FromSeconds(entry.HttpTimeoutSeconds);
+                    });
+                    // Singleton so the ConfigurationManager<OpenIdConnectConfiguration> (and its JWKS cache)
+                    // survives across requests. All dependencies (IHttpClientFactory, IOptionsMonitor, ILogger)
+                    // support singleton lifetime.
+                    services.AddSingleton<IAuthStackOAuthProvider, MicrosoftOAuthProvider>();
+                    break;
+            }
         }
-        if (opts.GitHub.IsConfigured)
-            services.AddScoped<IAuthStackOAuthProvider, GitHubOAuthProvider>();
 
         // Default no-op hooks — overridden by WithHooks<T>()
         services.AddScoped<IAuthStackHooks, NullAuthStackHooks>();
@@ -71,7 +78,7 @@ public static class ServiceCollectionExtensions
     {
         builder.Services.Configure(configure);
         builder.Services.AddSingleton<DynamoAuthDb>();
-        builder.Services.AddSingleton<IAuthStackIdentityStore, DynamoIdentityStore>();
+        builder.Services.AddSingleton<IAuthStackUserStore, DynamoUserStore>();
         builder.Services.AddSingleton<IAuthStackSessionStore, DynamoSessionStore>();
 
         // IAuthStackStateStore is required for both the web nonce-exchange flow and the extension flow
@@ -83,7 +90,7 @@ public static class ServiceCollectionExtensions
     /// <summary>Adds in-memory storage — suitable for testing only.</summary>
     public static AuthStackBuilder AddInMemoryStores(this AuthStackBuilder builder)
     {
-        builder.Services.AddSingleton<IAuthStackIdentityStore, InMemoryIdentityStore>();
+        builder.Services.AddSingleton<IAuthStackUserStore, InMemoryUserStore>();
         builder.Services.AddSingleton<IAuthStackSessionStore, InMemorySessionStore>();
         builder.Services.AddSingleton<IAuthStackStateStore, InMemoryStateStore>();
         return builder;

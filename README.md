@@ -30,7 +30,7 @@ builder.Services.AddAuthStack(builder.Configuration)
     .WithHooks<AppAuthHooks>();    // optional — omit if you have no lifecycle hooks
 
 var app = builder.Build();
-app.MapOAuthRoutes("api/v1/auth");
+app.MapOAuthRoutes("authstack");
 ```
 
 ## Configuration
@@ -40,22 +40,14 @@ All settings live under the `AuthStack` section in `appsettings.json`:
 ```json
 {
   "AuthStack": {
-    "JwtSecret":       "a-random-string-at-least-32-chars",
-    "JwtIssuer":       "https://your-api.example.com",
-    "FrontendUrl":     "https://your-app.example.com",
-    "Google": {
-      "ClientId":      "...",
-      "ClientSecret":  "..."
-    },
-    "GitHub": {
-      "ClientId":      "...",
-      "ClientSecret":  "..."
-    },
-    "Microsoft": {
-      "ClientId":      "...",
-      "ClientSecret":  "...",
-      "Tenant":        "common"
-    }
+    "JwtSecret":   "a-random-string-at-least-32-chars",
+    "JwtIssuer":   "https://your-api.example.com",
+    "FrontendUrl": "https://your-app.example.com",
+    "Providers": [
+      { "Id": "google",    "Type": "oauth", "ClientId": "...", "ClientSecret": "..." },
+      { "Id": "github",    "Type": "oauth", "ClientId": "...", "ClientSecret": "..." },
+      { "Id": "microsoft", "Type": "oidc",  "ClientId": "...", "ClientSecret": "...", "Tenant": "common" }
+    ]
   }
 }
 ```
@@ -66,7 +58,7 @@ All settings live under the `AuthStack` section in `appsettings.json`:
 |-------|-------------|
 | `JwtSecret` | At least 32 characters — use a cryptographically random value |
 | `JwtIssuer` | Must not be empty |
-| `FrontendUrl` or `CallbackBaseUrl` | At least one must be set — prevents open-redirect via a spoofed `Host` header |
+| `FrontendUrl` or `BackendUrl` | At least one must be set — prevents open-redirect via a spoofed `Host` header |
 
 **Optional fields:**
 
@@ -74,13 +66,14 @@ All settings live under the `AuthStack` section in `appsettings.json`:
 |-------|---------|-------------|
 | `JwtAudience` | _(empty)_ | JWT audience claim |
 | `AccessTokenMinutes` | `15` | Access token lifetime |
-| `RefreshTokenDays` | `30` | Refresh session lifetime |
+| `SessionIdleMinutes` | `43200` | Idle (rolling) session window — each `/refresh` call extends the session by this amount. Defaults to 30 days. |
+| `SessionAbsoluteMinutes` | _(unset)_ | Hard ceiling from the original sign-in. When set, the session is revoked regardless of activity once this many minutes have elapsed. Must be ≥ `SessionIdleMinutes`. |
 | `RefreshCookieName` | `auth_rt` | Name of the HttpOnly refresh cookie |
 | `UseAccessTokenCookie` | `false` | Issue access token as HttpOnly cookie instead of response body |
 | `AccessTokenCookieName` | `auth_at` | Name of the HttpOnly access-token cookie when `UseAccessTokenCookie` is true |
 | `UseHashCallback` | `false` | Use `/#/auth/callback?nonce=` for hash-routed SPAs |
-| `CallbackBaseUrl` | _(empty)_ | Base URL for building the OAuth callback URI (e.g. `https://api.example.com`) |
-| `FrontendUrl` | _(empty)_ | Frontend origin to redirect to after OAuth (defaults to `CallbackBaseUrl`) |
+| `BackendUrl` | _(empty)_ | Base URL for building the OAuth callback URI (e.g. `https://api.example.com`) |
+| `FrontendUrl` | _(empty)_ | Frontend origin to redirect to after OAuth (defaults to `BackendUrl`) |
 | `Flows` | `Web` | Which flows to enable: `Web`, `Extension`, or `Web,Extension` |
 
 Provider sections without a `ClientId` are silently skipped.
@@ -103,14 +96,54 @@ Register an `IAmazonDynamoDB` client first (e.g. via `AWSSDK.Extensions.NETCore.
 .AddDynamoStores(opt => opt.TablePrefix = "myapp-")
 ```
 
-The prefix is prepended to every table name: `myapp-users`, `myapp-sessions`, `myapp-states`. AWS credentials are resolved via the standard SDK credential chain (instance profile, environment variables, etc.).
+The prefix is prepended to every table name: `myapp-authstack-users`, `myapp-authstack-sessions`, `myapp-authstack-states`. AWS credentials are resolved via the standard SDK credential chain (instance profile, environment variables, etc.).
+
+#### Required tables
+
+| Table | Partition key | GSI |
+|-------|---------------|-----|
+| `authstack-users` | `userId` (S) | `email-index` on `email` (S) |
+| `authstack-sessions` | `sessionId` (S) | `userId-index` on `userId` (S) |
+| `authstack-states` | `stateToken` (S) | — |
+
+#### TTL
+
+Enable DynamoDB TTL on the `ttl` attribute for `authstack-sessions` and `authstack-states`. Without this, expired records accumulate and are never automatically removed.
+
+CDK:
+```ts
+new Table(this, 'Sessions', {
+  tableName: 'authstack-sessions',
+  partitionKey: { name: 'sessionId', type: AttributeType.STRING },
+  timeToLiveAttribute: 'ttl',
+});
+
+new Table(this, 'States', {
+  tableName: 'authstack-states',
+  partitionKey: { name: 'stateToken', type: AttributeType.STRING },
+  timeToLiveAttribute: 'ttl',
+});
+```
+
+AWS CLI:
+```bash
+aws dynamodb update-time-to-live \
+  --table-name authstack-sessions \
+  --time-to-live-specification "Enabled=true, AttributeName=ttl"
+
+aws dynamodb update-time-to-live \
+  --table-name authstack-states \
+  --time-to-live-specification "Enabled=true, AttributeName=ttl"
+```
+
+`authstack-users` has no TTL — user records are permanent.
 
 ### Custom storage
 
 Implement any of the store interfaces to use a different backend:
 
 ```csharp
-public class PostgresIdentityStore : IAuthStackIdentityStore { ... }
+public class PostgresUserStore : IAuthStackUserStore { ... }
 public class RedisSessionStore : IAuthStackSessionStore { ... }
 public class RedisStateStore : IAuthStackStateStore { ... }
 ```
@@ -122,7 +155,7 @@ Register them directly in DI — they take precedence over built-in implementati
 ```csharp
 public class AppAuthHooks : IAuthStackHooks
 {
-    public async Task<AuthStackResult> OnSignedInAsync(AuthStackIdentity identity, string provider, bool isNew)
+    public async Task<AuthStackResult> OnSignedInAsync(AuthStackUser user, string provider, bool isNew)
     {
         if (isNew)
         {
@@ -157,13 +190,13 @@ All endpoints are mounted under the prefix passed to `MapOAuthRoutes`.
 
 | Method | Path | Description |
 |--------|------|-------------|
-| GET | `{prefix}/login?provider=` | Redirect to OAuth provider |
-| GET | `{prefix}/callback` | OAuth callback — issues nonce or redirects to registration |
+| GET | `{prefix}/oauth/login?provider=` | Redirect to OAuth provider |
+| GET | `{prefix}/oauth/callback` | OAuth callback — issues nonce or redirects to registration |
+| GET | `{prefix}/oauth/ext-connect?provider=&state=` | Extension flow only — initiate OAuth for a browser extension |
 | GET | `{prefix}/exchange?state=` | Exchange nonce for tokens |
 | POST | `{prefix}/register` | Confirm opt-in registration |
 | POST | `{prefix}/refresh` | Rotate refresh session |
 | POST | `{prefix}/logout` | Revoke session |
-| GET | `{prefix}/ext-connect?provider=&state=` | Extension flow only — initiate OAuth for a browser extension |
 
 ### Exchange response
 
@@ -183,25 +216,25 @@ All endpoints return a consistent error body:
 { "error": "token_expired", "message": "The token has expired." }
 ```
 
-## Identity model
+## User model
 
 AuthStack stores three record types in its own namespaced tables — no collision with your schema:
 
 | Type | Fields |
 |------|--------|
-| `AuthStackIdentity` | `UserId`, `Email`, `DisplayName`, `Providers`, `CreatedAt`, `LastLoginAt` |
+| `AuthStackUser` | `UserId`, `Email`, `Name`, `CreatedAt`, `LastLoginAt` |
 | `AuthStackSession` | `UserId`, `Provider`, `RefreshToken`, `ExpiresAt` |
 | `AuthStackState` | transient OAuth/registration bridge, TTL-enforced |
 
-Email is canonical — the same email authenticated via Google and GitHub resolves to the same `AuthStackIdentity`.
+Email is canonical — the same email authenticated via Google and GitHub resolves to the same `AuthStackUser`.
 
 ## Opt-in registration
 
-AuthStack does not auto-create identity records on first sign-in. New users go through a registration step:
+AuthStack does not auto-create user records on first sign-in. New users go through a registration step:
 
 1. User completes OAuth — AuthStack verifies the email
 2. New user → state stored, frontend redirected to registration UI
-3. User confirms their display name → `POST /register` creates the identity and issues tokens
+3. User confirms their name → `POST /register` creates the user record and issues tokens
 4. `OnSignedInAsync` fires with `isNew: true`
 
 ## Access token as cookie

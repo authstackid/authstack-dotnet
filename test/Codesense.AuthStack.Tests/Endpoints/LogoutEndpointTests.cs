@@ -1,4 +1,4 @@
-﻿using System.Net.Http.Json;
+using System.Net.Http.Json;
 using System.Text.Json;
 using Codesense.AuthStack.Tests.TestSupport;
 
@@ -13,7 +13,7 @@ public class LogoutEndpointTests
 
         // Step 1: callback → get nonce
         var callbackResponse = await web.Client.GetAsync(
-            $"/api/v1/auth/callback?code=any&state={Uri.EscapeDataString(state)}",
+            $"/authstack/oauth/callback?code=any&state={Uri.EscapeDataString(state)}",
             HttpCompletionOption.ResponseHeadersRead);
 
         var location = callbackResponse.Headers.Location!.ToString();
@@ -25,15 +25,15 @@ public class LogoutEndpointTests
         var nonce = Uri.UnescapeDataString(qs["nonce"]!);
 
         // Step 2: exchange nonce — new users must register first
-        var exchangeResponse = await web.Client.GetAsync($"/api/v1/auth/exchange?state={Uri.EscapeDataString(nonce)}");
+        var exchangeResponse = await web.Client.GetAsync($"/authstack/exchange?state={Uri.EscapeDataString(nonce)}");
         exchangeResponse.EnsureSuccessStatusCode();
         var tokenJson = await exchangeResponse.Content.ReadFromJsonAsync<JsonElement>();
         var status = tokenJson.GetProperty("status").GetString();
 
         if (status == "registration_required")
         {
-            var registerResponse = await web.Client.PostAsJsonAsync("/api/v1/auth/register",
-                new { state = nonce, displayName = "Test User" });
+            var registerResponse = await web.Client.PostAsJsonAsync("/authstack/register",
+                new { state = nonce, name = "Test User" });
             registerResponse.EnsureSuccessStatusCode();
             // refresh token is set as an HttpOnly cookie; the CookieHandler stores it automatically
         }
@@ -45,7 +45,7 @@ public class LogoutEndpointTests
         await using var web = await TestWebApp.CreateAsync();
         await SignInAsync(web);
 
-        var response = await web.Client.PostAsync("/api/v1/auth/logout", null);
+        var response = await web.Client.PostAsync("/authstack/logout", null);
 
         Assert.Equal(System.Net.HttpStatusCode.NoContent, response.StatusCode);
     }
@@ -56,10 +56,10 @@ public class LogoutEndpointTests
         await using var web = await TestWebApp.CreateAsync();
         await SignInAsync(web);
 
-        await web.Client.PostAsync("/api/v1/auth/logout", null);
+        await web.Client.PostAsync("/authstack/logout", null);
 
         // Refresh after logout should fail — cookie is cleared by logout
-        var response = await web.Client.PostAsync("/api/v1/auth/refresh", null);
+        var response = await web.Client.PostAsync("/authstack/refresh", null);
         Assert.Equal(System.Net.HttpStatusCode.Unauthorized, response.StatusCode);
     }
 
@@ -69,7 +69,7 @@ public class LogoutEndpointTests
         await using var web = await TestWebApp.CreateAsync();
 
         // Logout with no session is idempotent — no error
-        var response = await web.Client.PostAsync("/api/v1/auth/logout", null);
+        var response = await web.Client.PostAsync("/authstack/logout", null);
 
         Assert.Equal(System.Net.HttpStatusCode.NoContent, response.StatusCode);
     }
@@ -80,7 +80,7 @@ public class LogoutEndpointTests
         await using var web = await TestWebApp.CreateAsync();
         await SignInAsync(web);
 
-        await web.Client.PostAsync("/api/v1/auth/logout", null);
+        await web.Client.PostAsync("/authstack/logout", null);
 
         Assert.Single(web.Hooks.LogoutCalls);
         Assert.NotEmpty(web.Hooks.LogoutCalls[0].UserId);
@@ -96,12 +96,12 @@ public class LogoutEndpointTests
         web.Hooks.ThrowOnSignedOut = new InvalidOperationException("Hook failure");
 
         // Logout should still clear the session even if the hook throws
-        var response = await web.Client.PostAsync("/api/v1/auth/logout", null);
+        var response = await web.Client.PostAsync("/authstack/logout", null);
 
         Assert.Equal(System.Net.HttpStatusCode.NoContent, response.StatusCode);
 
         // Session was deleted — refresh should fail
-        var refreshResponse = await web.Client.PostAsync("/api/v1/auth/refresh", null);
+        var refreshResponse = await web.Client.PostAsync("/authstack/refresh", null);
         Assert.Equal(System.Net.HttpStatusCode.Unauthorized, refreshResponse.StatusCode);
     }
 }

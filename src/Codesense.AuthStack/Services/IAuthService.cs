@@ -21,8 +21,8 @@ public interface IAuthService
     /// Throws <see cref="InvalidOperationException"/> if the token is invalid or expired.</summary>
     StateTokenPayload ValidateStateToken(string state);
 
-    /// <summary>Issues a short-lived access token JWT for the given AuthStackIdentity.</summary>
-    string IssueAccessToken(AuthStackIdentity AuthStackIdentity);
+    /// <summary>Issues a short-lived access token JWT for the given user.</summary>
+    string IssueAccessToken(AuthStackUser user);
 
     /// <summary>Creates a cryptographically random opaque refresh token string.</summary>
     string CreateRefreshToken();

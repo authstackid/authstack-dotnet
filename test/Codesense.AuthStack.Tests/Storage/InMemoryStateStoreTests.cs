@@ -61,7 +61,7 @@ public class InMemoryStateStoreTests
 
         var result = await _sut.GetAsync("state-token-1");
         Assert.Equal("user@example.com", result!.Email);
-        Assert.Equal("User Name", result.DisplayName);
+        Assert.Equal("User Name", result.Name);
         Assert.Equal("google", result.Provider);
         Assert.Null(result.UserId);
         Assert.Null(result.SessionId);

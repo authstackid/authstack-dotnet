@@ -1,4 +1,4 @@
-﻿using System.Collections.Concurrent;
+using System.Collections.Concurrent;
 using Codesense.AuthStack.Configuration;
 using Codesense.AuthStack.Models;
 using Microsoft.Extensions.Options;
@@ -7,17 +7,18 @@ namespace Codesense.AuthStack.Storage.InMemory;
 
 public class InMemorySessionStore(IOptions<AuthStackOptions> options) : IAuthStackSessionStore
 {
-    private readonly int _refreshTokenDays = options.Value.RefreshTokenDays;
+    private readonly int _sessionIdleMinutes = options.Value.SessionIdleMinutes;
     private readonly ConcurrentDictionary<string, AuthStackSession> _sessions = new();
 
-    public Task<AuthStackSession> CreateAsync(string userId, string sessionId, string provider)
+    public Task<AuthStackSession> CreateAsync(string userId, string sessionId, string provider, string loginAt)
     {
         var AuthStackSession = new AuthStackSession
         {
             SessionId = sessionId,
             UserId = userId,
             Provider = provider,
-            ExpiresAt = DateTimeOffset.UtcNow.AddDays(_refreshTokenDays).ToString("O"),
+            LoginAt = loginAt,
+            ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(_sessionIdleMinutes).ToString("O"),
             CreatedAt = DateTimeOffset.UtcNow.ToString("O")
         };
         _sessions[sessionId] = AuthStackSession;
@@ -51,6 +52,7 @@ public class InMemorySessionStore(IOptions<AuthStackOptions> options) : IAuthSta
             SessionId = session.SessionId,
             UserId = session.UserId,
             Provider = session.Provider,
+            LoginAt = session.LoginAt,
             CreatedAt = session.CreatedAt,
             IsRotated = true,
             ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(5).ToString("O"),

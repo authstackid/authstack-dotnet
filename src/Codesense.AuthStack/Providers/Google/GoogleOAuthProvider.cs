@@ -9,8 +9,8 @@ namespace Codesense.AuthStack.Providers.Google;
 
 public class GoogleOAuthProvider(IHttpClientFactory http, IOptions<AuthStackOptions> options, ILogger<GoogleOAuthProvider>? logger = null) : IAuthStackOAuthProvider
 {
-    private readonly string _clientId = options.Value.Google.ClientId;
-    private readonly string _clientSecret = options.Value.Google.ClientSecret;
+    private readonly ProviderEntry _entry = options.Value.Providers
+        .First(p => p.Id.Equals("google", StringComparison.OrdinalIgnoreCase));
     private readonly ILogger<GoogleOAuthProvider>? _logger = logger;
 
     public string Name => "google";
@@ -19,7 +19,7 @@ public class GoogleOAuthProvider(IHttpClientFactory http, IOptions<AuthStackOpti
     {
         var query = QueryString.Create(
         [
-            KeyValuePair.Create<string, string?>("client_id", _clientId),
+            KeyValuePair.Create<string, string?>("client_id", _entry.ClientId),
             KeyValuePair.Create<string, string?>("redirect_uri", redirectUri),
             KeyValuePair.Create<string, string?>("response_type", "code"),
             KeyValuePair.Create<string, string?>("scope", "openid email profile"),
@@ -38,8 +38,8 @@ public class GoogleOAuthProvider(IHttpClientFactory http, IOptions<AuthStackOpti
             new FormUrlEncodedContent(
             [
                 KeyValuePair.Create("code", code),
-                KeyValuePair.Create("client_id", _clientId),
-                KeyValuePair.Create("client_secret", _clientSecret),
+                KeyValuePair.Create("client_id", _entry.ClientId),
+                KeyValuePair.Create("client_secret", _entry.ClientSecret),
                 KeyValuePair.Create("redirect_uri", redirectUri),
                 KeyValuePair.Create("grant_type", "authorization_code")
             ]));

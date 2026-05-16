@@ -9,8 +9,8 @@ namespace Codesense.AuthStack.Providers.GitHub;
 
 public class GitHubOAuthProvider(IHttpClientFactory http, IOptions<AuthStackOptions> options, ILogger<GitHubOAuthProvider>? logger = null) : IAuthStackOAuthProvider
 {
-    private readonly string _clientId = options.Value.GitHub.ClientId;
-    private readonly string _clientSecret = options.Value.GitHub.ClientSecret;
+    private readonly ProviderEntry _entry = options.Value.Providers
+        .First(p => p.Id.Equals("github", StringComparison.OrdinalIgnoreCase));
     private readonly ILogger<GitHubOAuthProvider>? _logger = logger;
 
     public string Name => "github";
@@ -19,7 +19,7 @@ public class GitHubOAuthProvider(IHttpClientFactory http, IOptions<AuthStackOpti
     {
         var query = QueryString.Create(
         [
-            KeyValuePair.Create<string, string?>("client_id", _clientId),
+            KeyValuePair.Create<string, string?>("client_id", _entry.ClientId),
             KeyValuePair.Create<string, string?>("redirect_uri", redirectUri),
             KeyValuePair.Create<string, string?>("scope", "user:email"),
             KeyValuePair.Create<string, string?>("state", state)
@@ -36,8 +36,8 @@ public class GitHubOAuthProvider(IHttpClientFactory http, IOptions<AuthStackOpti
         tokenRequest.Headers.Accept.ParseAdd("application/json");
         tokenRequest.Content = new FormUrlEncodedContent(
         [
-            KeyValuePair.Create("client_id", _clientId),
-            KeyValuePair.Create("client_secret", _clientSecret),
+            KeyValuePair.Create("client_id", _entry.ClientId),
+            KeyValuePair.Create("client_secret", _entry.ClientSecret),
             KeyValuePair.Create("code", code),
             KeyValuePair.Create("redirect_uri", redirectUri)
         ]);

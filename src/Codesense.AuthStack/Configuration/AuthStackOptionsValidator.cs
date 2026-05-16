@@ -16,12 +16,26 @@ public sealed class AuthStackOptionsValidator : IValidateOptions<AuthStackOption
         if (string.IsNullOrWhiteSpace(options.JwtIssuer))
             errors.Add("AuthStackOptions.JwtIssuer must not be empty.");
 
+        if (options.SessionIdleMinutes <= 0)
+            errors.Add("AuthStackOptions.SessionIdleMinutes must be greater than zero.");
+
+        if (options.SessionAbsoluteMinutes.HasValue && options.SessionAbsoluteMinutes.Value <= 0)
+            errors.Add("AuthStackOptions.SessionAbsoluteMinutes must be greater than zero when set.");
+
+        // Absolute cap shorter than the idle window makes the idle setting unreachable —
+        // the absolute always fires first. Warn early so the misconfiguration is caught at startup.
+        if (options.SessionAbsoluteMinutes.HasValue &&
+            options.SessionAbsoluteMinutes.Value < options.SessionIdleMinutes)
+            errors.Add(
+                "AuthStackOptions.SessionAbsoluteMinutes is shorter than SessionIdleMinutes. " +
+                "The absolute cap will always fire first, making the idle setting have no effect.");
+
         // At least one explicit base URL is required to prevent open redirect via a
         // spoofed Host header.  Without this, BuildFrontendBase would fall back to
         // request.Host which an attacker can control.
-        if (string.IsNullOrWhiteSpace(options.FrontendUrl) && string.IsNullOrWhiteSpace(options.CallbackBaseUrl))
+        if (string.IsNullOrWhiteSpace(options.FrontendUrl) && string.IsNullOrWhiteSpace(options.BackendUrl))
             errors.Add(
-                "Either AuthStackOptions.FrontendUrl or AuthStackOptions.CallbackBaseUrl must be configured. " +
+                "Either AuthStackOptions.FrontendUrl or AuthStackOptions.BackendUrl must be configured. " +
                 "Without an explicit base URL the callback redirect falls back to the incoming " +
                 "Host header, which is spoofable and can lead to an open-redirect vulnerability.");
 

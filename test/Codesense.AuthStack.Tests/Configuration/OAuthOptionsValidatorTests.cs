@@ -50,14 +50,14 @@ public class AuthStackOptionsValidatorTests
             JwtSecret = "test-secret-must-be-at-least-32-chars!!",
             JwtIssuer = "test-issuer",
             FrontendUrl = "", // Empty
-            CallbackBaseUrl = "" // Empty
+            BackendUrl = "" // Empty
         };
 
         var result = validator.Validate(null, options);
 
         Assert.False(result.Succeeded);
         Assert.Single(result.Failures!);
-        Assert.Contains("Either AuthStackOptions.FrontendUrl or AuthStackOptions.CallbackBaseUrl must be configured", result.Failures!.First());
+        Assert.Contains("Either AuthStackOptions.FrontendUrl or AuthStackOptions.BackendUrl must be configured", result.Failures!.First());
     }
 
     [Fact]
@@ -69,7 +69,7 @@ public class AuthStackOptionsValidatorTests
             JwtSecret = "test-secret-must-be-at-least-32-chars!!",
             JwtIssuer = "test-issuer",
             FrontendUrl = "https://app.example.com",
-            CallbackBaseUrl = "https://api.example.com"
+            BackendUrl = "https://api.example.com"
         };
 
         var result = validator.Validate(null, options);
@@ -86,7 +86,7 @@ public class AuthStackOptionsValidatorTests
             JwtSecret = "test-secret-must-be-at-least-32-chars!!",
             JwtIssuer = "test-issuer",
             FrontendUrl = "https://app.example.com",
-            CallbackBaseUrl = ""
+            BackendUrl = ""
         };
 
         var result = validator.Validate(null, options);
@@ -95,7 +95,7 @@ public class AuthStackOptionsValidatorTests
     }
 
     [Fact]
-    public void Validate_CallbackBaseUrlOnly_Succeeds()
+    public void Validate_BackendUrlOnly_Succeeds()
     {
         var validator = new AuthStackOptionsValidator();
         var options = new AuthStackOptions
@@ -103,7 +103,7 @@ public class AuthStackOptionsValidatorTests
             JwtSecret = "test-secret-must-be-at-least-32-chars!!",
             JwtIssuer = "test-issuer",
             FrontendUrl = "",
-            CallbackBaseUrl = "https://api.example.com"
+            BackendUrl = "https://api.example.com"
         };
 
         var result = validator.Validate(null, options);

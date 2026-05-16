@@ -1,26 +1,31 @@
-﻿using Codesense.AuthStack.Providers.Microsoft;
-
-namespace Codesense.AuthStack.Configuration;
+﻿namespace Codesense.AuthStack.Configuration;
 
 public class AuthStackOptions
 {
     public const string SectionName = "AuthStack";
 
-    public string JwtSecret { get; set; } = string.Empty;
-    public string JwtIssuer { get; set; } = string.Empty;
+    public string JwtSecret   { get; set; } = string.Empty;
+    public string JwtIssuer   { get; set; } = string.Empty;
     public string JwtAudience { get; set; } = string.Empty;
     public int AccessTokenMinutes { get; set; } = 15;
-    public int RefreshTokenDays { get; set; } = 30;
+
+    /// <summary>How long a session stays valid after the last activity (minutes).
+    /// Resets on every /refresh call — the idle clock only starts ticking when the user stops using the app.</summary>
+    public int SessionIdleMinutes { get; set; } = 43200; // 30 days
+
+    /// <summary>Hard cap on total session lifetime from original sign-in (minutes). Null means no absolute cap.
+    /// When set, the user is signed out after this many minutes regardless of activity.</summary>
+    public int? SessionAbsoluteMinutes { get; set; } = null;
 
     /// <summary>Which OAuth flows to enable. Defaults to Web only.</summary>
     public AuthFlows Flows { get; set; } = AuthFlows.Web;
 
-    /// <summary>Base URL used to build the OAuth callback URI (e.g. "https://api.example.com").
-    /// Leave empty to derive from the incoming request.</summary>
-    public string CallbackBaseUrl { get; set; } = string.Empty;
+    /// <summary>Base URL used to build the OAuth callback URI and, when FrontendUrl is empty,
+    /// the post-auth redirect target (e.g. "https://api.example.com").</summary>
+    public string BackendUrl { get; set; } = string.Empty;
 
     /// <summary>Base URL of the frontend SPA to redirect to after OAuth sign-in
-    /// (e.g. "http://localhost:5173"). Defaults to CallbackBaseUrl when empty.</summary>
+    /// (e.g. "http://localhost:5173"). Defaults to BackendUrl when empty.</summary>
     public string FrontendUrl { get; set; } = string.Empty;
 
     /// <summary>When true, the OAuth callback redirect uses a hash-based URL
@@ -42,7 +47,5 @@ public class AuthStackOptions
     /// Its SHA-256 hash is embedded in the signed state JWT so /callback can verify the two match.</summary>
     public string StateCsrfCookieName { get; set; } = "auth_state_csrf";
 
-    public ProviderOptions Google { get; set; } = new();
-    public MicrosoftProviderOptions Microsoft { get; set; } = new();
-    public ProviderOptions GitHub { get; set; } = new();
+    public List<ProviderEntry> Providers { get; set; } = [];
 }

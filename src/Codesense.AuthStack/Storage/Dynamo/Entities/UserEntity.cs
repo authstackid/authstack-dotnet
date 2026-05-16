@@ -1,9 +1,9 @@
-﻿using Amazon.DynamoDBv2.DataModel;
+using Amazon.DynamoDBv2.DataModel;
 
 namespace Codesense.AuthStack.Storage.Dynamo.Entities;
 
-[DynamoDBTable("users")]
-internal class IdentityEntity
+[DynamoDBTable("authstack-users")]
+internal class UserEntity
 {
     [DynamoDBHashKey("userId")]
     public string UserId { get; set; } = string.Empty;
@@ -11,11 +11,8 @@ internal class IdentityEntity
     [DynamoDBProperty("email")]
     public string Email { get; set; } = string.Empty;
 
-    [DynamoDBProperty("displayName")]
-    public string DisplayName { get; set; } = string.Empty;
-
-    [DynamoDBProperty("providers")]
-    public List<string> Providers { get; set; } = [];
+    [DynamoDBProperty("name")]
+    public string Name { get; set; } = string.Empty;
 
     [DynamoDBProperty("createdAt")]
     public string CreatedAt { get; set; } = string.Empty;

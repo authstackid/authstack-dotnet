@@ -5,16 +5,16 @@ namespace Codesense.AuthStack.Tests.TestSupport;
 
 public class TestAuthHooks : IAuthStackHooks
 {
-    public List<(AuthStackIdentity Identity, string Provider, bool IsNew)> SignInCalls { get; } = [];
+    public List<(AuthStackUser user, string Provider, bool IsNew)> SignInCalls { get; } = [];
     public List<(string UserId, string Provider)> LogoutCalls { get; } = [];
 
     /// <summary>When set, OnSignedOutAsync throws this exception — used to verify logout still
     /// clears the session even when the hook fails.</summary>
     public Exception? ThrowOnSignedOut { get; set; }
 
-    public Task<AuthStackResult> OnSignedInAsync(AuthStackIdentity identity, string provider, bool isNew)
+    public Task<AuthStackResult> OnSignedInAsync(AuthStackUser user, string provider, bool isNew)
     {
-        SignInCalls.Add((identity, provider, isNew));
+        SignInCalls.Add((user, provider, isNew));
         return Task.FromResult(AuthStackResult.Default());
     }
 

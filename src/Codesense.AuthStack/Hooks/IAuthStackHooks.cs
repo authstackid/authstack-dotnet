@@ -6,12 +6,12 @@ namespace Codesense.AuthStack.Hooks;
 /// Register via services.AddAuthStack().WithHooks&lt;T&gt;().</summary>
 public interface IAuthStackHooks
 {
-    /// <summary>Called after an identity successfully signs in via OAuth.
+    /// <summary>Called after a user successfully signs in via OAuth.
     /// Return <see cref="AuthStackResult.Redirect"/> to send the user to a specific URL,
     /// or <see cref="AuthStackResult.Default"/> to use the component's own redirect attribute.</summary>
-    Task<AuthStackResult> OnSignedInAsync(AuthStackIdentity identity, string provider, bool isNew);
+    Task<AuthStackResult> OnSignedInAsync(AuthStackUser user, string provider, bool isNew);
 
-    /// <summary>Called when an identity logs out and their refresh token is revoked.
+    /// <summary>Called when a user logs out and their refresh token is revoked.
     /// Use this to perform additional cleanup such as revoking provider tokens or tracking logout events.</summary>
     Task OnSignedOutAsync(string userId, string provider);
 }
@@ -19,7 +19,7 @@ public interface IAuthStackHooks
 /// <summary>Default no-op implementation used when the consuming app does not register hooks.</summary>
 internal class NullAuthStackHooks : IAuthStackHooks
 {
-    public Task<AuthStackResult> OnSignedInAsync(AuthStackIdentity identity, string provider, bool isNew)
+    public Task<AuthStackResult> OnSignedInAsync(AuthStackUser user, string provider, bool isNew)
         => Task.FromResult(AuthStackResult.Default());
 
     public Task OnSignedOutAsync(string userId, string provider) => Task.CompletedTask;

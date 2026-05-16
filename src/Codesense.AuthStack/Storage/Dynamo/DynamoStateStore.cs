@@ -32,13 +32,13 @@ internal class DynamoStateStore(DynamoAuthDb db) : IAuthStackStateStore
         return entity is null ? null : ToModel(entity);
     }
 
-    public async Task PendAsync(string stateToken, string email, string? displayName, string provider)
+    public async Task PendAsync(string stateToken, string email, string? name, string provider)
     {
         var entity = await db.GetAsync<StateEntity>(stateToken);
         if (entity is null) return;
 
         entity.Email = email;
-        entity.DisplayName = displayName;
+        entity.Name = name;
         entity.Provider = provider;
         await db.SaveAsync(entity);
     }
@@ -65,7 +65,7 @@ internal class DynamoStateStore(DynamoAuthDb db) : IAuthStackStateStore
         {
             await db.RawClient.UpdateItemAsync(new UpdateItemRequest
             {
-                TableName = $"{db.TablePrefix}auth-states",
+                TableName = $"{db.TablePrefix}authstack-states",
                 Key = new Dictionary<string, AttributeValue>
                 {
                     ["stateToken"] = new AttributeValue { S = stateToken }
@@ -91,7 +91,7 @@ internal class DynamoStateStore(DynamoAuthDb db) : IAuthStackStateStore
         {
             await db.RawClient.PutItemAsync(new PutItemRequest
             {
-                TableName = $"{db.TablePrefix}auth-states",
+                TableName = $"{db.TablePrefix}authstack-states",
                 Item = new Dictionary<string, AttributeValue>
                 {
                     ["stateToken"] = new AttributeValue { S = $"jti:{jti}" },
@@ -114,7 +114,7 @@ internal class DynamoStateStore(DynamoAuthDb db) : IAuthStackStateStore
         UserId = e.UserId,
         SessionId = e.SessionId,
         Email = e.Email,
-        DisplayName = e.DisplayName,
+        Name = e.Name,
         Provider = e.Provider,
         RedirectUrl = e.RedirectUrl,
         IsEmailRevealed = e.IsEmailRevealed,

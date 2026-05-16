@@ -21,12 +21,16 @@ public static class AuthEndpoints
 {
     public static IEndpointRouteBuilder MapOAuthRoutes(
         this IEndpointRouteBuilder app,
-        string prefix = "api/v1/auth")
+        string prefix = "authstack")
     {
         var group = app.MapGroup(prefix);
 
-        // GET /login?provider=google|microsoft|github
-        group.MapGet("login", (
+        // OAuth sub-group isolates provider-redirected routes from flow-agnostic routes
+        // (exchange, register, refresh, logout) so SAML and magic-link can sit alongside without overlap.
+        var oauth = group.MapGroup("oauth");
+
+        // GET /oauth/login?provider=google|microsoft|github
+        oauth.MapGet("login", (
             string provider,
             IEnumerable<IAuthStackOAuthProvider> providers,
             IAuthService auth,
@@ -55,13 +59,13 @@ public static class AuthEndpoints
             return Results.Redirect(oauthProvider.BuildAuthorizationUrl(callbackUri, state, oidcNonce));
         });
 
-        // GET /callback?code=...&state=...
-        group.MapGet("callback", async (
+        // GET /oauth/callback?code=...&state=...
+        oauth.MapGet("callback", async (
             string code,
             string state,
             IEnumerable<IAuthStackOAuthProvider> providers,
             IAuthService auth,
-            IAuthStackIdentityStore users,
+            IAuthStackUserStore users,
             IAuthStackSessionStore sessions,
             IAuthStackStateStore authStates,
             IAuthStackHooks hooks,
@@ -109,7 +113,7 @@ public static class AuthEndpoints
                 return Results.Problem(detail: "An upstream error occurred.", statusCode: 502, title: "OAuth exchange failed.");
             }
 
-            var existingIdentity = await users.GetByEmailAsync(userInfo.Email);
+            var existingUser = await users.GetByEmailAsync(userInfo.Email);
 
             var frontendBase = BuildFrontendBase(options.Value, request);
             var useHash = options.Value.UseHashCallback;
@@ -117,32 +121,30 @@ public static class AuthEndpoints
             // Extension flow: auto-create new users (extensions need tokens immediately)
             if (payload.ExtState is not null)
             {
-                AuthStackIdentity extIdentity;
+                AuthStackUser extUser;
                 bool extIsNew;
-                if (existingIdentity is not null)
+                if (existingUser is not null)
                 {
-                    extIdentity = existingIdentity;
+                    extUser = existingUser;
                     extIsNew = false;
-                    if (!extIdentity.Providers.Contains(payload.Provider, StringComparer.OrdinalIgnoreCase))
-                        extIdentity.Providers.Add(payload.Provider);
-                    extIdentity.LastLoginAt = DateTimeOffset.UtcNow.ToString("O");
-                    await users.SaveAsync(extIdentity);
+                    extUser.LastLoginAt = DateTimeOffset.UtcNow.ToString("O");
+                    await users.SaveAsync(extUser);
                 }
                 else
                 {
-                    extIdentity = NewIdentity(userInfo, payload.Provider);
-                    try { await users.CreateAsync(extIdentity); extIsNew = true; }
+                    extUser = NewUser(userInfo);
+                    try { await users.CreateAsync(extUser); extIsNew = true; }
                     catch (InvalidOperationException)
                     {
-                        extIdentity = (await users.GetByEmailAsync(userInfo.Email))!;
+                        extUser = (await users.GetByEmailAsync(userInfo.Email))!;
                         extIsNew = false;
                     }
                 }
 
-                var extResult = await hooks.OnSignedInAsync(extIdentity, payload.Provider, extIsNew);
+                var extResult = await hooks.OnSignedInAsync(extUser, payload.Provider, extIsNew);
                 var extSessionId = auth.CreateRefreshToken();
-                await sessions.CreateAsync(extIdentity.UserId, extSessionId, payload.Provider);
-                await authStates.CompleteAsync(payload.ExtState, extIdentity.UserId, extSessionId, extResult.RedirectUrl);
+                await sessions.CreateAsync(extUser.UserId, extSessionId, payload.Provider, DateTimeOffset.UtcNow.ToString("O"));
+                await authStates.CompleteAsync(payload.ExtState, extUser.UserId, extSessionId, extResult.RedirectUrl);
                 var extPath = useHash ? "/#/ext-connected?state=" : "/ext-connected?state=";
                 return Results.Redirect($"{frontendBase}{extPath}{Uri.EscapeDataString(payload.ExtState)}");
             }
@@ -151,23 +153,21 @@ public static class AuthEndpoints
             var nonce = auth.CreateRefreshToken();
             await authStates.CreateAsync(nonce);
 
-            if (existingIdentity is not null)
+            if (existingUser is not null)
             {
                 // Returning user — sign in directly
-                if (!existingIdentity.Providers.Contains(payload.Provider, StringComparer.OrdinalIgnoreCase))
-                    existingIdentity.Providers.Add(payload.Provider);
-                existingIdentity.LastLoginAt = DateTimeOffset.UtcNow.ToString("O");
-                await users.SaveAsync(existingIdentity);
+                existingUser.LastLoginAt = DateTimeOffset.UtcNow.ToString("O");
+                await users.SaveAsync(existingUser);
 
-                var hookResult = await hooks.OnSignedInAsync(existingIdentity, payload.Provider, isNew: false);
+                var hookResult = await hooks.OnSignedInAsync(existingUser, payload.Provider, isNew: false);
                 var sessionId = auth.CreateRefreshToken();
-                await sessions.CreateAsync(existingIdentity.UserId, sessionId, payload.Provider);
-                await authStates.CompleteAsync(nonce, existingIdentity.UserId, sessionId, hookResult.RedirectUrl);
+                await sessions.CreateAsync(existingUser.UserId, sessionId, payload.Provider, DateTimeOffset.UtcNow.ToString("O"));
+                await authStates.CompleteAsync(nonce, existingUser.UserId, sessionId, hookResult.RedirectUrl);
             }
             else
             {
                 // New user — store verified OAuth info and wait for registration confirmation
-                await authStates.PendAsync(nonce, userInfo.Email, userInfo.DisplayName, payload.Provider);
+                await authStates.PendAsync(nonce, userInfo.Email, userInfo.Name, payload.Provider);
             }
 
             var callbackPath = useHash ? "/#/auth/callback?nonce=" : "/auth/callback?nonce=";
@@ -177,7 +177,7 @@ public static class AuthEndpoints
         // POST /refresh
         group.MapPost("refresh", async (
             IAuthStackSessionStore sessions,
-            IAuthStackIdentityStore users,
+            IAuthStackUserStore users,
             IAuthService auth,
             IOptions<AuthStackOptions> options,
             HttpContext context) =>
@@ -210,9 +210,20 @@ public static class AuthEndpoints
                 return Results.Unauthorized();
             }
 
-            var AuthStackIdentity = await users.GetAsync(AuthStackSession.UserId);
-            if (AuthStackIdentity is null)
+            var user = await users.GetAsync(AuthStackSession.UserId);
+            if (user is null)
                 return Results.Unauthorized();
+
+            // Enforce absolute session cap: if the original sign-in time plus the absolute limit has
+            // passed, the session is expired regardless of recent activity. Delete and sign the user out.
+            if (opts.SessionAbsoluteMinutes.HasValue
+                && DateTimeOffset.TryParse(AuthStackSession.LoginAt, out var loginAt)
+                && loginAt.AddMinutes(opts.SessionAbsoluteMinutes.Value) < DateTimeOffset.UtcNow)
+            {
+                await sessions.DeleteAsync(incomingSessionId);
+                DeleteRefreshCookie(context, opts, prefix);
+                return Results.Unauthorized();
+            }
 
             // Rotate: atomically claim the session via CAS. A false return means a concurrent /refresh
             // request already rotated this session — the winning request already set the new cookie,
@@ -221,10 +232,11 @@ public static class AuthEndpoints
                 return Results.Unauthorized();
 
             var newSessionId = auth.CreateRefreshToken();
-            await sessions.CreateAsync(AuthStackIdentity.UserId, newSessionId, AuthStackSession.Provider);
+            // Carry LoginAt forward so the absolute cap anchors to the original sign-in, not the rotation.
+            await sessions.CreateAsync(user.UserId, newSessionId, AuthStackSession.Provider, AuthStackSession.LoginAt);
 
             AppendRefreshCookie(context, opts, newSessionId, prefix);
-            var refreshedAccessToken = auth.IssueAccessToken(AuthStackIdentity);
+            var refreshedAccessToken = auth.IssueAccessToken(user);
             // Prevent caching of tokens by browsers and intermediary proxies
             context.Response.Headers.CacheControl = "no-store";
             if (opts.UseAccessTokenCookie)
@@ -278,7 +290,7 @@ public static class AuthEndpoints
         var flows = app.ServiceProvider.GetRequiredService<IOptions<AuthStackOptions>>().Value.Flows;
         if (flows.HasFlag(AuthFlows.Extension))
         {
-            group.MapGet("ext-connect", async (
+            oauth.MapGet("ext-connect", async (
                 string provider,
                 string state,
                 IEnumerable<IAuthStackOAuthProvider> providers,
@@ -316,7 +328,7 @@ public static class AuthEndpoints
         group.MapGet("exchange", async (
             string state,
             IAuthStackStateStore authStates,
-            IAuthStackIdentityStore users,
+            IAuthStackUserStore users,
             IAuthService auth,
             IOptions<AuthStackOptions> options,
             HttpContext context) =>
@@ -336,7 +348,7 @@ public static class AuthEndpoints
                 if (authState.IsEmailRevealed)
                     return Results.Ok(new { status = "registration_required" });
                 await authStates.MarkEmailRevealedAsync(state);
-                return Results.Ok(new { status = "registration_required", email = authState.Email, displayName = authState.DisplayName });
+                return Results.Ok(new { status = "registration_required", email = authState.Email, name = authState.Name });
             }
 
             // Extension flow polling — OAuth not yet complete
@@ -344,11 +356,11 @@ public static class AuthEndpoints
                 return Results.Ok(new { status = "pending" });
 
             // Completed — issue tokens
-            var identity = await users.GetAsync(authState.UserId);
-            if (identity is null)
-                return Results.Problem(statusCode: 500, title: "Identity not found after OAuth.");
+            var user = await users.GetAsync(authState.UserId);
+            if (user is null)
+                return Results.Problem(statusCode: 500, title: "User not found after OAuth.");
 
-            var accessToken = auth.IssueAccessToken(identity);
+            var accessToken = auth.IssueAccessToken(user);
             var sessionId = authState.SessionId;
             await authStates.DeleteAsync(state);
 
@@ -367,7 +379,7 @@ public static class AuthEndpoints
         // POST /register — confirm opt-in registration after a new user verifies via OAuth
         group.MapPost("register", async (
             RegisterRequest body,
-            IAuthStackIdentityStore users,
+            IAuthStackUserStore users,
             IAuthStackSessionStore sessions,
             IAuthStackStateStore authStates,
             IAuthStackHooks hooks,
@@ -378,8 +390,8 @@ public static class AuthEndpoints
             if (string.IsNullOrWhiteSpace(body.State))
                 return Results.BadRequest(new { error = "token_invalid", message = "state is required." });
 
-            if (string.IsNullOrWhiteSpace(body.DisplayName))
-                return Results.BadRequest(new { error = "validation_error", message = "displayName is required." });
+            if (string.IsNullOrWhiteSpace(body.Name))
+                return Results.BadRequest(new { error = "validation_error", message = "name is required." });
 
             var authState = await authStates.GetAsync(body.State);
             if (authState is null || authState.Email is null || authState.Provider is null)
@@ -389,14 +401,12 @@ public static class AuthEndpoints
             var existing = await users.GetByEmailAsync(authState.Email);
             if (existing is not null)
             {
-                if (!existing.Providers.Contains(authState.Provider, StringComparer.OrdinalIgnoreCase))
-                    existing.Providers.Add(authState.Provider);
                 existing.LastLoginAt = DateTimeOffset.UtcNow.ToString("O");
                 await users.SaveAsync(existing);
 
                 var existingHookResult = await hooks.OnSignedInAsync(existing, authState.Provider!, isNew: false);
                 var existingSessionId = auth.CreateRefreshToken();
-                await sessions.CreateAsync(existing.UserId, existingSessionId, authState.Provider);
+                await sessions.CreateAsync(existing.UserId, existingSessionId, authState.Provider, DateTimeOffset.UtcNow.ToString("O"));
                 await authStates.DeleteAsync(body.State);
 
                 context.Response.Headers.CacheControl = "no-store";
@@ -410,30 +420,29 @@ public static class AuthEndpoints
                 return Results.Ok(new { accessToken = existingAt, redirectUrl = existingHookResult.RedirectUrl });
             }
 
-            var identity = new AuthStackIdentity
+            var newUser = new AuthStackUser
             {
                 UserId = Guid.NewGuid().ToString("N"),
                 Email = authState.Email,
-                DisplayName = body.DisplayName.Trim(),
-                Providers = [authState.Provider],
+                Name = body.Name.Trim(),
                 CreatedAt = DateTimeOffset.UtcNow.ToString("O"),
                 LastLoginAt = DateTimeOffset.UtcNow.ToString("O")
             };
 
-            try { await users.CreateAsync(identity); }
+            try { await users.CreateAsync(newUser); }
             catch (InvalidOperationException)
             {
                 return Results.Conflict(new { error = "registration_conflict", message = "An account with this email already exists." });
             }
 
-            var newHookResult = await hooks.OnSignedInAsync(identity, authState.Provider!, isNew: true);
+            var newHookResult = await hooks.OnSignedInAsync(newUser, authState.Provider!, isNew: true);
             var newSessionId = auth.CreateRefreshToken();
-            await sessions.CreateAsync(identity.UserId, newSessionId, authState.Provider);
+            await sessions.CreateAsync(newUser.UserId, newSessionId, authState.Provider, DateTimeOffset.UtcNow.ToString("O"));
             await authStates.DeleteAsync(body.State);
 
             context.Response.Headers.CacheControl = "no-store";
             AppendRefreshCookie(context, options.Value, newSessionId, prefix);
-            var newAt = auth.IssueAccessToken(identity);
+            var newAt = auth.IssueAccessToken(newUser);
             if (options.Value.UseAccessTokenCookie)
             {
                 AppendAccessTokenCookie(context, options.Value, newAt);
@@ -452,16 +461,17 @@ public static class AuthEndpoints
 
     private static string BuildCallbackUri(AuthStackOptions options, HttpRequest request, string prefix)
     {
-        var baseUrl = string.IsNullOrEmpty(options.CallbackBaseUrl)
+        var baseUrl = string.IsNullOrEmpty(options.BackendUrl)
             ? $"{request.Scheme}://{request.Host}"
-            : options.CallbackBaseUrl;
-        return $"{baseUrl}/{prefix.Trim('/')}/callback";
+            : options.BackendUrl;
+        // Must match the actual route: /{prefix}/oauth/callback (the oauth sub-group sits between prefix and callback)
+        return $"{baseUrl}/{prefix.Trim('/')}/oauth/callback";
     }
 
     private static string BuildFrontendBase(AuthStackOptions options, HttpRequest request)
     {
         if (!string.IsNullOrEmpty(options.FrontendUrl)) return options.FrontendUrl;
-        if (!string.IsNullOrEmpty(options.CallbackBaseUrl)) return options.CallbackBaseUrl;
+        if (!string.IsNullOrEmpty(options.BackendUrl)) return options.BackendUrl;
         return $"{request.Scheme}://{request.Host}";
     }
 
@@ -472,7 +482,7 @@ public static class AuthEndpoints
             Secure = true,
             SameSite = SameSiteMode.Lax,
             Path = $"/{prefix.Trim('/')}/",
-            MaxAge = TimeSpan.FromDays(opts.RefreshTokenDays),
+            MaxAge = TimeSpan.FromMinutes(opts.SessionIdleMinutes),
         });
 
     private static void DeleteRefreshCookie(HttpContext ctx, AuthStackOptions opts, string prefix) =>
@@ -503,12 +513,11 @@ public static class AuthEndpoints
             Path = "/",
         });
 
-    private static AuthStackIdentity NewIdentity(AuthStackUserInfo info, string provider) => new()
+    private static AuthStackUser NewUser(AuthStackUserInfo info) => new()
     {
         UserId = Guid.NewGuid().ToString("N"),
         Email = info.Email,
-        DisplayName = info.DisplayName,
-        Providers = [provider],
+        Name = info.Name,
         CreatedAt = DateTimeOffset.UtcNow.ToString("O"),
         LastLoginAt = DateTimeOffset.UtcNow.ToString("O")
     };
@@ -538,8 +547,9 @@ public static class AuthEndpoints
             // Lax (not Strict): the OAuth provider redirect is a cross-site top-level navigation;
             // Strict would block this cookie from being sent at /callback.
             SameSite = SameSiteMode.Lax,
-            // Scoped to the callback path — no other endpoint should read this cookie.
-            Path = $"/{prefix.Trim('/')}/callback",
+            // Must match the actual callback route (/{prefix}/oauth/callback), not /{prefix}/callback —
+            // cookie path matching requires the request path to start with Path, so the oauth/ segment is required.
+            Path = $"/{prefix.Trim('/')}/oauth/callback",
             MaxAge = TimeSpan.FromMinutes(10),
         });
 
@@ -549,6 +559,6 @@ public static class AuthEndpoints
             HttpOnly = true,
             Secure = true,
             SameSite = SameSiteMode.Lax,
-            Path = $"/{prefix.Trim('/')}/callback",
+            Path = $"/{prefix.Trim('/')}/oauth/callback",
         });
 }
