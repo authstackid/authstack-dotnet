@@ -1,0 +1,32 @@
+namespace Codesense.AuthStack.Configuration;
+
+public class MagicLinkOptions
+{
+    public int    TokenTtlMinutes { get; set; } = 15;
+    public string FromAddress     { get; set; } = string.Empty;
+    public SenderOptions Sender   { get; set; } = new();
+
+    public bool IsConfigured => !string.IsNullOrWhiteSpace(FromAddress);
+}
+
+public class SenderOptions
+{
+    // "smtp" or "ses"
+    public string Type { get; set; } = "smtp";
+
+    // SMTP fields — used when Type is "smtp"
+    public string? Host        { get; set; }
+    public int     Port        { get; set; } = 587;
+    // UseStartTls and UseSsl are mutually exclusive.
+    // UseStartTls — standard for port 587 (STARTTLS upgrade after plain connect).
+    // UseSsl      — implicit SSL for port 465; not supported by the built-in SmtpEmailSender.
+    public bool    UseStartTls { get; set; }
+    public bool    UseSsl      { get; set; }
+    public string? Username    { get; set; }
+    public string? Password    { get; set; }
+
+    // SES fields — used when Type is "ses"
+    // Credentials are not read here — the AWS credential chain (IAM role, env vars, etc.)
+    // is used automatically by the SDK. The app is responsible for making credentials available.
+    public string? Region { get; set; }
+}

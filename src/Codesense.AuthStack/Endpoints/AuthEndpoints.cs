@@ -14,6 +14,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using RegisterRequest = Codesense.AuthStack.Models.RegisterRequest;
+// MagicLinkEndpoints lives in the same namespace — no extra using needed.
 
 namespace Codesense.AuthStack.Endpoints;
 
@@ -285,6 +286,11 @@ public static class AuthEndpoints
                 DeleteAccessTokenCookie(context, opts);
             return Results.NoContent();
         });
+
+        // Magic-link routes — only registered when the provider is configured (FromAddress set).
+        var magicLinkOpts = app.ServiceProvider.GetRequiredService<IOptions<MagicLinkOptions>>();
+        if (magicLinkOpts.Value.IsConfigured)
+            MagicLinkEndpoints.MapMagicLinkRoutes(group, prefix);
 
         // Extension flow endpoints — only registered when Extension flow is enabled
         var flows = app.ServiceProvider.GetRequiredService<IOptions<AuthStackOptions>>().Value.Flows;

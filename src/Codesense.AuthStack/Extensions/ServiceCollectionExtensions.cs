@@ -1,4 +1,6 @@
 ﻿using Codesense.AuthStack.Configuration;
+using Codesense.AuthStack.Email;
+using Codesense.AuthStack.Email.Senders;
 using Codesense.AuthStack.Hooks;
 using Codesense.AuthStack.Providers;
 using Codesense.AuthStack.Providers.GitHub;
@@ -66,6 +68,40 @@ public static class ServiceCollectionExtensions
         // Default no-op hooks — overridden by WithHooks<T>()
         services.AddScoped<IAuthStackHooks, NullAuthStackHooks>();
 
+        // Magic link — only registered when the provider entry is present and FromAddress is set.
+        var magicLinkSection = configuration.GetSection($"{AuthStackOptions.SectionName}:Providers:magic-link");
+        var magicLinkOpts    = new MagicLinkOptions();
+        magicLinkSection.Bind(magicLinkOpts);
+
+        if (magicLinkOpts.IsConfigured)
+        {
+            services.Configure<MagicLinkOptions>(magicLinkSection);
+
+            // Built-in default template — replaced when the app calls UseMagicLinkTemplate().
+            services.AddSingleton<IMagicLinkEmailTemplate, DefaultMagicLinkEmailTemplate>();
+
+            switch (magicLinkOpts.Sender.Type.ToLowerInvariant())
+            {
+                case "smtp":
+                    if (string.IsNullOrWhiteSpace(magicLinkOpts.Sender.Host))
+                        throw new InvalidOperationException(
+                            "Magic-link SMTP sender requires AuthStack:Providers:magic-link:Sender:Host.");
+                    // Scoped rather than Singleton — SmtpClient is not thread-safe.
+                    services.AddScoped<IEmailSender, SmtpEmailSender>();
+                    break;
+                case "ses":
+                    if (string.IsNullOrWhiteSpace(magicLinkOpts.Sender.Region))
+                        throw new InvalidOperationException(
+                            "Magic-link SES sender requires AuthStack:Providers:magic-link:Sender:Region.");
+                    services.AddScoped<IEmailSender, SesEmailSender>();
+                    break;
+                default:
+                    throw new InvalidOperationException(
+                        $"Unknown magic-link sender type '{magicLinkOpts.Sender.Type}'. " +
+                        "Expected 'smtp' or 'ses'. For other transports, register a custom IEmailSender.");
+            }
+        }
+
         return new AuthStackBuilder(services);
     }
 
@@ -80,9 +116,9 @@ public static class ServiceCollectionExtensions
         builder.Services.AddSingleton<DynamoAuthDb>();
         builder.Services.AddSingleton<IAuthStackUserStore, DynamoUserStore>();
         builder.Services.AddSingleton<IAuthStackSessionStore, DynamoSessionStore>();
-
         // IAuthStackStateStore is required for both the web nonce-exchange flow and the extension flow
         builder.Services.AddSingleton<IAuthStackStateStore, DynamoStateStore>();
+        builder.Services.AddSingleton<IAuthStackMagicLinkStore, DynamoMagicLinkStore>();
 
         return builder;
     }
@@ -93,6 +129,7 @@ public static class ServiceCollectionExtensions
         builder.Services.AddSingleton<IAuthStackUserStore, InMemoryUserStore>();
         builder.Services.AddSingleton<IAuthStackSessionStore, InMemorySessionStore>();
         builder.Services.AddSingleton<IAuthStackStateStore, InMemoryStateStore>();
+        builder.Services.AddSingleton<IAuthStackMagicLinkStore, InMemoryMagicLinkStore>();
         return builder;
     }
 }
