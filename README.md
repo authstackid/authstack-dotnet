@@ -1,17 +1,17 @@
-# Codesense.AuthStack
+# AuthStackId.AuthStack
 
-OAuth integration layer for ASP.NET Core. Pair with @codesensedev/authstack-ui to get ready-to-use sign-in components for web apps. Supports GitHub, Google, and Microsoft.
+OAuth integration layer for ASP.NET Core. Pair with @authstackid/authstack-ui to get ready-to-use sign-in components for web apps. Supports GitHub, Google, and Microsoft.
 
 ## Installation
 
 ```bash
-dotnet add package Codesense.AuthStack
+dotnet add package AuthStackId.AuthStack
 ```
 
 > **GitHub Packages** — this package is published to GitHub Packages. Add the following to your `nuget.config`:
 > ```xml
 > <packageSources>
->   <add key="github" value="https://nuget.pkg.github.com/codesensedev/index.json" />
+>   <add key="github" value="https://nuget.pkg.github.com/authstackid/index.json" />
 > </packageSources>
 > <packageSourceCredentials>
 >   <github>

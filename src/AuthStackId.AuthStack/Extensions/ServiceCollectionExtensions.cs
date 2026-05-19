@@ -1,0 +1,152 @@
+using Amazon.DynamoDBv2;
+using Amazon.Runtime;
+using AuthStackId.AuthStack.Configuration;
+using AuthStackId.AuthStack.Email;
+using AuthStackId.AuthStack.Email.Senders;
+using AuthStackId.AuthStack.Hooks;
+using AuthStackId.AuthStack.Providers;
+using AuthStackId.AuthStack.Providers.GitHub;
+using AuthStackId.AuthStack.Providers.Google;
+using AuthStackId.AuthStack.Providers.Microsoft;
+using AuthStackId.AuthStack.Services;
+using AuthStackId.AuthStack.Storage;
+using AuthStackId.AuthStack.Storage.Dynamo;
+using AuthStackId.AuthStack.Storage.InMemory;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
+
+namespace AuthStackId.AuthStack.Extensions;
+
+public static class ServiceCollectionExtensions
+{
+    /// <summary>Registers AuthStack services. Chain .AddDynamoStores() or .AddInMemoryStores()
+    /// to complete the setup.</summary>
+    public static AuthStackBuilder AddAuthStack(
+        this IServiceCollection services,
+        IConfiguration configuration)
+    {
+        services.Configure<AuthStackOptions>(configuration.GetSection(AuthStackOptions.SectionName));
+
+        // Fail fast at startup if required options are missing or insecure.
+        services.AddSingleton<IValidateOptions<AuthStackOptions>, AuthStackOptionsValidator>();
+        services.AddOptions<AuthStackOptions>().ValidateOnStart();
+
+        services.AddScoped<IAuthService, AuthService>();
+        services.AddHttpClient();
+
+        // Eagerly bind options to determine which providers are configured.
+        // Each configured provider is registered as IAuthStackOAuthProvider so DI collects
+        // them all into IEnumerable<IAuthStackOAuthProvider> — test providers can be added
+        // via services.AddScoped<IAuthStackOAuthProvider, MyTestProvider>().
+        var opts = new AuthStackOptions();
+        configuration.GetSection(AuthStackOptions.SectionName).Bind(opts);
+
+        foreach (var (id, entry) in opts.Providers.Where(kvp => kvp.Value.IsConfigured))
+        {
+            switch (id.ToLowerInvariant())
+            {
+                case "google":
+                    services.AddScoped<IAuthStackOAuthProvider, GoogleOAuthProvider>();
+                    break;
+                case "github":
+                    services.AddScoped<IAuthStackOAuthProvider, GitHubOAuthProvider>();
+                    break;
+                case "microsoft":
+                    // Named client for OIDC metadata fetches — goes through any DI-registered handlers
+                    // (Polly, logging) rather than bypassing them with `new HttpClient`.
+                    services.AddHttpClient("authstack-microsoft-metadata", client =>
+                    {
+                        client.Timeout = TimeSpan.FromSeconds(entry.HttpTimeoutSeconds);
+                    });
+                    // Singleton so the ConfigurationManager<OpenIdConnectConfiguration> (and its JWKS cache)
+                    // survives across requests. All dependencies (IHttpClientFactory, IOptionsMonitor, ILogger)
+                    // support singleton lifetime.
+                    services.AddSingleton<IAuthStackOAuthProvider, MicrosoftOAuthProvider>();
+                    break;
+            }
+        }
+
+        // Default no-op hooks — overridden by WithHooks<T>()
+        services.AddScoped<IAuthStackHooks, NullAuthStackHooks>();
+
+        // Magic link — only registered when the provider entry is present and FromAddress is set.
+        var magicLinkSection = configuration.GetSection($"{AuthStackOptions.SectionName}:Providers:magic-link");
+        var magicLinkOpts    = new MagicLinkOptions();
+        magicLinkSection.Bind(magicLinkOpts);
+
+        if (magicLinkOpts.IsConfigured)
+        {
+            services.Configure<MagicLinkOptions>(magicLinkSection);
+
+            // Built-in default template — replaced when the app calls UseMagicLinkTemplate().
+            services.AddSingleton<IMagicLinkEmailTemplate, DefaultMagicLinkEmailTemplate>();
+
+            switch (magicLinkOpts.Sender.Type.ToLowerInvariant())
+            {
+                case "smtp":
+                    if (string.IsNullOrWhiteSpace(magicLinkOpts.Sender.Host))
+                        throw new InvalidOperationException(
+                            "Magic-link SMTP sender requires AuthStack:Providers:magic-link:Sender:Host.");
+                    // Scoped rather than Singleton — SmtpClient is not thread-safe.
+                    services.AddScoped<IEmailSender, SmtpEmailSender>();
+                    break;
+                case "ses":
+                    if (string.IsNullOrWhiteSpace(magicLinkOpts.Sender.Region))
+                        throw new InvalidOperationException(
+                            "Magic-link SES sender requires AuthStack:Providers:magic-link:Sender:Region.");
+                    services.AddScoped<IEmailSender, SesEmailSender>();
+                    break;
+                default:
+                    throw new InvalidOperationException(
+                        $"Unknown magic-link sender type '{magicLinkOpts.Sender.Type}'. " +
+                        "Expected 'smtp' or 'ses'. For other transports, register a custom IEmailSender.");
+            }
+        }
+
+        return new AuthStackBuilder(services);
+    }
+
+    /// <summary>Adds DynamoDB-backed storage. Configures table prefix from the provided action.
+    /// DynamoDB stores are registered as singletons because they are stateless wrappers around
+    /// the DynamoDB client — consistent with InMemory stores and independent of the request scope.</summary>
+    public static AuthStackBuilder AddDynamoStores(
+        this AuthStackBuilder builder,
+        Action<DynamoOptions> configure)
+    {
+        builder.Services.Configure(configure);
+
+        // Register the DynamoDB client using a factory so ServiceUrl (DynamoDB Local) is respected.
+        // Credentials resolve via the standard chain: env vars → ~/.aws/credentials → IAM role.
+        builder.Services.AddSingleton<IAmazonDynamoDB>(sp =>
+        {
+            var opts = sp.GetRequiredService<IOptions<DynamoOptions>>().Value;
+            if (!string.IsNullOrEmpty(opts.ServiceUrl))
+            {
+                // DynamoDB Local — use dummy credentials since the local instance doesn't validate them.
+                var config = new AmazonDynamoDBConfig { ServiceURL = opts.ServiceUrl };
+                return new AmazonDynamoDBClient(new BasicAWSCredentials("local", "local"), config);
+            }
+            return new AmazonDynamoDBClient();
+        });
+
+        builder.Services.AddSingleton<DynamoAuthDb>();
+        builder.Services.AddSingleton<IAuthStackUserStore, DynamoUserStore>();
+        builder.Services.AddSingleton<IAuthStackSessionStore, DynamoSessionStore>();
+        // IAuthStackStateStore is required for both the web nonce-exchange flow and the extension flow
+        builder.Services.AddSingleton<IAuthStackStateStore, DynamoStateStore>();
+        builder.Services.AddSingleton<IAuthStackMagicLinkStore, DynamoMagicLinkStore>();
+
+        return builder;
+    }
+
+    /// <summary>Adds in-memory storage — suitable for testing only.</summary>
+    public static AuthStackBuilder AddInMemoryStores(this AuthStackBuilder builder)
+    {
+        builder.Services.AddSingleton<IAuthStackUserStore, InMemoryUserStore>();
+        builder.Services.AddSingleton<IAuthStackSessionStore, InMemorySessionStore>();
+        builder.Services.AddSingleton<IAuthStackStateStore, InMemoryStateStore>();
+        builder.Services.AddSingleton<IAuthStackMagicLinkStore, InMemoryMagicLinkStore>();
+        return builder;
+    }
+}
