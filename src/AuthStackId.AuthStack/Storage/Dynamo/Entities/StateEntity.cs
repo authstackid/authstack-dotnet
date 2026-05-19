@@ -29,6 +29,9 @@ internal class StateEntity
     [DynamoDBProperty("isEmailRevealed")]
     public bool IsEmailRevealed { get; set; }
 
+    [DynamoDBProperty("codeVerifier")]
+    public string? CodeVerifier { get; set; }
+
     [DynamoDBProperty("expiresAt")]
     public string ExpiresAt { get; set; } = string.Empty;
 

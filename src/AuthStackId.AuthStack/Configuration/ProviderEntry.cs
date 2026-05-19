@@ -3,8 +3,8 @@ namespace AuthStackId.AuthStack.Configuration;
 public class ProviderEntry
 {
     // Id is intentionally absent — the owning Dictionary<string, ProviderEntry> key is the id.
-    // "oauth" for standard authorization-code + userinfo (Google, GitHub)
-    // "oidc" for discovery-based id_token validation (Microsoft, Okta, etc.)
+    // "oauth" for standard authorization-code + userinfo (GitHub)
+    // "oidc" for discovery-based id_token validation (Google, Microsoft, Okta, etc.)
     public string Type         { get; set; } = string.Empty;
     public string ClientId     { get; set; } = string.Empty;
     public string ClientSecret { get; set; } = string.Empty;
@@ -18,27 +18,24 @@ public class ProviderEntry
     // Background refresh interval; 12 h is sufficient — Microsoft rotates keys on a weeks-long schedule
     public double  MetadataRefreshIntervalHours { get; set; } = 12;
     public int     HttpTimeoutSeconds           { get; set; } = 60;
+    // OAuth scopes sent in the authorization URL. Defaults to standard OIDC scopes.
+    // Override for providers that require additional or non-standard scopes (e.g. Keycloak realms).
+    public string  Scopes                       { get; set; } = "openid email profile";
+    // When set, accepted as the valid issuer instead of the value in the discovery document.
+    // Needed for providers (e.g. Facebook) whose issued id_token iss claim does not match their
+    // discovery document issuer field.
+    public string? IssuerOverride               { get; set; }
 
     public bool IsConfigured =>
         !string.IsNullOrWhiteSpace(ClientId) && !string.IsNullOrWhiteSpace(ClientSecret);
 
+    /// <summary>Returns the OIDC discovery URL. For Microsoft, constructs it from Tenant when
+    /// MetadataAddress is not set. Generic OIDC providers must supply MetadataAddress explicitly.</summary>
     public string GetMetadataAddress()
     {
         if (!string.IsNullOrWhiteSpace(MetadataAddress))
             return MetadataAddress;
         var tenant = string.IsNullOrWhiteSpace(Tenant) ? "common" : Tenant;
         return $"https://login.microsoftonline.com/{tenant}/v2.0/.well-known/openid-configuration";
-    }
-
-    public string GetTokenEndpoint()
-    {
-        var tenant = string.IsNullOrWhiteSpace(Tenant) ? "common" : Tenant;
-        return $"https://login.microsoftonline.com/{tenant}/oauth2/v2.0/token";
-    }
-
-    public string GetAuthorizationEndpoint()
-    {
-        var tenant = string.IsNullOrWhiteSpace(Tenant) ? "common" : Tenant;
-        return $"https://login.microsoftonline.com/{tenant}/oauth2/v2.0/authorize";
     }
 }

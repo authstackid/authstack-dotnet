@@ -35,5 +35,9 @@ public class AuthStackState
     [System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
     public long Ttl { get; set; }
 
+    /// <summary>PKCE code_verifier generated at login time and stored here so /callback can
+    /// pass it to ExchangeCodeAsync for S256 challenge verification (RFC 7636).</summary>
+    public string? CodeVerifier { get; set; }
+
     public string CreatedAt { get; set; } = string.Empty;
 }

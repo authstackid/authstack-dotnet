@@ -21,17 +21,34 @@ public class AuthServiceTests
     }
 
     [Fact]
-    public void CreateStateToken_ReturnsNonEmptyToken()
+    public void CreateStateToken_ReturnsNonEmptyJwt()
     {
-        var token = _sut.CreateStateToken("google");
-        Assert.NotEmpty(token);
+        var (jwt, nonce) = _sut.CreateStateToken("google");
+        Assert.NotEmpty(jwt);
+        Assert.NotEmpty(nonce);
+    }
+
+    [Fact]
+    public void CreateStateToken_NonceIsUniquePerCall()
+    {
+        var (_, nonce1) = _sut.CreateStateToken("google");
+        var (_, nonce2) = _sut.CreateStateToken("google");
+        Assert.NotEqual(nonce1, nonce2);
+    }
+
+    [Fact]
+    public void CreateStateToken_NonceRoundTripsViaValidate()
+    {
+        var (jwt, nonce) = _sut.CreateStateToken("google");
+        var payload = _sut.ValidateStateToken(jwt);
+        Assert.Equal(nonce, payload.Nonce);
     }
 
     [Fact]
     public void ValidateStateToken_ValidToken_ReturnsProvider()
     {
-        var token = _sut.CreateStateToken("google");
-        var payload = _sut.ValidateStateToken(token);
+        var (jwt, _) = _sut.CreateStateToken("google");
+        var payload = _sut.ValidateStateToken(jwt);
         Assert.Equal("google", payload.Provider);
         Assert.Null(payload.ExtState);
     }
@@ -39,8 +56,8 @@ public class AuthServiceTests
     [Fact]
     public void ValidateStateToken_WithExtState_ReturnsExtState()
     {
-        var token = _sut.CreateStateToken("github", extState: "ext-abc123");
-        var payload = _sut.ValidateStateToken(token);
+        var (jwt, _) = _sut.CreateStateToken("github", extState: "ext-abc123");
+        var payload = _sut.ValidateStateToken(jwt);
         Assert.Equal("github", payload.Provider);
         Assert.Equal("ext-abc123", payload.ExtState);
     }
@@ -48,8 +65,8 @@ public class AuthServiceTests
     [Fact]
     public void CreateStateToken_WithOidcNonce_RoundTripsViaValidate()
     {
-        var token = _sut.CreateStateToken("microsoft", oidcNonce: "my-oidc-nonce");
-        var payload = _sut.ValidateStateToken(token);
+        var (jwt, _) = _sut.CreateStateToken("microsoft", oidcNonce: "my-oidc-nonce");
+        var payload = _sut.ValidateStateToken(jwt);
         // The OIDC nonce must survive the sign-then-validate round-trip so /callback can pass
         // it to ExchangeCodeAsync for id_token nonce claim verification.
         Assert.Equal("my-oidc-nonce", payload.OidcNonce);
@@ -58,8 +75,8 @@ public class AuthServiceTests
     [Fact]
     public void CreateStateToken_WithoutOidcNonce_ReturnsNullOidcNonce()
     {
-        var token = _sut.CreateStateToken("google");
-        var payload = _sut.ValidateStateToken(token);
+        var (jwt, _) = _sut.CreateStateToken("google");
+        var payload = _sut.ValidateStateToken(jwt);
         Assert.Null(payload.OidcNonce);
     }
 
@@ -73,8 +90,8 @@ public class AuthServiceTests
     [Fact]
     public void ValidateStateToken_TamperedToken_Throws()
     {
-        var token = _sut.CreateStateToken("google");
-        var tampered = token[..^4] + "XXXX";
+        var (jwt, _) = _sut.CreateStateToken("google");
+        var tampered = jwt[..^4] + "XXXX";
         Assert.Throws<InvalidOperationException>(() =>
             _sut.ValidateStateToken(tampered));
     }

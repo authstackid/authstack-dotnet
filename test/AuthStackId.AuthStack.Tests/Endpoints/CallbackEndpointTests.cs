@@ -21,7 +21,7 @@ public class CallbackEndpointTests
         var csrfRaw = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32))
             .Replace("+", "-").Replace("/", "_").TrimEnd('=');
         var csrfHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(csrfRaw))).ToLowerInvariant();
-        var state = auth.CreateStateToken(provider, csrfHash: csrfHash);
+        var (state, _) = auth.CreateStateToken(provider, csrfHash: csrfHash);
         web.SetCsrfCookie(csrfRaw);
         return state;
     }

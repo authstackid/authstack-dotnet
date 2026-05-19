@@ -8,6 +8,7 @@ using AuthStackId.AuthStack.Providers;
 using AuthStackId.AuthStack.Providers.GitHub;
 using AuthStackId.AuthStack.Providers.Google;
 using AuthStackId.AuthStack.Providers.Microsoft;
+using AuthStackId.AuthStack.Providers.Oidc;
 using AuthStackId.AuthStack.Services;
 using AuthStackId.AuthStack.Storage;
 using AuthStackId.AuthStack.Storage.Dynamo;
@@ -47,22 +48,45 @@ public static class ServiceCollectionExtensions
             switch (id.ToLowerInvariant())
             {
                 case "google":
-                    services.AddScoped<IAuthStackOAuthProvider, GoogleOAuthProvider>();
-                    break;
-                case "github":
-                    services.AddScoped<IAuthStackOAuthProvider, GitHubOAuthProvider>();
-                    break;
-                case "microsoft":
-                    // Named client for OIDC metadata fetches — goes through any DI-registered handlers
-                    // (Polly, logging) rather than bypassing them with `new HttpClient`.
-                    services.AddHttpClient("authstack-microsoft-metadata", client =>
+                    // Named client for OIDC metadata fetches — goes through any DI-registered handlers.
+                    services.AddHttpClient("authstack-google-metadata", client =>
                     {
                         client.Timeout = TimeSpan.FromSeconds(entry.HttpTimeoutSeconds);
                     });
                     // Singleton so the ConfigurationManager<OpenIdConnectConfiguration> (and its JWKS cache)
-                    // survives across requests. All dependencies (IHttpClientFactory, IOptionsMonitor, ILogger)
-                    // support singleton lifetime.
+                    // survives across requests.
+                    services.AddSingleton<IAuthStackOAuthProvider, GoogleOAuthProvider>();
+                    break;
+
+                case "github":
+                    services.AddScoped<IAuthStackOAuthProvider, GitHubOAuthProvider>();
+                    break;
+
+                case "microsoft":
+                    services.AddHttpClient("authstack-microsoft-metadata", client =>
+                    {
+                        client.Timeout = TimeSpan.FromSeconds(entry.HttpTimeoutSeconds);
+                    });
                     services.AddSingleton<IAuthStackOAuthProvider, MicrosoftOAuthProvider>();
+                    break;
+
+                default:
+                    if (!entry.Type.Equals("oidc", StringComparison.OrdinalIgnoreCase))
+                        break; // Unknown provider id + not oidc type — silently skip
+
+                    if (string.IsNullOrWhiteSpace(entry.MetadataAddress))
+                        throw new InvalidOperationException(
+                            $"AuthStack provider '{id}' has type 'oidc' but MetadataAddress is not set.");
+
+                    services.AddHttpClient($"authstack-{id}-metadata", client =>
+                    {
+                        client.Timeout = TimeSpan.FromSeconds(entry.HttpTimeoutSeconds);
+                    });
+
+                    // Capture id for the lambda — loop variable would be captured by reference.
+                    var capturedId = id;
+                    services.AddSingleton<IAuthStackOAuthProvider>(sp =>
+                        ActivatorUtilities.CreateInstance<GenericOidcProvider>(sp, capturedId));
                     break;
             }
         }
@@ -120,11 +144,11 @@ public static class ServiceCollectionExtensions
         // Credentials resolve via the standard chain: env vars → ~/.aws/credentials → IAM role.
         builder.Services.AddSingleton<IAmazonDynamoDB>(sp =>
         {
-            var opts = sp.GetRequiredService<IOptions<DynamoOptions>>().Value;
-            if (!string.IsNullOrEmpty(opts.ServiceUrl))
+            var dynOpts = sp.GetRequiredService<IOptions<DynamoOptions>>().Value;
+            if (!string.IsNullOrEmpty(dynOpts.ServiceUrl))
             {
                 // DynamoDB Local — use dummy credentials since the local instance doesn't validate them.
-                var config = new AmazonDynamoDBConfig { ServiceURL = opts.ServiceUrl };
+                var config = new AmazonDynamoDBConfig { ServiceURL = dynOpts.ServiceUrl };
                 return new AmazonDynamoDBClient(new BasicAWSCredentials("local", "local"), config);
             }
             return new AmazonDynamoDBClient();

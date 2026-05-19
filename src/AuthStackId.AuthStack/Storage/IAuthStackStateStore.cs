@@ -6,7 +6,8 @@ namespace AuthStackId.AuthStack.Storage;
 /// Used by the web nonce-exchange flow (always required) and the extension polling flow.</summary>
 public interface IAuthStackStateStore
 {
-    Task CreateAsync(string stateToken);
+    /// <param name="codeVerifier">PKCE code_verifier to persist alongside the state token; retrieved at /callback.</param>
+    Task CreateAsync(string stateToken, string? codeVerifier = null);
     Task<AuthStackState?> GetAsync(string stateToken);
     /// <summary>Marks a state as pending registration for a new user. Sets Email, Name, and Provider
     /// without setting UserId or RefreshToken — the state remains until /register completes it.</summary>

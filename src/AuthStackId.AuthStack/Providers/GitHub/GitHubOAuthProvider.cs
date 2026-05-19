@@ -14,32 +14,40 @@ public class GitHubOAuthProvider(IHttpClientFactory http, IOptions<AuthStackOpti
 
     public string Name => "github";
 
-    public string BuildAuthorizationUrl(string redirectUri, string state, string? oidcNonce = null)
+    public string BuildAuthorizationUrl(string redirectUri, string state, string? oidcNonce = null, string? codeChallenge = null)
     {
-        var query = QueryString.Create(
-        [
-            KeyValuePair.Create<string, string?>("client_id", _entry.ClientId),
+        var pairs = new List<KeyValuePair<string, string?>>
+        {
+            KeyValuePair.Create<string, string?>("client_id",    _entry.ClientId),
             KeyValuePair.Create<string, string?>("redirect_uri", redirectUri),
-            KeyValuePair.Create<string, string?>("scope", "user:email"),
-            KeyValuePair.Create<string, string?>("state", state)
-        ]);
-        return "https://github.com/login/oauth/authorize" + query;
+            KeyValuePair.Create<string, string?>("scope",        "user:email"),
+            KeyValuePair.Create<string, string?>("state",        state)
+        };
+        if (codeChallenge is not null)
+        {
+            pairs.Add(KeyValuePair.Create<string, string?>("code_challenge",        codeChallenge));
+            pairs.Add(KeyValuePair.Create<string, string?>("code_challenge_method", "S256"));
+        }
+        return "https://github.com/login/oauth/authorize" + QueryString.Create(pairs);
     }
 
-    public async Task<AuthStackUserInfo> ExchangeCodeAsync(string code, string redirectUri, string? oidcNonce = null)
+    public async Task<AuthStackUserInfo> ExchangeCodeAsync(string code, string redirectUri, string? oidcNonce = null, string? codeVerifier = null)
     {
         var client = http.CreateClient();
 
-        using var tokenRequest = new HttpRequestMessage(
-            HttpMethod.Post, "https://github.com/login/oauth/access_token");
-        tokenRequest.Headers.Accept.ParseAdd("application/json");
-        tokenRequest.Content = new FormUrlEncodedContent(
-        [
-            KeyValuePair.Create("client_id", _entry.ClientId),
+        var formParams = new List<KeyValuePair<string, string>>
+        {
+            KeyValuePair.Create("client_id",     _entry.ClientId),
             KeyValuePair.Create("client_secret", _entry.ClientSecret),
-            KeyValuePair.Create("code", code),
-            KeyValuePair.Create("redirect_uri", redirectUri)
-        ]);
+            KeyValuePair.Create("code",          code),
+            KeyValuePair.Create("redirect_uri",  redirectUri)
+        };
+        if (codeVerifier is not null)
+            formParams.Add(KeyValuePair.Create("code_verifier", codeVerifier));
+
+        using var tokenRequest = new HttpRequestMessage(HttpMethod.Post, "https://github.com/login/oauth/access_token");
+        tokenRequest.Headers.Accept.ParseAdd("application/json");
+        tokenRequest.Content = new FormUrlEncodedContent(formParams);
 
         var tokenResponse = await client.SendAsync(tokenRequest);
         tokenResponse.EnsureSuccessStatusCode();
@@ -81,8 +89,7 @@ public class GitHubOAuthProvider(IHttpClientFactory http, IOptions<AuthStackOpti
 
         if (string.IsNullOrEmpty(email))
         {
-            using var emailsRequest = new HttpRequestMessage(
-                HttpMethod.Get, "https://api.github.com/user/emails");
+            using var emailsRequest = new HttpRequestMessage(HttpMethod.Get, "https://api.github.com/user/emails");
             emailsRequest.Headers.Authorization = new("token", accessToken);
             emailsRequest.Headers.UserAgent.ParseAdd("AuthStackId.AuthStack/1.0");
 
@@ -99,7 +106,7 @@ public class GitHubOAuthProvider(IHttpClientFactory http, IOptions<AuthStackOpti
 
             email = emailsJson.EnumerateArray()
                 .Where(entry =>
-                    entry.TryGetProperty("primary", out var p) && p.GetBoolean() &&
+                    entry.TryGetProperty("primary",  out var p) && p.GetBoolean() &&
                     entry.TryGetProperty("verified", out var v) && v.GetBoolean())
                 .Select(entry => entry.GetProperty("email").GetString())
                 .FirstOrDefault();
@@ -119,19 +126,14 @@ public class GitHubOAuthProvider(IHttpClientFactory http, IOptions<AuthStackOpti
     }
 
     /// <summary>
-    /// Attempts to revoke a token with GitHub.
     /// Note: The token stored in AuthStackId.AuthStack is an internal refresh token, not GitHub's access token.
-    /// To fully support provider-side revocation, consuming applications should store and manage
-    /// GitHub's access tokens separately, or implement custom revocation via IAuthStackHooks.OnSignedOutAsync.
+    /// To fully support provider-side revocation, store GitHub's access token separately
+    /// and implement custom revocation via IAuthStackHooks.OnSignedOutAsync.
     /// </summary>
-    public async Task RevokeTokenAsync(string refreshToken)
+    public Task RevokeTokenAsync(string refreshToken)
     {
-        _logger?.LogInformation("GitHub token revocation called for refresh token. " +
-            "Provider-side revocation requires access to GitHub's access token. " +
-            "Ensure your application stores GitHub tokens separately if provider-side revocation is required.");
-        
-        // Token revocation at provider level would require storing GitHub's access token,
-        // which the current architecture doesn't do. The consuming app should handle this via IAuthStackHooks.
-        await Task.CompletedTask;
+        _logger?.LogInformation(
+            "GitHub token revocation called. Provider-side revocation requires storing GitHub's access token separately.");
+        return Task.CompletedTask;
     }
 }

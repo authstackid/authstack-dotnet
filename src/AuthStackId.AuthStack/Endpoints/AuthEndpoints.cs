@@ -5,6 +5,7 @@ using AuthStackId.AuthStack.Configuration;
 using AuthStackId.AuthStack.Hooks;
 using AuthStackId.AuthStack.Models;
 using AuthStackId.AuthStack.Providers;
+using AuthStackId.AuthStack.Providers.Oidc;
 using AuthStackId.AuthStack.Services;
 using AuthStackId.AuthStack.Storage;
 using Microsoft.AspNetCore.Builder;
@@ -47,10 +48,11 @@ public static class AuthEndpoints
         });
 
         // GET /oauth/login?provider=google|microsoft|github
-        oauth.MapGet("login", (
+        oauth.MapGet("login", async (
             string provider,
             IEnumerable<IAuthStackOAuthProvider> providers,
             IAuthService auth,
+            IAuthStackStateStore authStates,
             IOptions<AuthStackOptions> options,
             HttpContext context,
             HttpRequest request) =>
@@ -69,11 +71,17 @@ public static class AuthEndpoints
             AppendCsrfCookie(context, options.Value, csrfToken, prefix);
 
             // Generate a per-login OIDC nonce and carry it in the signed state JWT so /callback
-            // can verify the id_token nonce claim. Non-OIDC providers (GitHub, Google) ignore it.
+            // can verify the id_token nonce claim. Non-OIDC providers (GitHub) ignore it.
             var oidcNonce = GenerateOidcNonce();
-            var state = auth.CreateStateToken(provider, csrfHash: HashCsrfToken(csrfToken), oidcNonce: oidcNonce);
+            var (state, stateNonce) = auth.CreateStateToken(provider, csrfHash: HashCsrfToken(csrfToken), oidcNonce: oidcNonce);
+
+            // Generate PKCE and persist the verifier keyed by the state JWT nonce so /callback
+            // can retrieve it. The challenge is sent to the provider; the verifier stays server-side.
+            var (codeVerifier, codeChallenge) = PkceHelper.Generate();
+            await authStates.CreateAsync(stateNonce, codeVerifier);
+
             var callbackUri = BuildCallbackUri(options.Value, request, prefix);
-            return Results.Redirect(oauthProvider.BuildAuthorizationUrl(callbackUri, state, oidcNonce));
+            return Results.Redirect(oauthProvider.BuildAuthorizationUrl(callbackUri, state, oidcNonce, codeChallenge));
         });
 
         // GET /oauth/callback?code=...&state=...
@@ -118,8 +126,24 @@ public static class AuthEndpoints
             if (oauthProvider is null)
                 return Results.BadRequest(new { message = $"Unknown provider '{payload.Provider}' in state token." });
 
+            // Retrieve PKCE verifier from the pre-login state entry (web flow, keyed by the state
+            // JWT nonce) or the ext-connect state entry (ext flow, keyed by the ext state token).
+            // The ext entry is kept alive through CompleteAsync; the web login entry is deleted here.
+            string? codeVerifier;
+            if (payload.ExtState is not null)
+            {
+                var extEntry = await authStates.GetAsync(payload.ExtState);
+                codeVerifier = extEntry?.CodeVerifier;
+            }
+            else
+            {
+                var loginEntry = await authStates.GetAsync(payload.Nonce);
+                codeVerifier = loginEntry?.CodeVerifier;
+                await authStates.DeleteAsync(payload.Nonce);
+            }
+
             AuthStackUserInfo userInfo;
-            try { userInfo = await oauthProvider.ExchangeCodeAsync(code, BuildCallbackUri(options.Value, request, prefix), payload.OidcNonce); }
+            try { userInfo = await oauthProvider.ExchangeCodeAsync(code, BuildCallbackUri(options.Value, request, prefix), payload.OidcNonce, codeVerifier); }
             catch (InvalidOperationException ex)
             {
                 return Results.BadRequest(new { message = ex.Message });
@@ -168,7 +192,7 @@ public static class AuthEndpoints
 
             // Web flow: one-time nonce exchange — tokens are never placed in the browser URL.
             var nonce = auth.CreateRefreshToken();
-            await authStates.CreateAsync(nonce);
+            await authStates.CreateAsync(nonce); // no codeVerifier — PKCE was already used above
 
             if (existingUser is not null)
             {
@@ -363,10 +387,12 @@ public static class AuthEndpoints
                 AppendCsrfCookie(context, options.Value, csrfToken, prefix);
 
                 var extOidcNonce = GenerateOidcNonce();
-                await authStates.CreateAsync(state);
-                var internalState = auth.CreateStateToken(provider, extState: state, csrfHash: HashCsrfToken(csrfToken), oidcNonce: extOidcNonce);
+                var (extCodeVerifier, extCodeChallenge) = PkceHelper.Generate();
+                // Store verifier in the ext state entry so /callback can retrieve it by ext state token.
+                await authStates.CreateAsync(state, extCodeVerifier);
+                var (internalState, _) = auth.CreateStateToken(provider, extState: state, csrfHash: HashCsrfToken(csrfToken), oidcNonce: extOidcNonce);
                 var callbackUri = BuildCallbackUri(options.Value, request, prefix);
-                return Results.Redirect(oauthProvider.BuildAuthorizationUrl(callbackUri, internalState, extOidcNonce));
+                return Results.Redirect(oauthProvider.BuildAuthorizationUrl(callbackUri, internalState, extOidcNonce, extCodeChallenge));
         // Note: /exchange is always registered (not flow-conditional) because it's used by both flows:
         // - Web flow: one-time nonce exchange for tokens at callback
         // - Extension flow: extension polls for pending auth state

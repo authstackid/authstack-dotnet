@@ -106,6 +106,24 @@ public class InMemoryStateStoreTests
     }
 
     [Fact]
+    public async Task CreateAsync_WithCodeVerifier_PersistedAndReturned()
+    {
+        await _sut.CreateAsync("state-pkce", "verifier-abc");
+
+        var result = await _sut.GetAsync("state-pkce");
+        Assert.Equal("verifier-abc", result!.CodeVerifier);
+    }
+
+    [Fact]
+    public async Task CreateAsync_WithoutCodeVerifier_CodeVerifierIsNull()
+    {
+        await _sut.CreateAsync("state-no-pkce");
+
+        var result = await _sut.GetAsync("state-no-pkce");
+        Assert.Null(result!.CodeVerifier);
+    }
+
+    [Fact]
     public async Task GetAsync_AfterTtlExpiry_ReturnsNull()
     {
         // Create a state token and then manually expire it by overwriting it
@@ -122,7 +140,7 @@ public class InMemoryStateStoreTests
 /// <summary>Test-only subclass that creates auth states with an already-past TTL.</summary>
 file class ExpiredAuthStateStore : InMemoryStateStore
 {
-    public new Task CreateAsync(string stateToken)
+    public new Task CreateAsync(string stateToken, string? codeVerifier = null)
     {
         // Use reflection to inject a state with a TTL in the past
         var statesField = typeof(InMemoryStateStore)

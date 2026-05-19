@@ -51,7 +51,7 @@ public class OAuthConfigurationTests
         var csrfRaw = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32))
             .Replace("+", "-").Replace("/", "_").TrimEnd('=');
         var csrfHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(csrfRaw))).ToLowerInvariant();
-        var state = authService.CreateStateToken("test", csrfHash: csrfHash);
+        var (state, _) = authService.CreateStateToken("test", csrfHash: csrfHash);
 
         // GetTestClient() has no cookie jar; set the CSRF binding cookie manually on the request.
         var callbackRequest = new HttpRequestMessage(HttpMethod.Get,
@@ -107,7 +107,7 @@ public class OAuthConfigurationTests
         var csrfRaw2 = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32))
             .Replace("+", "-").Replace("/", "_").TrimEnd('=');
         var csrfHash2 = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(csrfRaw2))).ToLowerInvariant();
-        var state = authService.CreateStateToken("test", csrfHash: csrfHash2);
+        var (state, _) = authService.CreateStateToken("test", csrfHash: csrfHash2);
 
         // GetTestClient() has no cookie jar; set the CSRF binding cookie manually on the request.
         var callbackRequest = new HttpRequestMessage(HttpMethod.Get,

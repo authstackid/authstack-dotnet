@@ -8,20 +8,21 @@ internal class DynamoStateStore(DynamoAuthDb db) : IAuthStackStateStore
 {
     private const int TtlMinutes = 10;
 
-    public async Task CreateAsync(string stateToken)
+    public async Task CreateAsync(string stateToken, string? codeVerifier = null)
     {
         // Check for existing state token to prevent duplicate/replay attacks
         var existing = await db.GetAsync<StateEntity>(stateToken);
         if (existing is not null)
             throw new InvalidOperationException($"State token '{stateToken}' already exists. Possible duplicate or replay attempt.");
-        
+
         var expiresAt = DateTimeOffset.UtcNow.AddMinutes(TtlMinutes);
         var entity = new StateEntity
         {
-            StateToken = stateToken,
-            ExpiresAt = expiresAt.ToString("O"),
-            Ttl = expiresAt.ToUnixTimeSeconds(),
-            CreatedAt = DateTimeOffset.UtcNow.ToString("O")
+            StateToken   = stateToken,
+            CodeVerifier = codeVerifier,
+            ExpiresAt    = expiresAt.ToString("O"),
+            Ttl          = expiresAt.ToUnixTimeSeconds(),
+            CreatedAt    = DateTimeOffset.UtcNow.ToString("O")
         };
         await db.SaveAsync(entity);
     }
@@ -110,16 +111,17 @@ internal class DynamoStateStore(DynamoAuthDb db) : IAuthStackStateStore
 
     private static AuthStackState ToModel(StateEntity e) => new()
     {
-        StateToken = e.StateToken,
-        UserId = e.UserId,
-        SessionId = e.SessionId,
-        Email = e.Email,
-        Name = e.Name,
-        Provider = e.Provider,
-        RedirectUrl = e.RedirectUrl,
+        StateToken      = e.StateToken,
+        UserId          = e.UserId,
+        SessionId       = e.SessionId,
+        Email           = e.Email,
+        Name            = e.Name,
+        Provider        = e.Provider,
+        RedirectUrl     = e.RedirectUrl,
         IsEmailRevealed = e.IsEmailRevealed,
-        ExpiresAt = e.ExpiresAt,
-        Ttl = e.Ttl,
-        CreatedAt = e.CreatedAt
+        CodeVerifier    = e.CodeVerifier,
+        ExpiresAt       = e.ExpiresAt,
+        Ttl             = e.Ttl,
+        CreatedAt       = e.CreatedAt
     };
 }

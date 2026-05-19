@@ -13,7 +13,7 @@ public class InMemoryStateStore : IAuthStackStateStore
     private readonly ConcurrentDictionary<string, AuthStackState> _states = new();
     private readonly ConcurrentDictionary<string, long> _consumedJtis = new();
 
-    public Task CreateAsync(string stateToken)
+    public Task CreateAsync(string stateToken, string? codeVerifier = null)
     {
         PurgeExpiredStates();
 
@@ -21,15 +21,16 @@ public class InMemoryStateStore : IAuthStackStateStore
             throw new InvalidOperationException("State store capacity exceeded. Too many pending auth flows.");
 
         var expiresAt = DateTimeOffset.UtcNow.AddMinutes(TtlMinutes);
-        var AuthStackState = new AuthStackState
+        var state = new AuthStackState
         {
-            StateToken = stateToken,
-            ExpiresAt = expiresAt.ToString("O"),
-            Ttl = expiresAt.ToUnixTimeSeconds(),
-            CreatedAt = DateTimeOffset.UtcNow.ToString("O")
+            StateToken   = stateToken,
+            CodeVerifier = codeVerifier,
+            ExpiresAt    = expiresAt.ToString("O"),
+            Ttl          = expiresAt.ToUnixTimeSeconds(),
+            CreatedAt    = DateTimeOffset.UtcNow.ToString("O")
         };
 
-        if (!_states.TryAdd(stateToken, AuthStackState))
+        if (!_states.TryAdd(stateToken, state))
             throw new InvalidOperationException($"State token '{stateToken}' already exists. Possible duplicate or replay attempt.");
 
         return Task.CompletedTask;

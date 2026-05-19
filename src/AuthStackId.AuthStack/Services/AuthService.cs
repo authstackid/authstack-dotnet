@@ -16,9 +16,10 @@ public class AuthService(IOptions<AuthStackOptions> options) : IAuthService
     private readonly SymmetricSecurityKey _key =
         new(Encoding.UTF8.GetBytes(options.Value.JwtSecret));
 
-    public string CreateStateToken(string provider, string? extState = null, string? csrfHash = null, string? oidcNonce = null)
+    public (string Jwt, string Nonce) CreateStateToken(string provider, string? extState = null, string? csrfHash = null, string? oidcNonce = null)
     {
-        // 16 random bytes → 128-bit nonce; serves as both CSRF entropy and the per-token JTI for replay prevention.
+        // 16 random bytes → 128-bit nonce; serves as both the per-token JTI for replay prevention
+        // and as the state store key for PKCE verifier storage at /login time.
         var nonce = Convert.ToBase64String(RandomNumberGenerator.GetBytes(16));
         var claims = new Dictionary<string, object>
         {
@@ -41,7 +42,7 @@ public class AuthService(IOptions<AuthStackOptions> options) : IAuthService
             Issuer = _options.JwtIssuer,
             SigningCredentials = new SigningCredentials(_key, SecurityAlgorithms.HmacSha256)
         };
-        return _handler.CreateEncodedJwt(descriptor);
+        return (_handler.CreateEncodedJwt(descriptor), nonce);
     }
 
     public StateTokenPayload ValidateStateToken(string state)
