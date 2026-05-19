@@ -30,6 +30,22 @@ public static class AuthEndpoints
         // (exchange, register, refresh, logout) so SAML and magic-link can sit alongside without overlap.
         var oauth = group.MapGroup("oauth");
 
+        // GET /providers — public; used by the authstack CLI and optionally by authstack-ui in dev mode.
+        group.MapGet("providers", (
+            IOptions<AuthStackOptions> options,
+            IOptions<MagicLinkOptions> magicLink) =>
+        {
+            var configured = options.Value.Providers
+                .Where(kvp => !kvp.Key.Equals("magic-link", StringComparison.OrdinalIgnoreCase)
+                           && kvp.Value.IsConfigured)
+                .Select(kvp => new { id = kvp.Key, type = kvp.Value.Type });
+
+            if (!magicLink.Value.IsConfigured)
+                return Results.Ok(configured);
+
+            return Results.Ok(configured.Append(new { id = "magic-link", type = "magic-link" }));
+        });
+
         // GET /oauth/login?provider=google|microsoft|github
         oauth.MapGet("login", (
             string provider,

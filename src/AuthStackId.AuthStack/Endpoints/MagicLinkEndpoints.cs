@@ -22,10 +22,10 @@ internal static class MagicLinkEndpoints
     {
         var ml = group.MapGroup("magic-link");
 
-        // POST /magic-link/request — accepts an email and sends a signed one-time link.
+        // POST /magic-link/send — accepts an email and sends a signed one-time link.
         // Always returns the same 200 response regardless of whether the email is known,
         // preventing email enumeration. Apps should add rate limiting via middleware.
-        ml.MapPost("request", async (
+        ml.MapPost("send", async (
             MagicLinkRequestBody body,
             IAuthStackMagicLinkStore tokenStore,
             IMagicLinkEmailTemplate template,
@@ -93,11 +93,11 @@ internal static class MagicLinkEndpoints
             return Results.Ok(new { message = "If an account exists, a sign-in link has been sent." });
         });
 
-        // GET /magic-link/callback?token=... — validates the one-time token, finds or creates the
+        // GET /magic-link/verify?token=... — validates the one-time token, finds or creates the
         // user, and bridges into the existing /exchange flow by writing a completed state entry.
         // The email is already verified (user clicked the link), so new users are auto-created
         // without a separate registration step, mirroring the extension OAuth flow.
-        ml.MapGet("callback", async (
+        ml.MapGet("verify", async (
             string token,
             IAuthStackMagicLinkStore tokenStore,
             IAuthStackUserStore users,
@@ -114,7 +114,7 @@ internal static class MagicLinkEndpoints
             var errorPath    = useHash ? "/#/auth/callback?error=" : "/auth/callback?error=";
 
             if (string.IsNullOrWhiteSpace(token))
-                return Results.Redirect($"{frontendBase}{errorPath}link_invalid");
+                return Results.BadRequest(new { error = "token_invalid", message = "token is required." });
 
             var tokenHash   = HashToken(token);
             var magicToken  = await tokenStore.ConsumeAsync(tokenHash);
@@ -198,7 +198,7 @@ internal static class MagicLinkEndpoints
         var baseUrl = string.IsNullOrEmpty(options.BackendUrl)
             ? $"{request.Scheme}://{request.Host}"
             : options.BackendUrl;
-        return $"{baseUrl}/{prefix.Trim('/')}/magic-link/callback?token={Uri.EscapeDataString(rawToken)}";
+        return $"{baseUrl}/{prefix.Trim('/')}/magic-link/verify?token={Uri.EscapeDataString(rawToken)}";
     }
 
     private static string BuildFrontendBase(AuthStackOptions options, HttpRequest request)
