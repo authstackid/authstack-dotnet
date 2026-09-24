@@ -1,0 +1,73 @@
+using AuthStackId.AuthStack.Storage;
+using AuthStackId.AuthStack.Storage.EfCore;
+using AuthStackId.AuthStack.Storage.EfCore.Stores;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace AuthStackId.AuthStack.Extensions;
+
+public static class AuthStackBuilderEfCoreExtensions
+{
+    /// <summary>
+    /// Registers EF Core as the user store (non-ephemeral — permanent identity records).
+    /// <para>
+    /// The app must separately call
+    /// <c>services.AddDbContextFactory&lt;AuthStackDbContext&gt;(opts => opts.Use...())</c>
+    /// before building the service provider. If missing, DI throws
+    /// <c>InvalidOperationException: No service for type IDbContextFactory&lt;AuthStackDbContext&gt;</c>
+    /// at first store resolution.
+    /// </para>
+    /// </summary>
+    public static AuthStackBuilder AddUserStoreEfCore(
+        this AuthStackBuilder builder,
+        Action<EfCoreOptions>? configure = null)
+    {
+        RegisterOptions(builder, configure);
+        builder.Services.AddSingleton<IAuthStackUserStore, EfCoreUserStore>();
+        return builder;
+    }
+
+    /// <summary>
+    /// Registers EF Core as the provider for all ephemeral stores (sessions, states, magic links).
+    /// Future ephemeral store types are automatically covered by this call.
+    /// <para>
+    /// The app must separately call <c>services.AddDbContextFactory&lt;AuthStackDbContext&gt;</c> —
+    /// see <see cref="AddUserStoreEfCore"/> for details.
+    /// </para>
+    /// </summary>
+    public static AuthStackBuilder AddEphemeralStoresEfCore(
+        this AuthStackBuilder builder,
+        Action<EfCoreOptions>? configure = null)
+    {
+        RegisterOptions(builder, configure);
+        builder.Services.AddSingleton<IAuthStackSessionStore, EfCoreSessionStore>();
+        builder.Services.AddSingleton<IAuthStackStateStore, EfCoreStateStore>();
+        builder.Services.AddSingleton<IAuthStackMagicLinkStore, EfCoreMagicLinkStore>();
+        return builder;
+    }
+
+    /// <summary>
+    /// Registers EF Core as the provider for all stores (user, sessions, states, magic links).
+    /// Equivalent to calling <see cref="AddUserStoreEfCore"/> and <see cref="AddEphemeralStoresEfCore"/>
+    /// with the same options. The app must separately call
+    /// <c>services.AddDbContextFactory&lt;AuthStackDbContext&gt;</c>.
+    /// </summary>
+    public static AuthStackBuilder AddAllStoresEfCore(
+        this AuthStackBuilder builder,
+        Action<EfCoreOptions>? configure = null)
+    {
+        RegisterOptions(builder, configure);
+        builder.Services.AddSingleton<IAuthStackUserStore, EfCoreUserStore>();
+        builder.Services.AddSingleton<IAuthStackSessionStore, EfCoreSessionStore>();
+        builder.Services.AddSingleton<IAuthStackStateStore, EfCoreStateStore>();
+        builder.Services.AddSingleton<IAuthStackMagicLinkStore, EfCoreMagicLinkStore>();
+        return builder;
+    }
+
+    private static void RegisterOptions(AuthStackBuilder builder, Action<EfCoreOptions>? configure)
+    {
+        if (configure is not null)
+            builder.Services.Configure(configure);
+        else
+            builder.Services.Configure<EfCoreOptions>(_ => { });
+    }
+}

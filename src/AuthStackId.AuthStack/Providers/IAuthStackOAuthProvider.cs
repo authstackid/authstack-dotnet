@@ -21,5 +21,3 @@ public interface IAuthStackOAuthProvider
     /// Implementations should be resilient to failures (e.g., token already revoked).</summary>
     Task RevokeTokenAsync(string refreshToken);
 }
-
-public record AuthStackUserInfo(string Email, string Name);

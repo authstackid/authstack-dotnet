@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using AuthStackId.AuthStack.Models;
+using AuthStackId.AuthStack.Providers;
 
 namespace AuthStackId.AuthStack.Storage.InMemory;
 
@@ -64,13 +65,15 @@ public class InMemoryStateStore : IAuthStackStateStore
         return Task.FromResult<AuthStackState?>(state);
     }
 
-    public Task PendAsync(string stateToken, string email, string? name, string provider)
+    public Task PendAsync(string stateToken, string provider, AuthStackUserInfo info)
     {
         if (_states.TryGetValue(stateToken, out var state))
         {
-            state.Email = email;
-            state.Name = name;
+            state.Email = info.Email;
+            state.Name = info.Name;
             state.Provider = provider;
+            state.Subject = info.Subject;
+            state.VerifiedBy = info.VerifiedBy;
         }
         return Task.CompletedTask;
     }
@@ -96,6 +99,13 @@ public class InMemoryStateStore : IAuthStackStateStore
     {
         if (_states.TryGetValue(stateToken, out var state))
             state.IsEmailRevealed = true;
+        return Task.CompletedTask;
+    }
+
+    public Task FailAsync(string stateToken, string error)
+    {
+        if (_states.TryGetValue(stateToken, out var state))
+            state.Error = error;
         return Task.CompletedTask;
     }
 

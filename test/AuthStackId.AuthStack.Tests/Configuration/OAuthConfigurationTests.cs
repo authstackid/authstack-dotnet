@@ -5,6 +5,7 @@ using AuthStackId.AuthStack.Configuration;
 using AuthStackId.AuthStack.Endpoints;
 using AuthStackId.AuthStack.Extensions;
 using AuthStackId.AuthStack.Hooks;
+using AuthStackId.AuthStack.Models;
 using AuthStackId.AuthStack.Providers;
 using AuthStackId.AuthStack.Services;
 using AuthStackId.AuthStack.Tests.TestSupport;
@@ -127,6 +128,27 @@ public class OAuthConfigurationTests
 
         await app.StopAsync();
         await app.DisposeAsync();
+    }
+
+    [Fact]
+    public void EmailTrust_binds_from_configuration_by_name()
+    {
+        // The documented example writes these as strings in appsettings.json. If they bound to
+        // anything else the startup check would pass on a policy the sign-in path then misreads.
+        var config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["AuthStack:Providers:microsoft:EmailTrust:0"] = "DomainOwnerVerified",
+                ["AuthStack:Providers:microsoft:EmailTrust:1"] = "TenantRestricted"
+            })
+            .Build();
+
+        var options = new AuthStackOptions();
+        config.GetSection(AuthStackOptions.SectionName).Bind(options);
+
+        Assert.Equal(
+            [EmailVerification.DomainOwnerVerified, EmailVerification.TenantRestricted],
+            options.Providers["microsoft"].EmailTrust);
     }
 
     [Fact]

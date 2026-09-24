@@ -1,0 +1,88 @@
+using AuthStackId.AuthStack.Configuration;
+using AuthStackId.AuthStack.Storage.EfCore;
+using AuthStackId.AuthStack.Storage.EfCore.Stores;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
+
+namespace AuthStackId.AuthStack.Tests.Storage.EfCore;
+
+public class EfCoreSessionStoreTests : IDisposable
+{
+    private readonly SqliteConnection _connection;
+    private readonly IDbContextFactory<AuthStackDbContext> _factory;
+    private readonly EfCoreSessionStore _sut;
+
+    public EfCoreSessionStoreTests()
+    {
+        (_factory, _connection) = EfCoreTestDb.CreateFactory();
+        _sut = MakeStore(_factory);
+    }
+
+    public void Dispose() => _connection.Dispose();
+
+    private static EfCoreSessionStore MakeStore(
+        IDbContextFactory<AuthStackDbContext> factory,
+        int sessionIdleMinutes = 43200,
+        TimeSpan? tombstoneTtl = null) =>
+        new(factory,
+            Options.Create(new AuthStackOptions { SessionIdleMinutes = sessionIdleMinutes }),
+            Options.Create(new EfCoreOptions { RotationTombstoneTtl = tombstoneTtl ?? TimeSpan.FromSeconds(60) }));
+
+    private static string LoginAt() => DateTimeOffset.UtcNow.ToString("O");
+
+    [Fact]
+    public async Task CreateAndGetAsync_ReturnsSession()
+    {
+        var session = await _sut.CreateAsync("user-1", "session-1", "google", LoginAt());
+        var result = await _sut.GetAsync("session-1");
+        Assert.NotNull(result);
+        Assert.Equal("session-1", result.SessionId);
+        Assert.Equal("user-1", result.UserId);
+        Assert.Equal("google", result.Provider);
+        Assert.Equal(session.LoginAt, result.LoginAt);
+    }
+
+    [Fact]
+    public async Task GetAsync_Expired_ReturnsNull()
+    {
+        // SessionIdleMinutes = -1 sets ExpiresAt one minute in the past
+        var expiredStore = MakeStore(_factory, sessionIdleMinutes: -1);
+        await expiredStore.CreateAsync("user-1", "session-expired", "google", LoginAt());
+        var result = await _sut.GetAsync("session-expired");
+        Assert.Null(result);
+    }
+
+    [Fact]
+    public async Task MarkRotatedAsync_FirstCaller_ReturnsTrue()
+    {
+        await _sut.CreateAsync("user-1", "session-1", "google", LoginAt());
+        Assert.True(await _sut.MarkRotatedAsync("session-1"));
+    }
+
+    [Fact]
+    public async Task MarkRotatedAsync_AlreadyRotated_ReturnsFalse()
+    {
+        await _sut.CreateAsync("user-1", "session-1", "google", LoginAt());
+        await _sut.MarkRotatedAsync("session-1");
+        Assert.False(await _sut.MarkRotatedAsync("session-1"));
+    }
+
+    [Fact]
+    public async Task DeleteAsync_RemovesSession()
+    {
+        await _sut.CreateAsync("user-1", "session-1", "google", LoginAt());
+        await _sut.DeleteAsync("session-1");
+        Assert.Null(await _sut.GetAsync("session-1"));
+    }
+
+    [Fact]
+    public async Task DeleteAllForUserAsync_RemovesAllSessions()
+    {
+        await _sut.CreateAsync("user-1", "session-1", "google", LoginAt());
+        await _sut.CreateAsync("user-1", "session-2", "github", LoginAt());
+        await _sut.DeleteAllForUserAsync("user-1");
+        Assert.Null(await _sut.GetAsync("session-1"));
+        Assert.Null(await _sut.GetAsync("session-2"));
+    }
+}

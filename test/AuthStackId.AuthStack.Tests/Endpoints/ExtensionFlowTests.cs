@@ -1,6 +1,7 @@
 using System.Net.Http.Json;
 using System.Text.Json;
 using AuthStackId.AuthStack.Configuration;
+using AuthStackId.AuthStack.Exceptions;
 using AuthStackId.AuthStack.Tests.TestSupport;
 
 namespace AuthStackId.AuthStack.Tests.Endpoints;
@@ -167,5 +168,103 @@ public class ExtensionFlowTests
             $"/authstack/exchange?state={Uri.EscapeDataString(extState)}");
 
         Assert.Equal(System.Net.HttpStatusCode.OK, exchangeResponse.StatusCode);
+    }
+
+    // ── A failed sign-in has to reach the extension ───────────────────────────
+
+    /// <summary>Runs ext-connect then a callback that fails, and returns the extension's own
+    /// state token so the test can poll /exchange the way the extension does.</summary>
+    private static async Task<string> FailedExtSignInAsync(TestWebApp web, Exception failure)
+    {
+        const string extState = "ext-state-failing";
+
+        var connectResponse = await web.Client.GetAsync(
+            $"/authstack/oauth/ext-connect?provider=test&state={Uri.EscapeDataString(extState)}",
+            HttpCompletionOption.ResponseHeadersRead);
+
+        var qs = System.Web.HttpUtility.ParseQueryString(
+            new Uri(connectResponse.Headers.Location!.ToString()).Query);
+        var internalState = qs["state"]!;
+
+        web.Provider.ExchangeException = failure;
+        await web.Client.GetAsync(
+            $"/authstack/oauth/callback?code=any&state={Uri.EscapeDataString(internalState)}",
+            HttpCompletionOption.ResponseHeadersRead);
+
+        return extState;
+    }
+
+    [Fact]
+    public async Task Exchange_AfterRefusedSignIn_ReportsTheFailureInsteadOfPending()
+    {
+        // The whole point: without this the extension polls a state that will never complete and
+        // waits out the TTL having told the person nothing.
+        await using var web = await TestWebApp.CreateAsync(flows: AuthFlows.Web | AuthFlows.Extension);
+        var extState = await FailedExtSignInAsync(
+            web, new EmailVerificationException("test", "email_verified was 'absent'"));
+
+        var response = await web.Client.GetAsync(
+            $"/authstack/exchange?state={Uri.EscapeDataString(extState)}");
+
+        Assert.Equal(System.Net.HttpStatusCode.OK, response.StatusCode);
+        var json = await response.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("failed", json.GetProperty("status").GetString());
+        Assert.Equal("email_unverified", json.GetProperty("error").GetString());
+    }
+
+    [Fact]
+    public async Task Exchange_AfterRefusedSignIn_NeverLeaksTheReason()
+    {
+        await using var web = await TestWebApp.CreateAsync(flows: AuthFlows.Web | AuthFlows.Extension);
+        var extState = await FailedExtSignInAsync(web, new EmailVerificationException(
+            "test", "tid '00000000-0000-0000-0000-000000000000' is not the consumer tenant"));
+
+        var response = await web.Client.GetAsync(
+            $"/authstack/exchange?state={Uri.EscapeDataString(extState)}");
+
+        var body = await response.Content.ReadAsStringAsync();
+        Assert.DoesNotContain("tid", body);
+        Assert.DoesNotContain("consumer", body);
+    }
+
+    [Fact]
+    public async Task Exchange_AfterFailedSignIn_ReportsOnceThenTheStateIsGone()
+    {
+        await using var web = await TestWebApp.CreateAsync(flows: AuthFlows.Web | AuthFlows.Extension);
+        var extState = await FailedExtSignInAsync(
+            web, new InvalidOperationException("Invalid authorization code."));
+
+        var first = await web.Client.GetAsync($"/authstack/exchange?state={Uri.EscapeDataString(extState)}");
+        var firstJson = await first.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("provider_error", firstJson.GetProperty("error").GetString());
+
+        var second = await web.Client.GetAsync($"/authstack/exchange?state={Uri.EscapeDataString(extState)}");
+        Assert.Equal(System.Net.HttpStatusCode.NotFound, second.StatusCode);
+    }
+
+    [Fact]
+    public async Task Exchange_AfterAReplayedCallback_ReportsTheFailure()
+    {
+        // A failure before the code exchange, to prove the whole callback reports and not just the
+        // branch that happens to run last.
+        await using var web = await TestWebApp.CreateAsync(flows: AuthFlows.Web | AuthFlows.Extension);
+        const string extState = "ext-state-replayed";
+
+        var connectResponse = await web.Client.GetAsync(
+            $"/authstack/oauth/ext-connect?provider=test&state={Uri.EscapeDataString(extState)}",
+            HttpCompletionOption.ResponseHeadersRead);
+        var qs = System.Web.HttpUtility.ParseQueryString(
+            new Uri(connectResponse.Headers.Location!.ToString()).Query);
+        var internalState = qs["state"]!;
+
+        var callbackUrl = $"/authstack/oauth/callback?code=any&state={Uri.EscapeDataString(internalState)}";
+        await web.Client.GetAsync(callbackUrl, HttpCompletionOption.ResponseHeadersRead);
+        await web.Client.GetAsync(callbackUrl, HttpCompletionOption.ResponseHeadersRead);
+
+        var response = await web.Client.GetAsync(
+            $"/authstack/exchange?state={Uri.EscapeDataString(extState)}");
+
+        var json = await response.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("state_replayed", json.GetProperty("error").GetString());
     }
 }

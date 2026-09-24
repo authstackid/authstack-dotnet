@@ -2,6 +2,8 @@ using System.IdentityModel.Tokens.Jwt;
 using System.Net.Http.Json;
 using System.Text.Json;
 using AuthStackId.AuthStack.Configuration;
+using AuthStackId.AuthStack.Exceptions;
+using AuthStackId.AuthStack.Models;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -144,14 +146,11 @@ public abstract class OidcProvider : IAuthStackOAuthProvider
                 throw new InvalidOperationException($"id_token nonce from '{Name}' does not match the expected value.");
         }
 
-        // Claim present and explicitly false → reject. Absent → trust the provider.
-        var emailVerified = jwt.Claims.FirstOrDefault(c => c.Type == "email_verified")?.Value;
-        if (emailVerified is not null && string.Equals(emailVerified, "false", StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException($"Provider '{Name}' email is not verified.");
-
-        var email = ExtractEmail(jwt);
-        var name  = ExtractName(jwt, email);
-        return new AuthStackUserInfo(email, name);
+        var verifiedBy = VerifyEmail(jwt);
+        var subject    = ExtractSubject(jwt);
+        var email      = ExtractEmail(jwt);
+        var name       = ExtractName(jwt, email);
+        return new AuthStackUserInfo(email, name, verifiedBy, subject);
     }
 
     public virtual Task RevokeTokenAsync(string refreshToken)
@@ -174,6 +173,29 @@ public abstract class OidcProvider : IAuthStackOAuthProvider
             : config.Issuer;
         return string.Equals(issuer, expected, StringComparison.Ordinal);
     }
+
+    /// <summary>Proves the id_token's email address is verified, or throws. Default: the
+    /// <c>email_verified</c> claim must be present and true.</summary>
+    /// <remarks>
+    /// Fail-closed by design. An absent claim is a refusal, not an implicit yes — treating absence
+    /// as trust is what let a provider that never sends the claim assert any address it liked.
+    /// Microsoft overrides this, because it sends no such claim for any account.
+    /// </remarks>
+    /// <exception cref="EmailVerificationException">The provider did not prove the address.</exception>
+    protected virtual EmailVerification VerifyEmail(JwtSecurityToken jwt)
+    {
+        var emailVerified = jwt.Claims.FirstOrDefault(c => c.Type == "email_verified")?.Value;
+        if (!string.Equals(emailVerified, "true", StringComparison.OrdinalIgnoreCase))
+            throw new EmailVerificationException(Name, $"email_verified was '{emailVerified ?? "absent"}'");
+
+        return EmailVerification.VerifiedClaim;
+    }
+
+    /// <summary>The provider's own stable user id, recorded as evidence against address recycling.
+    /// Default: the <c>sub</c> claim. Microsoft overrides it with <c>oid</c>.</summary>
+    protected virtual string ExtractSubject(JwtSecurityToken jwt) =>
+        jwt.Claims.FirstOrDefault(c => c.Type == "sub")?.Value
+        ?? throw new InvalidOperationException($"id_token from '{Name}' is missing the sub claim.");
 
     /// <summary>Extracts the user email from the id_token.
     /// Falls back to preferred_username, which covers Microsoft personal MSA and federated accounts

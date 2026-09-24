@@ -375,3 +375,6 @@ FodyWeavers.xsd
 .env
 .env.*
 !.env.example
+
+# Claude Code — per-machine permission state. Shared config in .claude/ stays committable.
+.claude/settings.local.json

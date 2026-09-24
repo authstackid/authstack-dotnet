@@ -2,6 +2,7 @@ using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
 using AuthStackId.AuthStack.Configuration;
+using AuthStackId.AuthStack.Exceptions;
 using AuthStackId.AuthStack.Hooks;
 using AuthStackId.AuthStack.Models;
 using AuthStackId.AuthStack.Providers;
@@ -103,28 +104,56 @@ public static class AuthEndpoints
             try { payload = auth.ValidateStateToken(state); }
             catch (InvalidOperationException ex)
             {
-                return Results.BadRequest(new { message = ex.Message });
+                // The one failure with nothing to mark and no provider to name: the state token is
+                // what would have told us both. Its message names the validation that failed, so it
+                // stays in the log.
+                logger.LogWarning("Callback state token rejected: {Reason}", ex.Message);
+                return Results.Redirect(BuildFailureUri(
+                    options.Value, request, AuthStackErrorCodes.TokenInvalid, provider: null));
+            }
+
+            // Every failure below redirects rather than answering a body, because this endpoint is
+            // reached by a top-level browser navigation and a body renders as raw text on the API
+            // origin. A failure also has to reach a polling extension, which is holding a state
+            // token from before the redirect and would otherwise wait out the TTL learning nothing.
+            async Task<IResult> Fail(string code, string? providerName = null)
+            {
+                if (payload.ExtState is not null)
+                    await authStates.FailAsync(payload.ExtState, code);
+                return Results.Redirect(BuildFailureUri(options.Value, request, code, providerName));
             }
 
             // Enforce single-use before any external calls: a valid JWT signature is not enough —
             // the same signed token could be replayed within its 5-min window if not consumed here.
             if (!await authStates.TryMarkStateJtiConsumedAsync(payload.Nonce))
-                return Results.BadRequest(new { error = "state_replayed", message = "State token has already been used." });
+                return await Fail(AuthStackErrorCodes.StateReplayed);
 
             // Verify the CSRF binding: the raw cookie value must hash to the value embedded in the JWT.
             // This prevents login-CSRF — an attacker who injects their own state into the victim's
             // browser cannot produce a cookie that matches the hash in the signed JWT.
             var csrfCookieValue = context.Request.Cookies[options.Value.StateCsrfCookieName];
             if (string.IsNullOrEmpty(csrfCookieValue) || string.IsNullOrEmpty(payload.CsrfHash))
-                return Results.BadRequest(new { error = "csrf_missing", message = "CSRF binding cookie is missing." });
+                return await Fail(AuthStackErrorCodes.CsrfMissing);
             if (!string.Equals(HashCsrfToken(csrfCookieValue), payload.CsrfHash, StringComparison.Ordinal))
-                return Results.BadRequest(new { error = "csrf_invalid", message = "CSRF binding token does not match." });
+                return await Fail(AuthStackErrorCodes.CsrfInvalid);
             // Delete the CSRF cookie — it's single-use and bound to this state JWT only.
             DeleteCsrfCookie(context, options.Value, prefix);
 
             var oauthProvider = GetProvider(providers, payload.Provider);
             if (oauthProvider is null)
-                return Results.BadRequest(new { message = $"Unknown provider '{payload.Provider}' in state token." });
+            {
+                logger.LogWarning(
+                    "Callback named provider {Provider}, which is not registered", payload.Provider);
+                // The name is not passed on: it came from the request, and an unregistered provider
+                // is not one the frontend could offer as an alternative anyway.
+                return await Fail(AuthStackErrorCodes.ProviderUnknown);
+            }
+
+            // The id as the provider itself spells it. payload.Provider carries whatever casing the
+            // ?provider= query used, and GetProvider matched it case-insensitively — but the options
+            // dictionary and the Identities map are both keyed exactly, so looking either up with
+            // the request's casing would silently miss.
+            var providerId = oauthProvider.Name;
 
             // Retrieve PKCE verifier from the pre-login state entry (web flow, keyed by the state
             // JWT nonce) or the ext-connect state entry (ext flow, keyed by the ext state token).
@@ -143,15 +172,38 @@ public static class AuthEndpoints
             }
 
             AuthStackUserInfo userInfo;
-            try { userInfo = await oauthProvider.ExchangeCodeAsync(code, BuildCallbackUri(options.Value, request, prefix), payload.OidcNonce, codeVerifier); }
+            try
+            {
+                userInfo = await oauthProvider.ExchangeCodeAsync(code, BuildCallbackUri(options.Value, request, prefix), payload.OidcNonce, codeVerifier);
+                // The provider proved the address; the configuration decides whether that proof is
+                // one this deployment accepts. Inside the try so both refusals leave the same way.
+                EmailTrustPolicy.Enforce(providerId, options.Value, userInfo.VerifiedBy);
+            }
+            catch (EmailVerificationException ex)
+            {
+                // The reason names the claim, tenant or API check that failed, so it stays in the
+                // log. Returning it would tell an attacker which door to try next.
+                logger.LogWarning(
+                    "Refused sign-in for provider {Provider}: {Reason}", ex.Provider, ex.Reason);
+                // A message means the provider named something the person can act on, so the two
+                // cases are different screens: one offers a retry, the other only the alternatives.
+                return await Fail(
+                    ex.UserMessage is null
+                        ? AuthStackErrorCodes.EmailUnverified
+                        : AuthStackErrorCodes.EmailUnverifiedActionRequired,
+                    providerId);
+            }
             catch (InvalidOperationException ex)
             {
-                return Results.BadRequest(new { message = ex.Message });
+                // Covers a rejected id_token, a missing claim, and the provider's own error
+                // responses. The message names our internals, so it stays in the log.
+                logger.LogWarning(ex, "Code exchange failed for provider {Provider}", providerId);
+                return await Fail(AuthStackErrorCodes.ProviderError, providerId);
             }
             catch (Exception ex)
             {
-                logger.LogError(ex, "OAuth provider error during code exchange for provider {Provider}", payload.Provider);
-                return Results.Problem(detail: "An upstream error occurred.", statusCode: 502, title: "OAuth exchange failed.");
+                logger.LogError(ex, "OAuth provider error during code exchange for provider {Provider}", providerId);
+                return await Fail(AuthStackErrorCodes.ProviderError, providerId);
             }
 
             var existingUser = await users.GetByEmailAsync(userInfo.Email);
@@ -169,22 +221,27 @@ public static class AuthEndpoints
                     extUser = existingUser;
                     extIsNew = false;
                     extUser.LastLoginAt = DateTimeOffset.UtcNow.ToString("O");
+                    RecordIdentity(logger, extUser, providerId, userInfo.Subject);
                     await users.SaveAsync(extUser);
                 }
                 else
                 {
-                    extUser = NewUser(userInfo);
+                    extUser = NewUser(userInfo, providerId);
                     try { await users.CreateAsync(extUser); extIsNew = true; }
                     catch (InvalidOperationException)
                     {
+                        // Race: a concurrent sign-in created the account first. It is the same
+                        // verified address, so record against the row that won.
                         extUser = (await users.GetByEmailAsync(userInfo.Email))!;
                         extIsNew = false;
+                        RecordIdentity(logger, extUser, providerId, userInfo.Subject);
+                        await users.SaveAsync(extUser);
                     }
                 }
 
-                var extResult = await hooks.OnSignedInAsync(extUser, payload.Provider, extIsNew);
+                var extResult = await hooks.OnSignedInAsync(extUser, providerId, extIsNew);
                 var extSessionId = auth.CreateRefreshToken();
-                await sessions.CreateAsync(extUser.UserId, extSessionId, payload.Provider, DateTimeOffset.UtcNow.ToString("O"));
+                await sessions.CreateAsync(extUser.UserId, extSessionId, providerId, DateTimeOffset.UtcNow.ToString("O"));
                 await authStates.CompleteAsync(payload.ExtState, extUser.UserId, extSessionId, extResult.RedirectUrl);
                 var extPath = useHash ? "/#/ext-connected?state=" : "/ext-connected?state=";
                 return Results.Redirect($"{frontendBase}{extPath}{Uri.EscapeDataString(payload.ExtState)}");
@@ -198,17 +255,20 @@ public static class AuthEndpoints
             {
                 // Returning user — sign in directly
                 existingUser.LastLoginAt = DateTimeOffset.UtcNow.ToString("O");
+                RecordIdentity(logger, existingUser, providerId, userInfo.Subject);
                 await users.SaveAsync(existingUser);
 
-                var hookResult = await hooks.OnSignedInAsync(existingUser, payload.Provider, isNew: false);
+                var hookResult = await hooks.OnSignedInAsync(existingUser, providerId, isNew: false);
                 var sessionId = auth.CreateRefreshToken();
-                await sessions.CreateAsync(existingUser.UserId, sessionId, payload.Provider, DateTimeOffset.UtcNow.ToString("O"));
+                await sessions.CreateAsync(existingUser.UserId, sessionId, providerId, DateTimeOffset.UtcNow.ToString("O"));
                 await authStates.CompleteAsync(nonce, existingUser.UserId, sessionId, hookResult.RedirectUrl);
             }
             else
             {
-                // New user — store verified OAuth info and wait for registration confirmation
-                await authStates.PendAsync(nonce, userInfo.Email, userInfo.Name, payload.Provider);
+                // New user — store the verified identity and wait for registration confirmation.
+                // The whole AuthStackUserInfo travels, so the basis and subject reach the user
+                // record rather than being lost between here and /register.
+                await authStates.PendAsync(nonce, providerId, userInfo);
             }
 
             var callbackPath = useHash ? "/#/auth/callback?nonce=" : "/auth/callback?nonce=";
@@ -414,6 +474,15 @@ public static class AuthEndpoints
             if (authState is null)
                 return Results.NotFound(new { error = "token_invalid", message = "State token not found or expired." });
 
+            // The sign-in this state was waiting for failed. Reported before anything else and the
+            // state deleted with it, so a polling extension stops on an answer rather than waiting
+            // out the TTL. The code is one AuthStackErrorCodes produced, never an exception message.
+            if (authState.Error is not null)
+            {
+                await authStates.DeleteAsync(state);
+                return Results.Ok(new { status = "failed", error = authState.Error });
+            }
+
             // Pending registration — new user has authenticated but not yet confirmed their account.
             // Email+displayName are only returned once (first call) to limit the exposure window;
             // subsequent calls return the status flag only — the client already has the PII.
@@ -476,6 +545,8 @@ public static class AuthEndpoints
             if (existing is not null)
             {
                 existing.LastLoginAt = DateTimeOffset.UtcNow.ToString("O");
+                if (authState.Subject is not null)
+                    ProviderIdentityRecorder.Record(existing, authState.Provider!, authState.Subject);
                 await users.SaveAsync(existing);
 
                 var existingHookResult = await hooks.OnSignedInAsync(existing, authState.Provider!, isNew: false);
@@ -502,6 +573,11 @@ public static class AuthEndpoints
                 CreatedAt = DateTimeOffset.UtcNow.ToString("O"),
                 LastLoginAt = DateTimeOffset.UtcNow.ToString("O")
             };
+
+            // The identity proved back at the callback, carried here on the state. Null only for a
+            // state written before this field existed, when there is nothing to record.
+            if (authState.Subject is not null)
+                ProviderIdentityRecorder.Record(newUser, authState.Provider!, authState.Subject);
 
             try { await users.CreateAsync(newUser); }
             catch (InvalidOperationException)
@@ -549,6 +625,36 @@ public static class AuthEndpoints
         return $"{request.Scheme}://{request.Host}";
     }
 
+    /// <summary>Builds the frontend URL that reports a failed sign-in, on the same callback route
+    /// the successful path redirects to.</summary>
+    /// <remarks>
+    /// <para>
+    /// Only an error code and, where it is useful, a provider id travel in the URL — never an
+    /// exception message. Free text in a query string that a page then renders is a way for anyone
+    /// to put their own words on the application's own domain, and a sign-in failure screen is
+    /// exactly where someone would want to. The wording for each code lives in authstack-ui.
+    /// </para>
+    /// <para>
+    /// The redirect target comes from configuration rather than the request, so this cannot be
+    /// turned into an open redirector.
+    /// </para>
+    /// </remarks>
+    /// <param name="provider">The provider to name, or null when there is none to name or the id
+    /// came from the request rather than from a resolved provider.</param>
+    private static string BuildFailureUri(
+        AuthStackOptions options, HttpRequest request, string code, string? provider)
+    {
+        var pairs = new List<KeyValuePair<string, string?>>
+        {
+            KeyValuePair.Create<string, string?>("error", code)
+        };
+        if (provider is not null)
+            pairs.Add(KeyValuePair.Create<string, string?>("provider", provider));
+
+        var callbackPath = options.UseHashCallback ? "/#/auth/callback" : "/auth/callback";
+        return $"{BuildFrontendBase(options, request)}{callbackPath}{QueryString.Create(pairs)}";
+    }
+
     private static void AppendRefreshCookie(HttpContext ctx, AuthStackOptions opts, string token, string prefix) =>
         ctx.Response.Cookies.Append(opts.RefreshCookieName, token, new CookieOptions
         {
@@ -587,14 +693,37 @@ public static class AuthEndpoints
             Path = "/",
         });
 
-    private static AuthStackUser NewUser(AuthStackUserInfo info) => new()
+    private static AuthStackUser NewUser(AuthStackUserInfo info, string provider)
     {
-        UserId = Guid.NewGuid().ToString("N"),
-        Email = info.Email,
-        Name = info.Name,
-        CreatedAt = DateTimeOffset.UtcNow.ToString("O"),
-        LastLoginAt = DateTimeOffset.UtcNow.ToString("O")
-    };
+        var now = DateTimeOffset.UtcNow.ToString("O");
+        var user = new AuthStackUser
+        {
+            UserId = Guid.NewGuid().ToString("N"),
+            Email = info.Email,
+            Name = info.Name,
+            CreatedAt = now,
+            LastLoginAt = now
+        };
+
+        // First sign-in, so this can never be an anomaly — there is nothing recorded to disagree
+        // with. The return value is meaningless here and deliberately ignored.
+        ProviderIdentityRecorder.Record(user, provider, info.Subject);
+        return user;
+    }
+
+    /// <summary>Records the provider identity behind this sign-in and logs a disagreement with what
+    /// was recorded before. Never refuses — see <see cref="ProviderIdentityRecorder"/>.</summary>
+    private static void RecordIdentity(ILogger logger, AuthStackUser user, string provider, string subject)
+    {
+        if (!ProviderIdentityRecorder.Record(user, provider, subject))
+            return;
+
+        logger.LogWarning(
+            "Provider identity changed for user {UserId} on {Provider} — the address is verified, but " +
+            "by a different provider account than before. Either the account was recreated there, or " +
+            "the address has changed hands.",
+            user.UserId, provider);
+    }
 
     // ── CSRF helpers ──────────────────────────────────────────────────────────
 

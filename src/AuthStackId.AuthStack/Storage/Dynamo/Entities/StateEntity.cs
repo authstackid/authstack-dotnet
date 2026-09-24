@@ -23,8 +23,20 @@ internal class StateEntity
     [DynamoDBProperty("provider")]
     public string? Provider { get; set; }
 
+    [DynamoDBProperty("subject")]
+    public string? Subject { get; set; }
+
+    /// <summary>The <c>EmailVerification</c> name. Stored as its name rather than its ordinal so
+    /// reordering the enum cannot change the meaning of a row already written.</summary>
+    [DynamoDBProperty("verifiedBy")]
+    public string? VerifiedBy { get; set; }
+
     [DynamoDBProperty("redirectUrl")]
     public string? RedirectUrl { get; set; }
+
+    /// <summary>The reported error code when the sign-in this state was waiting for failed.</summary>
+    [DynamoDBProperty("error")]
+    public string? Error { get; set; }
 
     [DynamoDBProperty("isEmailRevealed")]
     public bool IsEmailRevealed { get; set; }

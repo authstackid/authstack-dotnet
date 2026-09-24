@@ -1,6 +1,9 @@
+using System.Globalization;
 using System.Net.Http.Json;
 using System.Text.Json;
 using AuthStackId.AuthStack.Configuration;
+using AuthStackId.AuthStack.Exceptions;
+using AuthStackId.AuthStack.Models;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -83,46 +86,46 @@ public class GitHubOAuthProvider(IHttpClientFactory http, IOptions<AuthStackOpti
             ? n.GetString() ?? string.Empty
             : profile.GetProperty("login").GetString() ?? string.Empty;
 
-        string? email = null;
-        if (profile.TryGetProperty("email", out var e) && e.ValueKind != JsonValueKind.Null)
-            email = e.GetString();
+        // GitHub's numeric user id: stable across username and email changes, unlike `login`.
+        var subject = profile.GetProperty("id").GetInt64().ToString(CultureInfo.InvariantCulture);
 
-        if (string.IsNullOrEmpty(email))
+        // Always resolve through /user/emails, never the public profile email. GitHub's UI only
+        // offers verified addresses for the profile field, but a verification guarantee enforced
+        // by someone else's web form is not one this code can rely on.
+        using var emailsRequest = new HttpRequestMessage(HttpMethod.Get, "https://api.github.com/user/emails");
+        emailsRequest.Headers.Authorization = new("token", accessToken);
+        emailsRequest.Headers.UserAgent.ParseAdd("AuthStackId.AuthStack/1.0");
+
+        var emailsResponse = await client.SendAsync(emailsRequest);
+        if (!emailsResponse.IsSuccessStatusCode)
         {
-            using var emailsRequest = new HttpRequestMessage(HttpMethod.Get, "https://api.github.com/user/emails");
-            emailsRequest.Headers.Authorization = new("token", accessToken);
-            emailsRequest.Headers.UserAgent.ParseAdd("AuthStackId.AuthStack/1.0");
-
-            var emailsResponse = await client.SendAsync(emailsRequest);
-            if (!emailsResponse.IsSuccessStatusCode)
-            {
-                var body = await emailsResponse.Content.ReadAsStringAsync();
-                throw new HttpRequestException(
-                    $"GitHub emails fetch failed ({(int)emailsResponse.StatusCode}): {body}",
-                    inner: null,
-                    statusCode: emailsResponse.StatusCode);
-            }
-            var emailsJson = await emailsResponse.Content.ReadFromJsonAsync<JsonElement>();
-
-            email = emailsJson.EnumerateArray()
-                .Where(entry =>
-                    entry.TryGetProperty("primary",  out var p) && p.GetBoolean() &&
-                    entry.TryGetProperty("verified", out var v) && v.GetBoolean())
-                .Select(entry => entry.GetProperty("email").GetString())
-                .FirstOrDefault();
+            var body = await emailsResponse.Content.ReadAsStringAsync();
+            throw new HttpRequestException(
+                $"GitHub emails fetch failed ({(int)emailsResponse.StatusCode}): {body}",
+                inner: null,
+                statusCode: emailsResponse.StatusCode);
         }
+        var emailsJson = await emailsResponse.Content.ReadFromJsonAsync<JsonElement>();
+
+        var email = emailsJson.EnumerateArray()
+            .Where(entry =>
+                entry.TryGetProperty("primary",  out var p) && p.GetBoolean() &&
+                entry.TryGetProperty("verified", out var v) && v.GetBoolean())
+            .Select(entry => entry.GetProperty("email").GetString())
+            .FirstOrDefault();
+
+        const string setPrimaryEmail =
+            "Please set a verified primary email in your GitHub account settings.";
 
         if (string.IsNullOrEmpty(email))
-            throw new InvalidOperationException(
-                "Could not retrieve a verified email from GitHub. " +
-                "Please set a public primary email in your GitHub account settings.");
+            throw new EmailVerificationException(
+                Name, "no primary verified address on /user/emails", setPrimaryEmail);
 
         if (email.Contains("noreply.github.com", StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException(
-                "GitHub noreply email addresses are not accepted. " +
-                "Please set a public primary email in your GitHub account settings.");
+            throw new EmailVerificationException(
+                Name, "primary address is a noreply alias", setPrimaryEmail);
 
-        return new AuthStackUserInfo(email, name);
+        return new AuthStackUserInfo(email, name, EmailVerification.VerifiedByApi, subject);
     }
 
     /// <summary>

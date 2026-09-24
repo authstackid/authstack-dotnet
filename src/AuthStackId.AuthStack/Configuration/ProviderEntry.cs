@@ -1,3 +1,5 @@
+using AuthStackId.AuthStack.Models;
+
 namespace AuthStackId.AuthStack.Configuration;
 
 public class ProviderEntry
@@ -25,6 +27,16 @@ public class ProviderEntry
     // Needed for providers (e.g. Facebook) whose issued id_token iss claim does not match their
     // discovery document issuer field.
     public string? IssuerOverride               { get; set; }
+
+    /// <summary>Which verification bases this provider may use to prove an email address.</summary>
+    /// <remarks>
+    /// Null takes the provider's own default, which is the strictest basis it can produce.
+    /// Microsoft is the exception: it has no safe default and must state one, because the safe
+    /// choice depends on which population it is meant to serve. Startup validation refuses any
+    /// value the named provider cannot actually produce, and sign-in refuses a basis outside the
+    /// set — see <see cref="EmailTrustPolicy"/>.
+    /// </remarks>
+    public EmailVerification[]? EmailTrust      { get; set; }
 
     public bool IsConfigured =>
         !string.IsNullOrWhiteSpace(ClientId) && !string.IsNullOrWhiteSpace(ClientSecret);

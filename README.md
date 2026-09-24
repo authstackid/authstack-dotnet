@@ -43,14 +43,20 @@ All settings live under the `AuthStack` section in `appsettings.json`:
     "JwtSecret":   "a-random-string-at-least-32-chars",
     "JwtIssuer":   "https://your-api.example.com",
     "FrontendUrl": "https://your-app.example.com",
-    "Providers": [
-      { "Id": "google",    "Type": "oauth", "ClientId": "...", "ClientSecret": "..." },
-      { "Id": "github",    "Type": "oauth", "ClientId": "...", "ClientSecret": "..." },
-      { "Id": "microsoft", "Type": "oidc",  "ClientId": "...", "ClientSecret": "...", "Tenant": "common" }
-    ]
+    "Providers": {
+      "google":    { "Type": "oauth", "ClientId": "...", "ClientSecret": "..." },
+      "github":    { "Type": "oauth", "ClientId": "...", "ClientSecret": "..." },
+      "microsoft": {
+        "Type": "oidc", "ClientId": "...", "ClientSecret": "...",
+        "Tenant": "common",
+        "EmailTrust": ["DomainOwnerVerified", "TenantRestricted"]
+      }
+    }
   }
 }
 ```
+
+`Providers` is keyed by provider id, so a flat secret key stays stable regardless of ordering: `AuthStack:Providers:google:ClientSecret` never shifts index.
 
 **Required fields** — startup validation rejects missing or insecure values:
 
@@ -59,6 +65,8 @@ All settings live under the `AuthStack` section in `appsettings.json`:
 | `JwtSecret` | At least 32 characters — use a cryptographically random value |
 | `JwtIssuer` | Must not be empty |
 | `FrontendUrl` or `BackendUrl` | At least one must be set — prevents open-redirect via a spoofed `Host` header |
+| `Providers:microsoft:Tenant` | Must be stated when Microsoft is configured — an omitted value resolves to `common`, which admits every Entra tenant |
+| `Providers:microsoft:EmailTrust` | Must be stated when Microsoft is configured — see [Email verification](#email-verification) |
 
 **Optional fields:**
 
@@ -77,6 +85,34 @@ All settings live under the `AuthStack` section in `appsettings.json`:
 | `Flows` | `Web` | Which flows to enable: `Web`, `Extension`, or `Web,Extension` |
 
 Provider sections without a `ClientId` are silently skipped.
+
+## Email verification
+
+The email address is the identity in AuthStack — the same address arriving from Google and from GitHub resolves to one user, with no linking flow. That only holds if the address is proven, so **a provider returns a verified email or it throws.** There is no third outcome: `AuthStackUserInfo` cannot be constructed without stating how the address was proven, so a new provider cannot be written that skips the question.
+
+| Basis | How the address was proven |
+|-------|----------------------------|
+| `VerifiedClaim` | `email_verified: true` in a validated `id_token` |
+| `DomainOwnerVerified` | Microsoft's `xms_edov` claim — the tenant provably owns the address's domain |
+| `VerifiedByApi` | Confirmed out of band through the provider's own API (GitHub `/user/emails`, primary and verified) |
+| `TenantRestricted` | Sign-in is restricted to an audience someone trusted guarantees: Microsoft's consumer tenant, or one named Entra tenant |
+
+`EmailTrust` on a provider entry names which of these that deployment accepts. Each provider defaults to the strictest basis it can produce, so it only needs setting where you want something narrower:
+
+| Provider | Can produce | Default |
+|----------|-------------|---------|
+| `google` | `VerifiedClaim` | `["VerifiedClaim"]` |
+| `github` | `VerifiedByApi` | `["VerifiedByApi"]` |
+| Generic OIDC | `VerifiedClaim` | `["VerifiedClaim"]` |
+| `microsoft` | `DomainOwnerVerified`, `TenantRestricted` | **none — must be stated** |
+
+Microsoft is the exception because it sends no `email_verified` claim for any account, and the safe choice depends on which population you intend to serve. `["DomainOwnerVerified", "TenantRestricted"]` with `Tenant: "common"` serves personal and organizational accounts from one entry, resolving per token. `["TenantRestricted"]` with `Tenant: "consumers"` serves personal accounts only.
+
+`DomainOwnerVerified` requires **both** the `email` and `xms_edov` optional claims on the app registration (Token configuration → optional claims → ID) — Entra does not send `xms_edov` without `email`. Until both are added, organizational accounts are refused, which is the intended behaviour: the `email` claim on its own proves nothing, because a tenant administrator can set it to an address the tenant does not own.
+
+Startup validation refuses to boot on a policy that cannot work — a basis the provider cannot produce, an empty set, Microsoft without `EmailTrust` or without `Tenant`, or `TenantRestricted` under `Tenant: "organizations"`, which excludes the consumer tenant and names no single tenant. A misconfigured identity provider is not a degraded feature.
+
+When verification fails, the callback answers `400` with `{ "error": "email_unverified" }` and creates no user and no session. The message is safe to display and never names which check failed. It is terminal for that provider — offer the others rather than a retry.
 
 ## Storage
 
@@ -222,11 +258,13 @@ AuthStack stores three record types in its own namespaced tables — no collisio
 
 | Type | Fields |
 |------|--------|
-| `AuthStackUser` | `UserId`, `Email`, `Name`, `CreatedAt`, `LastLoginAt` |
+| `AuthStackUser` | `UserId`, `Email`, `Name`, `CreatedAt`, `LastLoginAt`, `Identities` |
 | `AuthStackSession` | `UserId`, `Provider`, `RefreshToken`, `ExpiresAt` |
 | `AuthStackState` | transient OAuth/registration bridge, TTL-enforced |
 
-Email is canonical — the same email authenticated via Google and GitHub resolves to the same `AuthStackUser`.
+Email is canonical — the same email authenticated via Google and GitHub resolves to the same `AuthStackUser`. See [Email verification](#email-verification) for what makes that safe.
+
+`Identities` maps each provider to the stable user id it signed in with (`{ "google": { "subject": …, "firstSeenAt": …, "lastSeenAt": … } }`). It is never the lookup key — lookup is always by email — and exists as evidence: when the same verified address arrives with a different provider identity than last time, that is logged. It cannot distinguish a recycled address from a user who deleted and recreated their account at that provider, so it is detection, not prevention, and only from the second sign-in with a given provider onward.
 
 ## Opt-in registration
 

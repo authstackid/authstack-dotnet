@@ -77,15 +77,26 @@ internal class DynamoUserStore(DynamoAuthDb db) : IAuthStackUserStore
         }
     }
 
-    private static Dictionary<string, AttributeValue> UserToAttributeMap(AuthStackUser u) => new()
+    private static Dictionary<string, AttributeValue> UserToAttributeMap(AuthStackUser u)
     {
-        ["userId"] = new AttributeValue { S = u.UserId },
-        // Lowercase mirrors the sentinel hash normalization so GSI lookups are case-insensitive.
-        ["email"] = new AttributeValue { S = u.Email.ToLowerInvariant() },
-        ["name"] = new AttributeValue { S = u.Name },
-        ["createdAt"] = new AttributeValue { S = u.CreatedAt },
-        ["lastLoginAt"] = new AttributeValue { S = u.LastLoginAt }
-    };
+        var item = new Dictionary<string, AttributeValue>
+        {
+            ["userId"] = new AttributeValue { S = u.UserId },
+            // Lowercase mirrors the sentinel hash normalization so GSI lookups are case-insensitive.
+            ["email"] = new AttributeValue { S = u.Email.ToLowerInvariant() },
+            ["name"] = new AttributeValue { S = u.Name },
+            ["createdAt"] = new AttributeValue { S = u.CreatedAt },
+            ["lastLoginAt"] = new AttributeValue { S = u.LastLoginAt }
+        };
+
+        // Omitted rather than written empty: DynamoDB rejects a null S, and an absent attribute is
+        // already how "no provider identity recorded" reads back.
+        var identities = ProviderIdentitiesText.ToText(u.Identities);
+        if (identities is not null)
+            item["identities"] = new AttributeValue { S = identities };
+
+        return item;
+    }
 
     private static AuthStackUser ToModel(UserEntity e) => new()
     {
@@ -93,7 +104,8 @@ internal class DynamoUserStore(DynamoAuthDb db) : IAuthStackUserStore
         Email = e.Email,
         Name = e.Name,
         CreatedAt = e.CreatedAt,
-        LastLoginAt = e.LastLoginAt
+        LastLoginAt = e.LastLoginAt,
+        Identities = ProviderIdentitiesText.FromText(e.Identities)
     };
 
     private static UserEntity ToEntity(AuthStackUser u) => new()
@@ -102,6 +114,7 @@ internal class DynamoUserStore(DynamoAuthDb db) : IAuthStackUserStore
         Email = u.Email.ToLowerInvariant(),
         Name = u.Name,
         CreatedAt = u.CreatedAt,
-        LastLoginAt = u.LastLoginAt
+        LastLoginAt = u.LastLoginAt,
+        Identities = ProviderIdentitiesText.ToText(u.Identities)
     };
 }

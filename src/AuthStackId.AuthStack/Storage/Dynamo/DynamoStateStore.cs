@@ -1,5 +1,6 @@
 using Amazon.DynamoDBv2.Model;
 using AuthStackId.AuthStack.Models;
+using AuthStackId.AuthStack.Providers;
 using AuthStackId.AuthStack.Storage.Dynamo.Entities;
 
 namespace AuthStackId.AuthStack.Storage.Dynamo;
@@ -33,14 +34,16 @@ internal class DynamoStateStore(DynamoAuthDb db) : IAuthStackStateStore
         return entity is null ? null : ToModel(entity);
     }
 
-    public async Task PendAsync(string stateToken, string email, string? name, string provider)
+    public async Task PendAsync(string stateToken, string provider, AuthStackUserInfo info)
     {
         var entity = await db.GetAsync<StateEntity>(stateToken);
         if (entity is null) return;
 
-        entity.Email = email;
-        entity.Name = name;
+        entity.Email = info.Email;
+        entity.Name = info.Name;
         entity.Provider = provider;
+        entity.Subject = info.Subject;
+        entity.VerifiedBy = EmailVerificationText.ToText(info.VerifiedBy);
         await db.SaveAsync(entity);
     }
 
@@ -82,6 +85,32 @@ internal class DynamoStateStore(DynamoAuthDb db) : IAuthStackStateStore
         catch (ConditionalCheckFailedException) { }
     }
 
+    public async Task FailAsync(string stateToken, string error)
+    {
+        // Conditional on the row existing, so the web flow's failures — which have no state to
+        // mark — pass through silently rather than writing a stray item that nothing reads.
+        try
+        {
+            await db.RawClient.UpdateItemAsync(new UpdateItemRequest
+            {
+                TableName = $"{db.TablePrefix}authstack-states",
+                Key = new Dictionary<string, AttributeValue>
+                {
+                    ["stateToken"] = new AttributeValue { S = stateToken }
+                },
+                UpdateExpression = "SET #e = :e",
+                ConditionExpression = "attribute_exists(stateToken)",
+                // "error" is a DynamoDB reserved word.
+                ExpressionAttributeNames = new Dictionary<string, string> { ["#e"] = "error" },
+                ExpressionAttributeValues = new Dictionary<string, AttributeValue>
+                {
+                    [":e"] = new AttributeValue { S = error }
+                }
+            });
+        }
+        catch (ConditionalCheckFailedException) { }
+    }
+
     public async Task<bool> TryMarkStateJtiConsumedAsync(string jti)
     {
         // Raw PutItem with ConditionExpression is the only truly atomic check-and-set in DynamoDB.
@@ -117,7 +146,10 @@ internal class DynamoStateStore(DynamoAuthDb db) : IAuthStackStateStore
         Email           = e.Email,
         Name            = e.Name,
         Provider        = e.Provider,
+        Subject         = e.Subject,
+        VerifiedBy      = EmailVerificationText.FromText(e.VerifiedBy),
         RedirectUrl     = e.RedirectUrl,
+        Error           = e.Error,
         IsEmailRevealed = e.IsEmailRevealed,
         CodeVerifier    = e.CodeVerifier,
         ExpiresAt       = e.ExpiresAt,

@@ -1,3 +1,5 @@
+using AuthStackId.AuthStack.Models;
+using AuthStackId.AuthStack.Providers;
 using AuthStackId.AuthStack.Storage.InMemory;
 
 namespace AuthStackId.AuthStack.Tests.Storage;
@@ -57,7 +59,7 @@ public class InMemoryStateStoreTests
     public async Task PendAsync_SetsRegistrationFields()
     {
         await _sut.CreateAsync("state-token-1");
-        await _sut.PendAsync("state-token-1", "user@example.com", "User Name", "google");
+        await _sut.PendAsync("state-token-1", "google", Verified("user@example.com", "User Name"));
 
         var result = await _sut.GetAsync("state-token-1");
         Assert.Equal("user@example.com", result!.Email);
@@ -68,16 +70,30 @@ public class InMemoryStateStoreTests
     }
 
     [Fact]
+    public async Task PendAsync_carries_the_verification_basis_and_subject()
+    {
+        await _sut.CreateAsync("state-token-1");
+        await _sut.PendAsync("state-token-1", "google", Verified("user@example.com", "User Name"));
+
+        var result = await _sut.GetAsync("state-token-1");
+        Assert.Equal(EmailVerification.VerifiedClaim, result!.VerifiedBy);
+        Assert.Equal("subject-1", result.Subject);
+    }
+
+    [Fact]
     public async Task PendAsync_NonExistent_DoesNotThrow()
     {
-        await _sut.PendAsync("unknown", "user@example.com", null, "google"); // should not throw
+        await _sut.PendAsync("unknown", "google", Verified("user@example.com", null)); // should not throw
     }
+
+    private static AuthStackUserInfo Verified(string email, string? name) =>
+        new(email, name ?? string.Empty, EmailVerification.VerifiedClaim, "subject-1");
 
     [Fact]
     public async Task MarkEmailRevealedAsync_SetsFlag()
     {
         await _sut.CreateAsync("state-token-1");
-        await _sut.PendAsync("state-token-1", "user@example.com", "User", "google");
+        await _sut.PendAsync("state-token-1", "google", Verified("user@example.com", "User"));
 
         await _sut.MarkEmailRevealedAsync("state-token-1");
 

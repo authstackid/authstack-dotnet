@@ -1,3 +1,4 @@
+using AuthStackId.AuthStack.Models;
 using Microsoft.Extensions.Options;
 
 namespace AuthStackId.AuthStack.Configuration;
@@ -39,8 +40,91 @@ public sealed class AuthStackOptionsValidator : IValidateOptions<AuthStackOption
                 "Without an explicit base URL the callback redirect falls back to the incoming " +
                 "Host header, which is spoofable and can lead to an open-redirect vulnerability.");
 
+        foreach (var (id, entry) in options.Providers)
+            errors.AddRange(ValidateEmailTrust(id, entry));
+
         return errors.Count > 0
             ? ValidateOptionsResult.Fail(errors)
             : ValidateOptionsResult.Success;
     }
+
+    /// <summary>Refuses a provider whose email-trust policy is unstated where it must be stated,
+    /// unsatisfiable, or incoherent with its tenant.</summary>
+    /// <remarks>
+    /// A misconfigured identity provider is not a degraded feature, it is an open door, so these
+    /// are boot failures rather than per-request surprises. Each rule stops at the first problem it
+    /// finds, because the later checks only make sense once the earlier ones hold.
+    /// </remarks>
+    /// <param name="id">The provider's configuration key.</param>
+    /// <param name="entry">The provider's configuration entry.</param>
+    /// <returns>One message per refusal; empty when the entry is coherent.</returns>
+    private static IEnumerable<string> ValidateEmailTrust(string id, ProviderEntry entry)
+    {
+        // magic-link shares the Providers dictionary but is not an OAuth provider. Clicking a
+        // single-use token delivered to the address is the proof, so no EmailVerification applies.
+        if (id.Equals("magic-link", StringComparison.OrdinalIgnoreCase))
+            yield break;
+
+        // Mirrors ServiceCollectionExtensions: an entry without credentials, and an unknown id that
+        // is not generic OIDC, are never registered, so their settings never take effect.
+        if (!entry.IsConfigured || !IsRegisteredProvider(id, entry))
+            yield break;
+
+        var isMicrosoft = id.Equals("microsoft", StringComparison.OrdinalIgnoreCase);
+
+        if (isMicrosoft && entry.EmailTrust is null)
+        {
+            yield return
+                "AuthStack provider 'microsoft' must set EmailTrust — Microsoft has no safe default. " +
+                "Use [\"DomainOwnerVerified\", \"TenantRestricted\"] with Tenant \"common\" to serve both " +
+                "personal and organizational accounts, or [\"TenantRestricted\"] with Tenant " +
+                "\"consumers\" to serve personal accounts only.";
+            yield break;
+        }
+
+        var permitted = EmailTrustPolicy.Resolve(id, entry);
+        if (permitted.Count == 0)
+        {
+            yield return
+                $"AuthStack provider '{id}' has an empty EmailTrust set, so no sign-in could ever " +
+                "satisfy it. Remove the setting to take the provider's default, or name a basis.";
+            yield break;
+        }
+
+        var producible = EmailTrustPolicy.Producible(id);
+        foreach (var basis in permitted.Where(b => !producible.Contains(b)))
+            yield return
+                $"AuthStack provider '{id}' lists EmailTrust value '{basis}', which it cannot produce. " +
+                $"Permitted values for this provider: {string.Join(", ", producible)}.";
+
+        if (!isMicrosoft)
+            yield break;
+
+        // An omitted Tenant is not "unset": GetMetadataAddress() resolves null to "common", so the
+        // config file reads as saying nothing while the provider admits every Entra tenant.
+        if (string.IsNullOrWhiteSpace(entry.Tenant))
+        {
+            yield return
+                "AuthStack provider 'microsoft' must set Tenant explicitly. An omitted Tenant " +
+                "resolves to \"common\", which admits every Entra tenant — not what an absent value " +
+                "looks like.";
+            yield break;
+        }
+
+        // "organizations" excludes the consumer tenant and names no single tenant, so neither branch
+        // that yields TenantRestricted can ever fire under it.
+        if (permitted.Contains(EmailVerification.TenantRestricted)
+            && entry.Tenant.Equals("organizations", StringComparison.OrdinalIgnoreCase))
+            yield return
+                "AuthStack provider 'microsoft' lists EmailTrust value 'TenantRestricted' with " +
+                "Tenant \"organizations\", which restricts nothing this code can verify: it excludes " +
+                "the consumer tenant and names no single tenant. Use \"common\", \"consumers\", or a " +
+                "tenant id.";
+    }
+
+    /// <summary>Whether this entry becomes a registered provider, mirroring the switch in
+    /// ServiceCollectionExtensions — an id it does not know is only registered as generic OIDC.</summary>
+    private static bool IsRegisteredProvider(string id, ProviderEntry entry) =>
+        id.ToLowerInvariant() is "google" or "github" or "microsoft"
+        || entry.Type.Equals("oidc", StringComparison.OrdinalIgnoreCase);
 }

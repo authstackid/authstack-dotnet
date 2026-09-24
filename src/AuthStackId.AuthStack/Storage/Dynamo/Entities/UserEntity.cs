@@ -19,4 +19,10 @@ internal class UserEntity
 
     [DynamoDBProperty("lastLoginAt")]
     public string LastLoginAt { get; set; } = string.Empty;
+
+    /// <summary>JSON map of provider name to the provider identity that last proved this address.
+    /// Null when the user has never signed in through a provider — a magic-link-only user, or any
+    /// user whose last sign-in predates this field.</summary>
+    [DynamoDBProperty("identities")]
+    public string? Identities { get; set; }
 }

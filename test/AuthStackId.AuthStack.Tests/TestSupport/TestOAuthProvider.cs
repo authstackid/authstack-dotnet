@@ -1,3 +1,4 @@
+using AuthStackId.AuthStack.Models;
 using AuthStackId.AuthStack.Providers;
 
 namespace AuthStackId.AuthStack.Tests.TestSupport;
@@ -9,7 +10,8 @@ public class TestOAuthProvider : IAuthStackOAuthProvider
 
     public string AuthorizationUrlBase { get; set; } = "https://test.provider/authorize";
 
-    public AuthStackUserInfo UserInfo { get; set; } = new("test@example.com", "Test User");
+    public AuthStackUserInfo UserInfo { get; set; } =
+        new("test@example.com", "Test User", EmailVerification.VerifiedClaim, "test-subject");
 
     /// <summary>When set, ExchangeCodeAsync throws this exception instead of returning UserInfo.</summary>
     public Exception? ExchangeException { get; set; }

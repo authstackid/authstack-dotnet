@@ -2,6 +2,7 @@ using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using AuthStackId.AuthStack.Exceptions;
 using AuthStackId.AuthStack.Models;
 using AuthStackId.AuthStack.Services;
 using AuthStackId.AuthStack.Storage;
@@ -26,6 +27,19 @@ public class CallbackEndpointTests
         return state;
     }
 
+    /// <summary>Asserts the callback reported a failure the only way a browser navigation can see:
+    /// a redirect to the frontend carrying the code. Returns the location for further assertions.</summary>
+    private static string AssertFailureRedirect(HttpResponseMessage response, string expectedCode)
+    {
+        Assert.Equal(System.Net.HttpStatusCode.Redirect, response.StatusCode);
+        var location = response.Headers.Location!.ToString();
+        Assert.StartsWith("http://localhost:5173/auth/callback?", location);
+        Assert.Contains($"error={expectedCode}", location);
+        // A body would render as raw text on the API origin, which is the whole reason for this shape.
+        Assert.DoesNotContain("nonce=", location);
+        return location;
+    }
+
     private static async Task RegisterUserAsync(TestWebApp web, string name = "Test User")
     {
         // Full registration flow: callback → extract nonce → register
@@ -45,24 +59,28 @@ public class CallbackEndpointTests
     }
 
     [Fact]
-    public async Task Callback_InvalidState_ReturnsBadRequest()
+    public async Task Callback_InvalidState_RedirectsWithTokenInvalid()
     {
         await using var web = await TestWebApp.CreateAsync();
-        var response = await web.Client.GetAsync("/authstack/oauth/callback?code=abc&state=invalid");
+        var response = await web.Client.GetAsync("/authstack/oauth/callback?code=abc&state=invalid",
+            HttpCompletionOption.ResponseHeadersRead);
 
-        Assert.Equal(System.Net.HttpStatusCode.BadRequest, response.StatusCode);
+        AssertFailureRedirect(response, "token_invalid");
     }
 
     [Fact]
-    public async Task Callback_UnknownProvider_ReturnsBadRequest()
+    public async Task Callback_UnknownProvider_RedirectsWithProviderUnknown()
     {
         await using var web = await TestWebApp.CreateAsync();
         var state = GetStateToken(web, provider: "unknown");
 
         var response = await web.Client.GetAsync(
-            $"/authstack/oauth/callback?code=abc&state={Uri.EscapeDataString(state)}");
+            $"/authstack/oauth/callback?code=abc&state={Uri.EscapeDataString(state)}",
+            HttpCompletionOption.ResponseHeadersRead);
 
-        Assert.Equal(System.Net.HttpStatusCode.BadRequest, response.StatusCode);
+        var location = AssertFailureRedirect(response, "provider_unknown");
+        // The name came from the request and names nothing the frontend could offer instead.
+        Assert.DoesNotContain("provider=", location);
     }
 
     [Fact]
@@ -194,7 +212,7 @@ public class CallbackEndpointTests
     }
 
     [Fact]
-    public async Task Callback_ReplayedState_ReturnsBadRequest()
+    public async Task Callback_ReplayedState_RedirectsWithStateReplayed()
     {
         await using var web = await TestWebApp.CreateAsync();
         var state = GetStateToken(web);
@@ -207,34 +225,41 @@ public class CallbackEndpointTests
 
         // Replay the same state JWT — must be rejected
         var second = await web.Client.GetAsync(
-            $"/authstack/oauth/callback?code=any&state={Uri.EscapeDataString(state)}");
-        Assert.Equal(System.Net.HttpStatusCode.BadRequest, second.StatusCode);
+            $"/authstack/oauth/callback?code=any&state={Uri.EscapeDataString(state)}",
+            HttpCompletionOption.ResponseHeadersRead);
+        AssertFailureRedirect(second, "state_replayed");
     }
 
     [Fact]
-    public async Task Callback_ProviderThrowsUnexpectedException_Returns502()
+    public async Task Callback_ProviderThrowsUnexpectedException_RedirectsWithProviderError()
     {
         await using var web = await TestWebApp.CreateAsync();
         web.Provider.ExchangeException = new HttpRequestException("upstream timeout");
         var state = GetStateToken(web);
 
         var response = await web.Client.GetAsync(
-            $"/authstack/oauth/callback?code=any&state={Uri.EscapeDataString(state)}");
+            $"/authstack/oauth/callback?code=any&state={Uri.EscapeDataString(state)}",
+            HttpCompletionOption.ResponseHeadersRead);
 
-        Assert.Equal(System.Net.HttpStatusCode.BadGateway, response.StatusCode);
+        var location = AssertFailureRedirect(response, "provider_error");
+        Assert.DoesNotContain("upstream", location);
     }
 
     [Fact]
-    public async Task Callback_ProviderThrowsInvalidOperationException_ReturnsBadRequest()
+    public async Task Callback_ProviderThrowsInvalidOperationException_RedirectsWithProviderError()
     {
         await using var web = await TestWebApp.CreateAsync();
         web.Provider.ExchangeException = new InvalidOperationException("Invalid authorization code.");
         var state = GetStateToken(web);
 
         var response = await web.Client.GetAsync(
-            $"/authstack/oauth/callback?code=invalid&state={Uri.EscapeDataString(state)}");
+            $"/authstack/oauth/callback?code=invalid&state={Uri.EscapeDataString(state)}",
+            HttpCompletionOption.ResponseHeadersRead);
 
-        Assert.Equal(System.Net.HttpStatusCode.BadRequest, response.StatusCode);
+        // The message names our internals, so it belongs in the log and nowhere else.
+        var location = AssertFailureRedirect(response, "provider_error");
+        Assert.DoesNotContain("authorization+code", location);
+        Assert.DoesNotContain("Invalid%20authorization", location);
     }
 
     [Fact]
@@ -300,22 +325,21 @@ public class CallbackEndpointTests
     }
 
     [Fact]
-    public async Task Callback_MissingCsrfCookie_ReturnsBadRequest()
+    public async Task Callback_MissingCsrfCookie_RedirectsWithCsrfMissing()
     {
         await using var web = await TestWebApp.CreateAsync();
         var state = GetStateToken(web);
         web.ClearCsrfCookie();
 
         var response = await web.Client.GetAsync(
-            $"/authstack/oauth/callback?code=any&state={Uri.EscapeDataString(state)}");
+            $"/authstack/oauth/callback?code=any&state={Uri.EscapeDataString(state)}",
+            HttpCompletionOption.ResponseHeadersRead);
 
-        Assert.Equal(System.Net.HttpStatusCode.BadRequest, response.StatusCode);
-        var json = await response.Content.ReadFromJsonAsync<JsonElement>();
-        Assert.Equal("csrf_missing", json.GetProperty("error").GetString());
+        AssertFailureRedirect(response, "csrf_missing");
     }
 
     [Fact]
-    public async Task Callback_WrongCsrfCookie_ReturnsBadRequest()
+    public async Task Callback_WrongCsrfCookie_RedirectsWithCsrfInvalid()
     {
         await using var web = await TestWebApp.CreateAsync();
         var state = GetStateToken(web);
@@ -323,11 +347,10 @@ public class CallbackEndpointTests
         web.SetCsrfCookie("wrong-csrf-token-value");
 
         var response = await web.Client.GetAsync(
-            $"/authstack/oauth/callback?code=any&state={Uri.EscapeDataString(state)}");
+            $"/authstack/oauth/callback?code=any&state={Uri.EscapeDataString(state)}",
+            HttpCompletionOption.ResponseHeadersRead);
 
-        Assert.Equal(System.Net.HttpStatusCode.BadRequest, response.StatusCode);
-        var json = await response.Content.ReadFromJsonAsync<JsonElement>();
-        Assert.Equal("csrf_invalid", json.GetProperty("error").GetString());
+        AssertFailureRedirect(response, "csrf_invalid");
     }
 
     [Fact]
@@ -352,5 +375,84 @@ public class CallbackEndpointTests
         Assert.Equal(System.Net.HttpStatusCode.OK, registerResponse.StatusCode);
         var json = await registerResponse.Content.ReadFromJsonAsync<JsonElement>();
         Assert.NotEmpty(json.GetProperty("accessToken").GetString()!);
+    }
+
+    // ── Refused sign-ins ──────────────────────────────────────────────────────
+
+    private static async Task<HttpResponseMessage> RefuseAsync(TestWebApp web, EmailVerificationException refusal)
+    {
+        web.Provider.ExchangeException = refusal;
+        var state = GetStateToken(web);
+        return await web.Client.GetAsync(
+            $"/authstack/oauth/callback?code=any&state={Uri.EscapeDataString(state)}",
+            HttpCompletionOption.ResponseHeadersRead);
+    }
+
+    [Fact]
+    public async Task Refused_sign_in_redirects_to_the_frontend_rather_than_answering_a_body()
+    {
+        // The callback is reached by a top-level browser navigation, so a JSON body would render
+        // as raw text on the API origin with no frontend code able to catch it.
+        await using var web = await TestWebApp.CreateAsync();
+
+        var response = await RefuseAsync(web, new EmailVerificationException("test", "email_verified was 'absent'"));
+
+        Assert.Equal(System.Net.HttpStatusCode.Redirect, response.StatusCode);
+        var location = response.Headers.Location!.ToString();
+        Assert.StartsWith("http://localhost:5173/auth/callback?", location);
+        Assert.Contains("error=email_unverified", location);
+        Assert.Contains("provider=test", location);
+    }
+
+    [Fact]
+    public async Task Refused_sign_in_never_puts_the_reason_or_a_message_in_the_url()
+    {
+        await using var web = await TestWebApp.CreateAsync();
+
+        var response = await RefuseAsync(web, new EmailVerificationException(
+            "test", "tid '00000000-0000-0000-0000-000000000000' is not the consumer tenant"));
+
+        var location = response.Headers.Location!.ToString();
+        Assert.DoesNotContain("tid", location);
+        Assert.DoesNotContain("consumer", location);
+        Assert.DoesNotContain("message", location);
+    }
+
+    [Fact]
+    public async Task Refusal_the_person_can_act_on_gets_its_own_code()
+    {
+        // GitHub's case: a user message means the provider named something they can change, which
+        // is the difference between a screen offering a retry and one offering only alternatives.
+        await using var web = await TestWebApp.CreateAsync();
+
+        var response = await RefuseAsync(web, new EmailVerificationException(
+            "test", "no primary verified address", "Please set a verified primary email."));
+
+        var location = response.Headers.Location!.ToString();
+        Assert.Contains("error=email_unverified_action_required", location);
+        Assert.DoesNotContain("Please+set", location);
+        Assert.DoesNotContain("Please%20set", location);
+    }
+
+    [Fact]
+    public async Task Refused_sign_in_creates_no_user()
+    {
+        await using var web = await TestWebApp.CreateAsync();
+
+        await RefuseAsync(web, new EmailVerificationException("test", "email_verified was 'false'"));
+
+        using var scope = web.GetServiceScope();
+        var users = scope.ServiceProvider.GetRequiredService<IAuthStackUserStore>();
+        Assert.Null(await users.GetByEmailAsync(web.Provider.UserInfo.Email));
+    }
+
+    [Fact]
+    public async Task Refused_sign_in_uses_the_hash_callback_route_when_configured()
+    {
+        await using var web = await TestWebApp.CreateAsync(useHashCallback: true);
+
+        var response = await RefuseAsync(web, new EmailVerificationException("test", "email_verified was 'absent'"));
+
+        Assert.Contains("/#/auth/callback?error=email_unverified", response.Headers.Location!.ToString());
     }
 }

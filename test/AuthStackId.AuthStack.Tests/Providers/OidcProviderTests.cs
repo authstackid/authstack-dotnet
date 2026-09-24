@@ -5,6 +5,8 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using AuthStackId.AuthStack.Configuration;
+using AuthStackId.AuthStack.Exceptions;
+using AuthStackId.AuthStack.Models;
 using AuthStackId.AuthStack.Providers.Oidc;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Protocols;
@@ -50,7 +52,9 @@ public class OidcProviderTests
 
     private static string BuildIdToken(
         string issuer, string audience, string email,
-        string? nonce = null, bool? emailVerified = null,
+        // Verified by default: every test that is not about verification needs a token that passes
+        // it. Pass null explicitly to omit the claim.
+        string? nonce = null, bool? emailVerified = true,
         string? name = null, string? givenName = null, string? familyName = null,
         DateTime? expires = null)
     {
@@ -135,22 +139,37 @@ public class OidcProviderTests
     }
 
     [Fact]
-    public async Task ExchangeCodeAsync_EmailVerifiedFalse_Throws()
+    public async Task Refuses_when_email_verified_is_false()
     {
         var provider = CreateProvider(BuildIdToken(TestIssuer, TestAudience, "user@example.com", emailVerified: false));
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+        await Assert.ThrowsAsync<EmailVerificationException>(() =>
+            provider.ExchangeCodeAsync("code", "https://example.com/cb"));
+    }
+
+    /// <summary>
+    /// The fix. An absent claim used to be treated as trust, which let any provider that does not
+    /// send it assert any address at all.
+    /// </summary>
+    [Fact]
+    public async Task Refuses_when_email_verified_is_absent()
+    {
+        var provider = CreateProvider(
+            BuildIdToken(TestIssuer, TestAudience, "user@example.com", emailVerified: null));
+
+        await Assert.ThrowsAsync<EmailVerificationException>(() =>
             provider.ExchangeCodeAsync("code", "https://example.com/cb"));
     }
 
     [Fact]
-    public async Task ExchangeCodeAsync_EmailVerifiedAbsent_Allowed()
+    public async Task Reports_the_verification_basis_and_subject()
     {
         var provider = CreateProvider(BuildIdToken(TestIssuer, TestAudience, "user@example.com"));
 
         var result = await provider.ExchangeCodeAsync("code", "https://example.com/cb");
 
-        Assert.Equal("user@example.com", result.Email);
+        Assert.Equal(EmailVerification.VerifiedClaim, result.VerifiedBy);
+        Assert.Equal("user-123", result.Subject);
     }
 
     [Fact]
@@ -170,6 +189,7 @@ public class OidcProviderTests
         var claims = new List<Claim>
         {
             new("email",              "user@example.com"),
+            new("email_verified",     "true"),
             new("preferred_username", "jdoe"),
             new("sub",                "u1")
         };

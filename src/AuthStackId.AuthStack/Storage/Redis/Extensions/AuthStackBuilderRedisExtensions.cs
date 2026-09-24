@@ -1,0 +1,34 @@
+using AuthStackId.AuthStack.Storage;
+using AuthStackId.AuthStack.Storage.Redis;
+using AuthStackId.AuthStack.Storage.Redis.Stores;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace AuthStackId.AuthStack.Extensions;
+
+public static class AuthStackBuilderRedisExtensions
+{
+    /// <summary>
+    /// Registers Redis as the provider for all ephemeral stores (sessions, states, magic links).
+    /// Future ephemeral store types are automatically covered by this call.
+    /// <para>
+    /// The app must separately register <c>IConnectionMultiplexer</c> in DI before building the
+    /// service provider — typically:
+    /// <code>services.AddSingleton&lt;IConnectionMultiplexer&gt;(ConnectionMultiplexer.Connect(...));</code>
+    /// Requires Redis 6.2+ (<c>GETDEL</c> is used by the magic-link store).
+    /// </para>
+    /// </summary>
+    public static AuthStackBuilder AddEphemeralStoresRedis(
+        this AuthStackBuilder builder,
+        Action<RedisOptions>? configure = null)
+    {
+        if (configure is not null)
+            builder.Services.Configure(configure);
+        else
+            builder.Services.Configure<RedisOptions>(_ => { });
+
+        builder.Services.AddSingleton<IAuthStackSessionStore, RedisSessionStore>();
+        builder.Services.AddSingleton<IAuthStackStateStore, RedisStateStore>();
+        builder.Services.AddSingleton<IAuthStackMagicLinkStore, RedisMagicLinkStore>();
+        return builder;
+    }
+}

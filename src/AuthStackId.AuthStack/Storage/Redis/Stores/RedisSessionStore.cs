@@ -1,0 +1,92 @@
+using System.Text.Json;
+using AuthStackId.AuthStack.Configuration;
+using AuthStackId.AuthStack.Models;
+using Microsoft.Extensions.Options;
+using StackExchange.Redis;
+
+namespace AuthStackId.AuthStack.Storage.Redis.Stores;
+
+internal class RedisSessionStore(
+    IConnectionMultiplexer mux,
+    IOptions<RedisOptions> options,
+    IOptions<AuthStackOptions> authOptions) : IAuthStackSessionStore
+{
+    private readonly IDatabase _db = mux.GetDatabase();
+    private readonly string _prefix = options.Value.KeyPrefix;
+    private readonly TimeSpan _tombstoneTtl = options.Value.RotationTombstoneTtl;
+    private readonly int _sessionIdleMinutes = authOptions.Value.SessionIdleMinutes;
+
+    // Lua CAS: atomically checks isRotated and sets it to true if not already rotated.
+    // Returns 1 if this caller won the race, 0 if already rotated or session not found.
+    private const string RotateScript = @"
+local val = redis.call('GET', KEYS[1])
+if val == false then return 0 end
+local obj = cjson.decode(val)
+if obj.isRotated then return 0 end
+obj.isRotated = true
+obj.expiresAt = ARGV[1]
+redis.call('SET', KEYS[1], cjson.encode(obj), 'EX', ARGV[2])
+return 1";
+
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        PropertyNameCaseInsensitive = true
+    };
+
+    private string SessionKey(string sessionId) => $"{_prefix}session:{sessionId}";
+    private string UserSessionsKey(string userId) => $"{_prefix}user_sessions:{userId}";
+
+    public async Task<AuthStackSession> CreateAsync(string userId, string sessionId, string provider, string loginAt)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var expiresAt = now.AddMinutes(_sessionIdleMinutes);
+        var session = new AuthStackSession
+        {
+            SessionId = sessionId,
+            UserId = userId,
+            Provider = provider,
+            LoginAt = loginAt,
+            ExpiresAt = expiresAt.ToString("O"),
+            CreatedAt = now.ToString("O")
+        };
+        var json = JsonSerializer.Serialize(session, JsonOptions);
+        var ttl = expiresAt - now;
+        await _db.StringSetAsync(SessionKey(sessionId), json, ttl);
+        await _db.SetAddAsync(UserSessionsKey(userId), sessionId);
+        return session;
+    }
+
+    public async Task<AuthStackSession?> GetAsync(string sessionId)
+    {
+        var value = await _db.StringGetAsync(SessionKey(sessionId));
+        if (value.IsNullOrEmpty) return null;
+        var session = JsonSerializer.Deserialize<AuthStackSession>(value!, JsonOptions);
+        if (session is null) return null;
+        // Guard against Redis TTL lag — mirror the in-value expiry check used in other stores.
+        return DateTimeOffset.Parse(session.ExpiresAt) > DateTimeOffset.UtcNow ? session : null;
+    }
+
+    public async Task<bool> MarkRotatedAsync(string sessionId)
+    {
+        var tombstone = DateTimeOffset.UtcNow.Add(_tombstoneTtl);
+        var result = await _db.ScriptEvaluateAsync(
+            RotateScript,
+            new RedisKey[] { SessionKey(sessionId) },
+            new RedisValue[] { tombstone.ToString("O"), (long)_tombstoneTtl.TotalSeconds });
+        return (int)result == 1;
+    }
+
+    public async Task DeleteAllForUserAsync(string userId)
+    {
+        var ids = await _db.SetMembersAsync(UserSessionsKey(userId));
+        var batch = _db.CreateBatch();
+        var tasks = ids.Select(id => batch.KeyDeleteAsync($"{_prefix}session:{id}")).ToList();
+        tasks.Add(batch.KeyDeleteAsync(UserSessionsKey(userId)));
+        batch.Execute();
+        await Task.WhenAll(tasks);
+    }
+
+    public Task DeleteAsync(string sessionId) =>
+        _db.KeyDeleteAsync(SessionKey(sessionId));
+}
