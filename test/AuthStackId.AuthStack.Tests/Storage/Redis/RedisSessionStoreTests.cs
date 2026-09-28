@@ -106,7 +106,7 @@ public class RedisSessionStoreTests
             It.IsAny<string>(), It.IsAny<RedisKey[]>(), It.IsAny<RedisValue[]>(), CommandFlags.None))
             .ReturnsAsync(RedisResult.Create(1L));
 
-        Assert.True(await _sut.MarkRotatedAsync("session-1"));
+        Assert.True(await _sut.MarkRotatedAsync("session-1", "session-2"));
     }
 
     [Fact]
@@ -116,7 +116,22 @@ public class RedisSessionStoreTests
             It.IsAny<string>(), It.IsAny<RedisKey[]>(), It.IsAny<RedisValue[]>(), CommandFlags.None))
             .ReturnsAsync(RedisResult.Create(0L));
 
-        Assert.False(await _sut.MarkRotatedAsync("session-1"));
+        Assert.False(await _sut.MarkRotatedAsync("session-1", "session-2"));
+    }
+
+    [Fact]
+    public async Task MarkRotatedAsync_PassesSuccessorSessionIdToScript()
+    {
+        RedisValue[]? capturedArgs = null;
+        _mockDb.Setup(d => d.ScriptEvaluateAsync(
+            It.IsAny<string>(), It.IsAny<RedisKey[]>(), It.IsAny<RedisValue[]>(), CommandFlags.None))
+            .Callback<string, RedisKey[], RedisValue[], CommandFlags>((_, _, args, _) => capturedArgs = args)
+            .ReturnsAsync(RedisResult.Create(1L));
+
+        await _sut.MarkRotatedAsync("session-1", "session-2");
+
+        Assert.NotNull(capturedArgs);
+        Assert.Equal("session-2", capturedArgs[0].ToString());
     }
 
     [Fact]
@@ -148,5 +163,81 @@ public class RedisSessionStoreTests
         await _sut.DeleteAsync("session-1");
 
         _mockDb.Verify(d => d.KeyDeleteAsync("authstack:session:session-1", CommandFlags.None), Times.Once);
+    }
+
+    [Fact]
+    public async Task GetActiveSessionsAsync_ReturnsLiveSessionsNewestFirst()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var older = new AuthStackSession
+        {
+            SessionId = "s-older", UserId = "user-1", Provider = "google",
+            LoginAt = now.AddMinutes(-5).ToString("O"), ExpiresAt = now.AddDays(1).ToString("O"),
+            CreatedAt = now.ToString("O")
+        };
+        var newer = new AuthStackSession
+        {
+            SessionId = "s-newer", UserId = "user-1", Provider = "google",
+            LoginAt = now.ToString("O"), ExpiresAt = now.AddDays(1).ToString("O"),
+            CreatedAt = now.ToString("O")
+        };
+
+        _mockDb.Setup(d => d.SetMembersAsync("authstack:user_sessions:user-1", CommandFlags.None))
+            .ReturnsAsync([(RedisValue)"s-older", (RedisValue)"s-newer"]);
+        _mockDb.Setup(d => d.StringGetAsync(It.IsAny<RedisKey[]>(), CommandFlags.None))
+            .ReturnsAsync([
+                (RedisValue)JsonSerializer.Serialize(older, JsonOptions),
+                (RedisValue)JsonSerializer.Serialize(newer, JsonOptions),
+            ]);
+
+        var active = await _sut.GetActiveSessionsAsync("user-1");
+
+        Assert.Equal(["s-newer", "s-older"], active.Select(s => s.SessionId));
+    }
+
+    [Fact]
+    public async Task GetActiveSessionsAsync_ExcludesRotatedAndExpired()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var live = new AuthStackSession
+        {
+            SessionId = "s-live", UserId = "user-1", Provider = "google",
+            LoginAt = now.ToString("O"), ExpiresAt = now.AddDays(1).ToString("O"), CreatedAt = now.ToString("O")
+        };
+        var rotated = new AuthStackSession
+        {
+            SessionId = "s-rotated", UserId = "user-1", Provider = "google", IsRotated = true,
+            LoginAt = now.ToString("O"), ExpiresAt = now.AddMinutes(5).ToString("O"), CreatedAt = now.ToString("O")
+        };
+        var expired = new AuthStackSession
+        {
+            SessionId = "s-expired", UserId = "user-1", Provider = "google",
+            LoginAt = now.ToString("O"), ExpiresAt = now.AddMinutes(-1).ToString("O"), CreatedAt = now.ToString("O")
+        };
+
+        _mockDb.Setup(d => d.SetMembersAsync("authstack:user_sessions:user-1", CommandFlags.None))
+            .ReturnsAsync([(RedisValue)"s-live", (RedisValue)"s-rotated", (RedisValue)"s-expired"]);
+        _mockDb.Setup(d => d.StringGetAsync(It.IsAny<RedisKey[]>(), CommandFlags.None))
+            .ReturnsAsync([
+                (RedisValue)JsonSerializer.Serialize(live, JsonOptions),
+                (RedisValue)JsonSerializer.Serialize(rotated, JsonOptions),
+                (RedisValue)JsonSerializer.Serialize(expired, JsonOptions),
+            ]);
+
+        var active = await _sut.GetActiveSessionsAsync("user-1");
+
+        Assert.Equal(["s-live"], active.Select(s => s.SessionId));
+    }
+
+    [Fact]
+    public async Task GetActiveSessionsAsync_NoMembers_ReturnsEmptyWithoutFetching()
+    {
+        _mockDb.Setup(d => d.SetMembersAsync("authstack:user_sessions:user-1", CommandFlags.None))
+            .ReturnsAsync([]);
+
+        var active = await _sut.GetActiveSessionsAsync("user-1");
+
+        Assert.Empty(active);
+        _mockDb.Verify(d => d.StringGetAsync(It.IsAny<RedisKey[]>(), It.IsAny<CommandFlags>()), Times.Never);
     }
 }

@@ -1,0 +1,215 @@
+using System.Net.Http.Json;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using AuthStackId.AuthStack.Tests.TestSupport;
+
+namespace AuthStackId.AuthStack.Tests.Endpoints;
+
+public class AdminEndpointsTests
+{
+    [Fact]
+    public async Task AdminApi_NoToken_ReturnsUnauthorizedWithSignInUrl()
+    {
+        await using var web = await TestWebApp.CreateAsync(admin: a => a.AllowAccess(_ => ValueTask.FromResult(true)));
+
+        var response = await web.Client.GetAsync("/authstack/admin/api/self");
+
+        Assert.Equal(System.Net.HttpStatusCode.Unauthorized, response.StatusCode);
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("sign_in_required", body.GetProperty("status").GetString());
+        Assert.Equal("http://localhost:5173", body.GetProperty("signInUrl").GetString());
+    }
+
+    [Fact]
+    public async Task AdminApi_TokenButAccessCheckFalse_ReturnsForbidden()
+    {
+        await using var web = await TestWebApp.CreateAsync(admin: a => a.AllowAccess(_ => ValueTask.FromResult(false)));
+        web.UseBearerToken(await web.IssueAdminTokenAsync());
+
+        var response = await web.Client.GetAsync("/authstack/admin/api/self");
+
+        Assert.Equal(System.Net.HttpStatusCode.Forbidden, response.StatusCode);
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("forbidden", body.GetProperty("status").GetString());
+    }
+
+    [Fact]
+    public async Task AdminApi_TokenAndAccessCheckTrue_ReturnsOkWithUserInfo()
+    {
+        await using var web = await TestWebApp.CreateAsync(admin: a => a.AllowAccess(_ => ValueTask.FromResult(true)));
+        web.UseBearerToken(await web.IssueAdminTokenAsync());
+
+        var response = await web.Client.GetAsync("/authstack/admin/api/self");
+
+        Assert.Equal(System.Net.HttpStatusCode.OK, response.StatusCode);
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("admin@example.com", body.GetProperty("email").GetString());
+        Assert.Equal("Admin User", body.GetProperty("name").GetString());
+    }
+
+    [Fact]
+    public async Task AdminApi_GarbageBearerToken_ReturnsUnauthorized()
+    {
+        await using var web = await TestWebApp.CreateAsync(admin: a => a.AllowAccess(_ => ValueTask.FromResult(true)));
+        web.UseBearerToken("not-a-jwt");
+
+        var response = await web.Client.GetAsync("/authstack/admin/api/self");
+
+        Assert.Equal(System.Net.HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Admin_NothingMapped_WhenAddAdminNeverCalled()
+    {
+        await using var web = await TestWebApp.CreateAsync(); // no admin: parameter at all
+
+        var response = await web.Client.GetAsync("/authstack/admin");
+
+        Assert.Equal(System.Net.HttpStatusCode.NotFound, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Admin_NothingMapped_WhenAllowAccessNeverCalled()
+    {
+        await using var web = await TestWebApp.CreateAsync(admin: _ => { /* AllowAccess deliberately not called */ });
+
+        var response = await web.Client.GetAsync("/authstack/admin");
+
+        Assert.Equal(System.Net.HttpStatusCode.NotFound, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task AdminPage_ReturnsOkWithHtml()
+    {
+        await using var web = await TestWebApp.CreateAsync(admin: a => a.AllowAccess(_ => ValueTask.FromResult(true)));
+
+        var response = await web.Client.GetAsync("/authstack/admin");
+
+        Assert.Equal(System.Net.HttpStatusCode.OK, response.StatusCode);
+        var html = await response.Content.ReadAsStringAsync();
+        Assert.Contains("<admin-app", html);
+        // The %ADMIN_BASE% placeholder is filled in with this instance's actual prefix.
+        Assert.Contains("<base href=\"/authstack/admin/\">", html);
+        // The %ADMIN_VERSION% placeholder is filled in with this build's InformationalVersion — not
+        // asserted against a literal value, since a git-checked-out build appends a +sha suffix the
+        // SDK derives on its own (see AdminVersion).
+        Assert.DoesNotContain("%ADMIN_VERSION%", html);
+        Assert.DoesNotContain("%ADMIN_VERSION_PLAIN%", html);
+        Assert.Matches("assets/[^\"/]+/admin\\.js", html);
+        // <admin-app> reads its own version attribute to show it in the sidebar footer — the same
+        // string as the asset paths above, but unescaped: it's an HTML attribute, not a URL, and
+        // reusing the URL-escaped form here once turned a git-checkout build's "+sha" into a
+        // literal "%2B" on screen.
+        var versionAttr = Regex.Match(html, "<admin-app version=\"([^\"]+)\">");
+        Assert.True(versionAttr.Success);
+        Assert.DoesNotContain("%", versionAttr.Groups[1].Value);
+
+        // A git-checkout build's "+sha" suffix is shortened to 8 hex chars, not the full 40 —
+        // see AdminEndpoints.ShortenGitSha. Only asserted when a build actually carries one (CI
+        // may build without SourceRevisionId available).
+        var plus = versionAttr.Groups[1].Value.IndexOf('+');
+        if (plus >= 0)
+            Assert.True(versionAttr.Groups[1].Value.Length - plus - 1 <= 8);
+    }
+
+    [Fact]
+    public async Task AdminPage_IsNeverCached()
+    {
+        await using var web = await TestWebApp.CreateAsync(admin: a => a.AllowAccess(_ => ValueTask.FromResult(true)));
+
+        var response = await web.Client.GetAsync("/authstack/admin");
+
+        // A stale cached copy would keep pointing at asset URLs a newer release has already
+        // replaced — see AdminVersion.
+        Assert.Contains("no-store", response.Headers.CacheControl?.ToString() ?? string.Empty);
+    }
+
+    [Fact]
+    public async Task AdminPage_UnknownDeepPath_ReturnsSamePage()
+    {
+        await using var web = await TestWebApp.CreateAsync(admin: a => a.AllowAccess(_ => ValueTask.FromResult(true)));
+
+        var response = await web.Client.GetAsync("/authstack/admin/users/some-id/sessions");
+
+        Assert.Equal(System.Net.HttpStatusCode.OK, response.StatusCode);
+        var html = await response.Content.ReadAsStringAsync();
+        Assert.Contains("<admin-app", html);
+    }
+
+    [Fact]
+    public async Task AdminAssets_JsAndCss_AreServed()
+    {
+        await using var web = await TestWebApp.CreateAsync(admin: a => a.AllowAccess(_ => ValueTask.FromResult(true)));
+
+        var js = await web.Client.GetAsync("/authstack/admin/assets/0.5.6/admin.js");
+        var css = await web.Client.GetAsync("/authstack/admin/assets/0.5.6/admin.css");
+
+        Assert.Equal(System.Net.HttpStatusCode.OK, js.StatusCode);
+        Assert.Equal("text/javascript", js.Content.Headers.ContentType?.MediaType);
+        Assert.True((await js.Content.ReadAsByteArrayAsync()).Length > 0);
+
+        Assert.Equal(System.Net.HttpStatusCode.OK, css.StatusCode);
+        Assert.True((await css.Content.ReadAsByteArrayAsync()).Length > 0);
+    }
+
+    [Fact]
+    public async Task AdminAssets_VersionSegment_IsIgnoredNotMatchedAgainst()
+    {
+        // The version in the URL is a cache-buster, never a lookup key — any two versions must
+        // serve the identical, current content for the same filename.
+        await using var web = await TestWebApp.CreateAsync(admin: a => a.AllowAccess(_ => ValueTask.FromResult(true)));
+
+        var v1 = await web.Client.GetAsync("/authstack/admin/assets/0.5.6/admin.js");
+        var v2 = await web.Client.GetAsync("/authstack/admin/assets/some-other-string/admin.js");
+
+        Assert.Equal(System.Net.HttpStatusCode.OK, v1.StatusCode);
+        Assert.Equal(System.Net.HttpStatusCode.OK, v2.StatusCode);
+        Assert.Equal(await v1.Content.ReadAsByteArrayAsync(), await v2.Content.ReadAsByteArrayAsync());
+    }
+
+    [Fact]
+    public async Task AdminAssets_UnknownFile_ReturnsNotFound()
+    {
+        await using var web = await TestWebApp.CreateAsync(admin: a => a.AllowAccess(_ => ValueTask.FromResult(true)));
+
+        var response = await web.Client.GetAsync("/authstack/admin/assets/0.5.6/does-not-exist.js");
+
+        Assert.Equal(System.Net.HttpStatusCode.NotFound, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task AdminAssets_AreCacheableForAYear()
+    {
+        await using var web = await TestWebApp.CreateAsync(admin: a => a.AllowAccess(_ => ValueTask.FromResult(true)));
+
+        var response = await web.Client.GetAsync("/authstack/admin/assets/0.5.6/admin.js");
+
+        var cacheControl = response.Headers.CacheControl?.ToString() ?? string.Empty;
+        Assert.Contains("max-age=31536000", cacheControl);
+        Assert.Contains("immutable", cacheControl);
+    }
+
+    [Fact]
+    public async Task AdminPage_HasSecurityHeaders()
+    {
+        await using var web = await TestWebApp.CreateAsync(admin: a => a.AllowAccess(_ => ValueTask.FromResult(true)));
+
+        var response = await web.Client.GetAsync("/authstack/admin");
+
+        Assert.Equal("default-src 'self'; frame-ancestors 'none'", response.Headers.GetValues("Content-Security-Policy").Single());
+        Assert.Equal("nosniff", response.Headers.GetValues("X-Content-Type-Options").Single());
+        Assert.Equal("no-referrer", response.Headers.GetValues("Referrer-Policy").Single());
+    }
+
+    [Fact]
+    public async Task AdminApi_HasSecurityHeadersAndNoStore()
+    {
+        await using var web = await TestWebApp.CreateAsync(admin: a => a.AllowAccess(_ => ValueTask.FromResult(true)));
+        web.UseBearerToken(await web.IssueAdminTokenAsync());
+
+        var response = await web.Client.GetAsync("/authstack/admin/api/self");
+
+        Assert.Equal("default-src 'self'; frame-ancestors 'none'", response.Headers.GetValues("Content-Security-Policy").Single());
+        Assert.Contains("no-store", response.Headers.CacheControl?.ToString() ?? string.Empty);
+    }
+}

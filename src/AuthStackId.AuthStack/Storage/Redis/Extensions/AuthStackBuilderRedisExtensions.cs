@@ -27,6 +27,7 @@ public static class AuthStackBuilderRedisExtensions
             builder.Services.Configure<RedisOptions>(_ => { });
 
         builder.Services.AddSingleton<IAuthStackSessionStore, RedisSessionStore>();
+        builder.Services.AddSingleton<IAuthStackSessionQuery, RedisSessionStore>();
         builder.Services.AddSingleton<IAuthStackStateStore, RedisStateStore>();
         builder.Services.AddSingleton<IAuthStackMagicLinkStore, RedisMagicLinkStore>();
         return builder;

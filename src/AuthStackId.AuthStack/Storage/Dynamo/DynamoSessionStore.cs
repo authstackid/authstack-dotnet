@@ -6,7 +6,7 @@ using Microsoft.Extensions.Options;
 
 namespace AuthStackId.AuthStack.Storage.Dynamo;
 
-internal class DynamoSessionStore(DynamoAuthDb db, IOptions<AuthStackOptions> options) : IAuthStackSessionStore
+internal class DynamoSessionStore(DynamoAuthDb db, IOptions<AuthStackOptions> options) : IAuthStackSessionStore, IAuthStackSessionQuery
 {
     private readonly int _sessionIdleMinutes = options.Value.SessionIdleMinutes;
 
@@ -32,14 +32,17 @@ internal class DynamoSessionStore(DynamoAuthDb db, IOptions<AuthStackOptions> op
         return entity is null ? null : ToModel(entity);
     }
 
-    public async Task<bool> MarkRotatedAsync(string sessionId)
+    public async Task<bool> MarkRotatedAsync(string sessionId, string successorSessionId)
     {
         // Conditional UpdateItem: succeeds only if the session exists and has not already been rotated.
         // Two concurrent /refresh calls race here — one wins the condition (returns true) and owns
-        // the rotation; the other catches ConditionalCheckFailedException (returns false → 401).
-        // This prevents the double-session creation race described in RFC 6819 §5.2.2.3.
+        // the rotation; the other catches ConditionalCheckFailedException (returns false), re-reads the
+        // tombstone this call just wrote, and forwards to successorSessionId within the grace window
+        // instead of a bare 401. This prevents the double-session creation race described in RFC 6819
+        // §5.2.2.3 while still letting a legitimate race converge on one live session.
         try
         {
+            var rotatedAt = DateTimeOffset.UtcNow;
             await db.RawClient.UpdateItemAsync(new UpdateItemRequest
             {
                 TableName = $"{db.TablePrefix}authstack-sessions",
@@ -47,7 +50,7 @@ internal class DynamoSessionStore(DynamoAuthDb db, IOptions<AuthStackOptions> op
                 {
                     ["sessionId"] = new AttributeValue { S = sessionId }
                 },
-                UpdateExpression = "SET isRotated = :t, expiresAt = :exp, #ttl = :ttl",
+                UpdateExpression = "SET isRotated = :t, successorSessionId = :succ, rotatedAt = :rot, expiresAt = :exp, #ttl = :ttl",
                 // Allow both: explicitly-false isRotated and absent isRotated (newly created sessions)
                 // attribute_not_exists(isRotated): unrotated sessions have no isRotated attribute.
                 // Avoids any type comparison, so SDK bool serialization changes can't break this.
@@ -60,8 +63,10 @@ internal class DynamoSessionStore(DynamoAuthDb db, IOptions<AuthStackOptions> op
                 ExpressionAttributeValues = new Dictionary<string, AttributeValue>
                 {
                     [":t"] = new AttributeValue { BOOL = true },
-                    [":exp"] = new AttributeValue { S = DateTimeOffset.UtcNow.AddMinutes(5).ToString("O") },
-                    [":ttl"] = new AttributeValue { N = DateTimeOffset.UtcNow.AddMinutes(5).ToUnixTimeSeconds().ToString() }
+                    [":succ"] = new AttributeValue { S = successorSessionId },
+                    [":rot"] = new AttributeValue { S = rotatedAt.ToString("O") },
+                    [":exp"] = new AttributeValue { S = rotatedAt.AddMinutes(5).ToString("O") },
+                    [":ttl"] = new AttributeValue { N = rotatedAt.AddMinutes(5).ToUnixTimeSeconds().ToString() }
                 }
             });
             return true;
@@ -83,6 +88,18 @@ internal class DynamoSessionStore(DynamoAuthDb db, IOptions<AuthStackOptions> op
     public Task DeleteAsync(string sessionId) =>
         db.DeleteAsync<SessionEntity>(sessionId);
 
+    public async Task<IReadOnlyList<AuthStackSession>> GetActiveSessionsAsync(string userId)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var sessions = await db.QueryIndexAsync<SessionEntity>("userId-index", "userId", userId);
+        return sessions
+            .Where(e => e.IsRotated != true
+                && DateTimeOffset.TryParse(e.ExpiresAt, out var expiresAt) && expiresAt > now)
+            .Select(ToModel)
+            .OrderByDescending(s => s.LoginAt, StringComparer.Ordinal)
+            .ToList();
+    }
+
     private static AuthStackSession ToModel(SessionEntity e) => new()
     {
         SessionId = e.SessionId,
@@ -92,6 +109,8 @@ internal class DynamoSessionStore(DynamoAuthDb db, IOptions<AuthStackOptions> op
         ExpiresAt = e.ExpiresAt,
         CreatedAt = e.CreatedAt,
         IsRotated = e.IsRotated ?? false,
+        SuccessorSessionId = e.SuccessorSessionId,
+        RotatedAt = e.RotatedAt,
     };
 
     private static SessionEntity ToEntity(AuthStackSession s, DateTimeOffset expiresAt) => new()
@@ -103,6 +122,8 @@ internal class DynamoSessionStore(DynamoAuthDb db, IOptions<AuthStackOptions> op
         ExpiresAt = s.ExpiresAt,
         CreatedAt = s.CreatedAt,
         IsRotated = s.IsRotated ? true : null,
+        SuccessorSessionId = s.SuccessorSessionId,
+        RotatedAt = s.RotatedAt,
         Ttl = expiresAt.ToUnixTimeSeconds(),
     };
 }

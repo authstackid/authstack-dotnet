@@ -46,4 +46,8 @@ public static class AuthStackErrorCodes
     /// <summary>The same refusal, where the provider named something the person can change on
     /// their own account.</summary>
     public const string EmailUnverifiedActionRequired = "email_unverified_action_required";
+
+    /// <summary>The account exists and the identity is proven, but an admin has locked it. Refused
+    /// at every sign-in path — see AuthStack-admin.md, "The lock".</summary>
+    public const string UserLocked = "user_locked";
 }

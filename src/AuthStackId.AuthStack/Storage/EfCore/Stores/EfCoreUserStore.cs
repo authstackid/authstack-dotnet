@@ -4,7 +4,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace AuthStackId.AuthStack.Storage.EfCore.Stores;
 
-internal class EfCoreUserStore(IDbContextFactory<AuthStackDbContext> factory) : IAuthStackUserStore
+internal class EfCoreUserStore(IDbContextFactory<AuthStackDbContext> factory) : IAuthStackUserStore, IAuthStackUserQuery
 {
     public async Task<AuthStackUser?> GetAsync(string userId)
     {
@@ -35,6 +35,9 @@ internal class EfCoreUserStore(IDbContextFactory<AuthStackDbContext> factory) : 
                 Name = user.Name,
                 CreatedAt = user.CreatedAt,
                 LastLoginAt = user.LastLoginAt,
+                LockedAt = user.LockedAt,
+                LockedBy = user.LockedBy,
+                LockReason = user.LockReason,
                 Identities = ProviderIdentitiesText.ToText(user.Identities)
             });
         }
@@ -43,6 +46,9 @@ internal class EfCoreUserStore(IDbContextFactory<AuthStackDbContext> factory) : 
             existing.Email = normalized;
             existing.Name = user.Name;
             existing.LastLoginAt = user.LastLoginAt;
+            existing.LockedAt = user.LockedAt;
+            existing.LockedBy = user.LockedBy;
+            existing.LockReason = user.LockReason;
             existing.Identities = ProviderIdentitiesText.ToText(user.Identities);
         }
         await ctx.SaveChangesAsync();
@@ -100,6 +106,30 @@ internal class EfCoreUserStore(IDbContextFactory<AuthStackDbContext> factory) : 
                msg.Contains("constraint failed", StringComparison.OrdinalIgnoreCase);
     }
 
+    public async Task<UserPage> ListNewestFirstAsync(string? cursor, int pageSize = 25)
+    {
+        await using var ctx = factory.CreateDbContext();
+        // Keyset, not offset: comparing CreatedAt against the previous page's last row instead of
+        // skipping a row count keeps a page stable while other users are being created.
+        var query = cursor is null
+            ? ctx.Users.AsQueryable()
+            : ctx.Users.Where(u => u.CreatedAt.CompareTo(cursor) < 0);
+
+        var rows = await query
+            .OrderByDescending(u => u.CreatedAt)
+            .Take(pageSize + 1)
+            .ToListAsync();
+
+        var hasMore = rows.Count > pageSize;
+        var page = rows.Take(pageSize).ToList();
+        var nextCursor = hasMore ? page[^1].CreatedAt : null;
+        return new UserPage(page.Select(ToModel).ToList(), nextCursor);
+    }
+
+    public Task<AuthStackUser?> FindByEmailAsync(string email) => GetByEmailAsync(email);
+
+    public Task<AuthStackUser?> FindByIdAsync(string userId) => GetAsync(userId);
+
     private static AuthStackUser ToModel(UserRow row) => new()
     {
         UserId = row.UserId,
@@ -107,6 +137,9 @@ internal class EfCoreUserStore(IDbContextFactory<AuthStackDbContext> factory) : 
         Name = row.Name,
         CreatedAt = row.CreatedAt,
         LastLoginAt = row.LastLoginAt,
+        LockedAt = row.LockedAt,
+        LockedBy = row.LockedBy,
+        LockReason = row.LockReason,
         Identities = ProviderIdentitiesText.FromText(row.Identities)
     };
 }

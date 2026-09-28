@@ -6,7 +6,7 @@ using AuthStackId.AuthStack.Storage.Dynamo.Entities;
 
 namespace AuthStackId.AuthStack.Storage.Dynamo;
 
-internal class DynamoUserStore(DynamoAuthDb db) : IAuthStackUserStore
+internal class DynamoUserStore(DynamoAuthDb db) : IAuthStackUserStore, IAuthStackUserQuery, IAuthStackUserReindex
 {
     public async Task<AuthStackUser?> GetAsync(string userId)
     {
@@ -86,16 +86,74 @@ internal class DynamoUserStore(DynamoAuthDb db) : IAuthStackUserStore
             ["email"] = new AttributeValue { S = u.Email.ToLowerInvariant() },
             ["name"] = new AttributeValue { S = u.Name },
             ["createdAt"] = new AttributeValue { S = u.CreatedAt },
-            ["lastLoginAt"] = new AttributeValue { S = u.LastLoginAt }
+            ["lastLoginAt"] = new AttributeValue { S = u.LastLoginAt },
+            // Hash key of created-index — every save writes it, so anyone who signs in is indexed.
+            ["kind"] = new AttributeValue { S = "user" }
         };
 
         // Omitted rather than written empty: DynamoDB rejects a null S, and an absent attribute is
-        // already how "no provider identity recorded" reads back.
+        // already how "no provider identity recorded" / "not locked" reads back.
         var identities = ProviderIdentitiesText.ToText(u.Identities);
         if (identities is not null)
             item["identities"] = new AttributeValue { S = identities };
 
+        if (u.LockedAt is not null)
+            item["lockedAt"] = new AttributeValue { S = u.LockedAt };
+        if (u.LockedBy is not null)
+            item["lockedBy"] = new AttributeValue { S = u.LockedBy };
+        if (u.LockReason is not null)
+            item["lockReason"] = new AttributeValue { S = u.LockReason };
+
         return item;
+    }
+
+    public async Task<UserPage> ListNewestFirstAsync(string? cursor, int pageSize = 25)
+    {
+        var (items, nextCursor) = await db.QueryPageDescendingAsync<UserEntity>(
+            "created-index", "kind", "user", pageSize, cursor);
+        return new UserPage(items.Select(ToModel).ToList(), nextCursor);
+    }
+
+    public Task<AuthStackUser?> FindByEmailAsync(string email) => GetByEmailAsync(email);
+
+    public Task<AuthStackUser?> FindByIdAsync(string userId) => GetAsync(userId);
+
+    /// <summary>Scans the whole table — the created-index GSI itself cannot find these rows, since
+    /// its hash key is the very attribute missing from them. Used once, from the admin dashboard's
+    /// setup job, never on a request path.</summary>
+    public async Task<int> ReindexMissingAsync(CancellationToken ct = default)
+    {
+        var usersTable = db.TablePrefix + "authstack-users";
+        var fixedCount = 0;
+        Dictionary<string, AttributeValue>? lastKey = null;
+
+        do
+        {
+            var scan = await db.RawClient.ScanAsync(new ScanRequest
+            {
+                TableName = usersTable,
+                FilterExpression = "attribute_not_exists(kind) AND attribute_not_exists(ownerId)",
+                ExclusiveStartKey = lastKey,
+            }, ct);
+
+            foreach (var item in scan.Items)
+            {
+                await db.RawClient.UpdateItemAsync(new UpdateItemRequest
+                {
+                    TableName = usersTable,
+                    Key = new Dictionary<string, AttributeValue> { ["userId"] = item["userId"] },
+                    UpdateExpression = "SET #kind = :kind",
+                    ConditionExpression = "attribute_not_exists(#kind)",
+                    ExpressionAttributeNames = new Dictionary<string, string> { ["#kind"] = "kind" },
+                    ExpressionAttributeValues = new Dictionary<string, AttributeValue> { [":kind"] = new() { S = "user" } },
+                }, ct);
+                fixedCount++;
+            }
+
+            lastKey = scan.LastEvaluatedKey?.Count > 0 ? scan.LastEvaluatedKey : null;
+        } while (lastKey is not null);
+
+        return fixedCount;
     }
 
     private static AuthStackUser ToModel(UserEntity e) => new()
@@ -105,6 +163,9 @@ internal class DynamoUserStore(DynamoAuthDb db) : IAuthStackUserStore
         Name = e.Name,
         CreatedAt = e.CreatedAt,
         LastLoginAt = e.LastLoginAt,
+        LockedAt = e.LockedAt,
+        LockedBy = e.LockedBy,
+        LockReason = e.LockReason,
         Identities = ProviderIdentitiesText.FromText(e.Identities)
     };
 
@@ -115,6 +176,9 @@ internal class DynamoUserStore(DynamoAuthDb db) : IAuthStackUserStore
         Name = u.Name,
         CreatedAt = u.CreatedAt,
         LastLoginAt = u.LastLoginAt,
+        LockedAt = u.LockedAt,
+        LockedBy = u.LockedBy,
+        LockReason = u.LockReason,
         Identities = ProviderIdentitiesText.ToText(u.Identities)
     };
 }

@@ -1,0 +1,1175 @@
+var AuthStackAdmin = (function (exports) {
+    'use strict';
+
+    /******************************************************************************
+    Copyright (c) Microsoft Corporation.
+
+    Permission to use, copy, modify, and/or distribute this software for any
+    purpose with or without fee is hereby granted.
+
+    THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH
+    REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY
+    AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT,
+    INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM
+    LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR
+    OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
+    PERFORMANCE OF THIS SOFTWARE.
+    ***************************************************************************** */
+    /* global Reflect, Promise, SuppressedError, Symbol, Iterator */
+
+
+    function __decorate(decorators, target, key, desc) {
+        var c = arguments.length, r = c < 3 ? target : desc === null ? desc = Object.getOwnPropertyDescriptor(target, key) : desc, d;
+        if (typeof Reflect === "object" && typeof Reflect.decorate === "function") r = Reflect.decorate(decorators, target, key, desc);
+        else for (var i = decorators.length - 1; i >= 0; i--) if (d = decorators[i]) r = (c < 3 ? d(r) : c > 3 ? d(target, key, r) : d(target, key)) || r;
+        return c > 3 && r && Object.defineProperty(target, key, r), r;
+    }
+
+    function __classPrivateFieldGet(receiver, state, kind, f) {
+        if (kind === "a" && !f) throw new TypeError("Private accessor was defined without a getter");
+        if (typeof state === "function" ? receiver !== state || !f : !state.has(receiver)) throw new TypeError("Cannot read private member from an object whose class did not declare it");
+        return kind === "m" ? f : kind === "a" ? f.call(receiver) : f ? f.value : state.get(receiver);
+    }
+
+    function __classPrivateFieldSet(receiver, state, value, kind, f) {
+        if (kind === "m") throw new TypeError("Private method is not writable");
+        if (kind === "a" && !f) throw new TypeError("Private accessor was defined without a setter");
+        if (typeof state === "function" ? receiver !== state || !f : !state.has(receiver)) throw new TypeError("Cannot write private member to an object whose class did not declare it");
+        return (kind === "a" ? f.call(receiver, value) : f ? f.value = value : state.set(receiver, value)), value;
+    }
+
+    typeof SuppressedError === "function" ? SuppressedError : function (error, suppressed, message) {
+        var e = new Error(message);
+        return e.name = "SuppressedError", e.error = error, e.suppressed = suppressed, e;
+    };
+
+    /**
+     * @license
+     * Copyright 2019 Google LLC
+     * SPDX-License-Identifier: BSD-3-Clause
+     */
+    const t$3=globalThis,e$4=t$3.ShadowRoot&&(void 0===t$3.ShadyCSS||t$3.ShadyCSS.nativeShadow)&&"adoptedStyleSheets"in Document.prototype&&"replace"in CSSStyleSheet.prototype,s$2=Symbol(),o$4=new WeakMap;let n$3 = class n{constructor(t,e,o){if(this._$cssResult$=true,o!==s$2)throw Error("CSSResult is not constructable. Use `unsafeCSS` or `css` instead.");this.cssText=t,this.t=e;}get styleSheet(){let t=this.o;const s=this.t;if(e$4&&void 0===t){const e=void 0!==s&&1===s.length;e&&(t=o$4.get(s)),void 0===t&&((this.o=t=new CSSStyleSheet).replaceSync(this.cssText),e&&o$4.set(s,t));}return t}toString(){return this.cssText}};const r$4=t=>new n$3("string"==typeof t?t:t+"",void 0,s$2),S$1=(s,o)=>{if(e$4)s.adoptedStyleSheets=o.map(t=>t instanceof CSSStyleSheet?t:t.styleSheet);else for(const e of o){const o=document.createElement("style"),n=t$3.litNonce;void 0!==n&&o.setAttribute("nonce",n),o.textContent=e.cssText,s.appendChild(o);}},c$2=e$4?t=>t:t=>t instanceof CSSStyleSheet?(t=>{let e="";for(const s of t.cssRules)e+=s.cssText;return r$4(e)})(t):t;
+
+    /**
+     * @license
+     * Copyright 2017 Google LLC
+     * SPDX-License-Identifier: BSD-3-Clause
+     */const{is:i$3,defineProperty:e$3,getOwnPropertyDescriptor:h$1,getOwnPropertyNames:r$3,getOwnPropertySymbols:o$3,getPrototypeOf:n$2}=Object,a$1=globalThis,c$1=a$1.trustedTypes,l$1=c$1?c$1.emptyScript:"",p$1=a$1.reactiveElementPolyfillSupport,d$1=(t,s)=>t,u$1={toAttribute(t,s){switch(s){case Boolean:t=t?l$1:null;break;case Object:case Array:t=null==t?t:JSON.stringify(t);}return t},fromAttribute(t,s){let i=t;switch(s){case Boolean:i=null!==t;break;case Number:i=null===t?null:Number(t);break;case Object:case Array:try{i=JSON.parse(t);}catch(t){i=null;}}return i}},f$1=(t,s)=>!i$3(t,s),b$1={attribute:true,type:String,converter:u$1,reflect:false,useDefault:false,hasChanged:f$1};Symbol.metadata??=Symbol("metadata"),a$1.litPropertyMetadata??=new WeakMap;let y$1 = class y extends HTMLElement{static addInitializer(t){this._$Ei(),(this.l??=[]).push(t);}static get observedAttributes(){return this.finalize(),this._$Eh&&[...this._$Eh.keys()]}static createProperty(t,s=b$1){if(s.state&&(s.attribute=false),this._$Ei(),this.prototype.hasOwnProperty(t)&&((s=Object.create(s)).wrapped=true),this.elementProperties.set(t,s),!s.noAccessor){const i=Symbol(),h=this.getPropertyDescriptor(t,i,s);void 0!==h&&e$3(this.prototype,t,h);}}static getPropertyDescriptor(t,s,i){const{get:e,set:r}=h$1(this.prototype,t)??{get(){return this[s]},set(t){this[s]=t;}};return {get:e,set(s){const h=e?.call(this);r?.call(this,s),this.requestUpdate(t,h,i);},configurable:true,enumerable:true}}static getPropertyOptions(t){return this.elementProperties.get(t)??b$1}static _$Ei(){if(this.hasOwnProperty(d$1("elementProperties")))return;const t=n$2(this);t.finalize(),void 0!==t.l&&(this.l=[...t.l]),this.elementProperties=new Map(t.elementProperties);}static finalize(){if(this.hasOwnProperty(d$1("finalized")))return;if(this.finalized=true,this._$Ei(),this.hasOwnProperty(d$1("properties"))){const t=this.properties,s=[...r$3(t),...o$3(t)];for(const i of s)this.createProperty(i,t[i]);}const t=this[Symbol.metadata];if(null!==t){const s=litPropertyMetadata.get(t);if(void 0!==s)for(const[t,i]of s)this.elementProperties.set(t,i);}this._$Eh=new Map;for(const[t,s]of this.elementProperties){const i=this._$Eu(t,s);void 0!==i&&this._$Eh.set(i,t);}this.elementStyles=this.finalizeStyles(this.styles);}static finalizeStyles(s){const i=[];if(Array.isArray(s)){const e=new Set(s.flat(1/0).reverse());for(const s of e)i.unshift(c$2(s));}else void 0!==s&&i.push(c$2(s));return i}static _$Eu(t,s){const i=s.attribute;return  false===i?void 0:"string"==typeof i?i:"string"==typeof t?t.toLowerCase():void 0}constructor(){super(),this._$Ep=void 0,this.isUpdatePending=false,this.hasUpdated=false,this._$Em=null,this._$Ev();}_$Ev(){this._$ES=new Promise(t=>this.enableUpdating=t),this._$AL=new Map,this._$E_(),this.requestUpdate(),this.constructor.l?.forEach(t=>t(this));}addController(t){(this._$EO??=new Set).add(t),void 0!==this.renderRoot&&this.isConnected&&t.hostConnected?.();}removeController(t){this._$EO?.delete(t);}_$E_(){const t=new Map,s=this.constructor.elementProperties;for(const i of s.keys())this.hasOwnProperty(i)&&(t.set(i,this[i]),delete this[i]);t.size>0&&(this._$Ep=t);}createRenderRoot(){const t=this.shadowRoot??this.attachShadow(this.constructor.shadowRootOptions);return S$1(t,this.constructor.elementStyles),t}connectedCallback(){this.renderRoot??=this.createRenderRoot(),this.enableUpdating(true),this._$EO?.forEach(t=>t.hostConnected?.());}enableUpdating(t){}disconnectedCallback(){this._$EO?.forEach(t=>t.hostDisconnected?.());}attributeChangedCallback(t,s,i){this._$AK(t,i);}_$ET(t,s){const i=this.constructor.elementProperties.get(t),e=this.constructor._$Eu(t,i);if(void 0!==e&&true===i.reflect){const h=(void 0!==i.converter?.toAttribute?i.converter:u$1).toAttribute(s,i.type);this._$Em=t,null==h?this.removeAttribute(e):this.setAttribute(e,h),this._$Em=null;}}_$AK(t,s){const i=this.constructor,e=i._$Eh.get(t);if(void 0!==e&&this._$Em!==e){const t=i.getPropertyOptions(e),h="function"==typeof t.converter?{fromAttribute:t.converter}:void 0!==t.converter?.fromAttribute?t.converter:u$1;this._$Em=e;const r=h.fromAttribute(s,t.type);this[e]=r??this._$Ej?.get(e)??r,this._$Em=null;}}requestUpdate(t,s,i,e=false,h){if(void 0!==t){const r=this.constructor;if(false===e&&(h=this[t]),i??=r.getPropertyOptions(t),!((i.hasChanged??f$1)(h,s)||i.useDefault&&i.reflect&&h===this._$Ej?.get(t)&&!this.hasAttribute(r._$Eu(t,i))))return;this.C(t,s,i);} false===this.isUpdatePending&&(this._$ES=this._$EP());}C(t,s,{useDefault:i,reflect:e,wrapped:h},r){i&&!(this._$Ej??=new Map).has(t)&&(this._$Ej.set(t,r??s??this[t]),true!==h||void 0!==r)||(this._$AL.has(t)||(this.hasUpdated||i||(s=void 0),this._$AL.set(t,s)),true===e&&this._$Em!==t&&(this._$Eq??=new Set).add(t));}async _$EP(){this.isUpdatePending=true;try{await this._$ES;}catch(t){Promise.reject(t);}const t=this.scheduleUpdate();return null!=t&&await t,!this.isUpdatePending}scheduleUpdate(){return this.performUpdate()}performUpdate(){if(!this.isUpdatePending)return;if(!this.hasUpdated){if(this.renderRoot??=this.createRenderRoot(),this._$Ep){for(const[t,s]of this._$Ep)this[t]=s;this._$Ep=void 0;}const t=this.constructor.elementProperties;if(t.size>0)for(const[s,i]of t){const{wrapped:t}=i,e=this[s];true!==t||this._$AL.has(s)||void 0===e||this.C(s,void 0,i,e);}}let t=false;const s=this._$AL;try{t=this.shouldUpdate(s),t?(this.willUpdate(s),this._$EO?.forEach(t=>t.hostUpdate?.()),this.update(s)):this._$EM();}catch(s){throw t=false,this._$EM(),s}t&&this._$AE(s);}willUpdate(t){}_$AE(t){this._$EO?.forEach(t=>t.hostUpdated?.()),this.hasUpdated||(this.hasUpdated=true,this.firstUpdated(t)),this.updated(t);}_$EM(){this._$AL=new Map,this.isUpdatePending=false;}get updateComplete(){return this.getUpdateComplete()}getUpdateComplete(){return this._$ES}shouldUpdate(t){return  true}update(t){this._$Eq&&=this._$Eq.forEach(t=>this._$ET(t,this[t])),this._$EM();}updated(t){}firstUpdated(t){}};y$1.elementStyles=[],y$1.shadowRootOptions={mode:"open"},y$1[d$1("elementProperties")]=new Map,y$1[d$1("finalized")]=new Map,p$1?.({ReactiveElement:y$1}),(a$1.reactiveElementVersions??=[]).push("2.1.2");
+
+    /**
+     * @license
+     * Copyright 2017 Google LLC
+     * SPDX-License-Identifier: BSD-3-Clause
+     */
+    const t$2=globalThis,i$2=t=>t,s$1=t$2.trustedTypes,e$2=s$1?s$1.createPolicy("lit-html",{createHTML:t=>t}):void 0,h="$lit$",o$2=`lit$${Math.random().toFixed(9).slice(2)}$`,n$1="?"+o$2,r$2=`<${n$1}>`,l=document,c=()=>l.createComment(""),a=t=>null===t||"object"!=typeof t&&"function"!=typeof t,u=Array.isArray,d=t=>u(t)||"function"==typeof t?.[Symbol.iterator],f="[ \t\n\f\r]",v=/<(?:(!--|\/[^a-zA-Z])|(\/?[a-zA-Z][^>\s]*)|(\/?$))/g,_=/-->/g,m=/>/g,p=RegExp(`>|${f}(?:([^\\s"'>=/]+)(${f}*=${f}*(?:[^ \t\n\f\r"'\`<>=]|("|')|))|$)`,"g"),g=/'/g,$=/"/g,y=/^(?:script|style|textarea|title)$/i,x=t=>(i,...s)=>({_$litType$:t,strings:i,values:s}),b=x(1),E=Symbol.for("lit-noChange"),A=Symbol.for("lit-nothing"),C=new WeakMap,P=l.createTreeWalker(l,129);function V(t,i){if(!u(t)||!t.hasOwnProperty("raw"))throw Error("invalid template strings array");return void 0!==e$2?e$2.createHTML(i):i}const N=(t,i)=>{const s=t.length-1,e=[];let n,l=2===i?"<svg>":3===i?"<math>":"",c=v;for(let i=0;i<s;i++){const s=t[i];let a,u,d=-1,f=0;for(;f<s.length&&(c.lastIndex=f,u=c.exec(s),null!==u);)f=c.lastIndex,c===v?"!--"===u[1]?c=_:void 0!==u[1]?c=m:void 0!==u[2]?(y.test(u[2])&&(n=RegExp("</"+u[2],"g")),c=p):void 0!==u[3]&&(c=p):c===p?">"===u[0]?(c=n??v,d=-1):void 0===u[1]?d=-2:(d=c.lastIndex-u[2].length,a=u[1],c=void 0===u[3]?p:'"'===u[3]?$:g):c===$||c===g?c=p:c===_||c===m?c=v:(c=p,n=void 0);const x=c===p&&t[i+1].startsWith("/>")?" ":"";l+=c===v?s+r$2:d>=0?(e.push(a),s.slice(0,d)+h+s.slice(d)+o$2+x):s+o$2+(-2===d?i:x);}return [V(t,l+(t[s]||"<?>")+(2===i?"</svg>":3===i?"</math>":"")),e]};class S{constructor({strings:t,_$litType$:i},e){let r;this.parts=[];let l=0,a=0;const u=t.length-1,d=this.parts,[f,v]=N(t,i);if(this.el=S.createElement(f,e),P.currentNode=this.el.content,2===i||3===i){const t=this.el.content.firstChild;t.replaceWith(...t.childNodes);}for(;null!==(r=P.nextNode())&&d.length<u;){if(1===r.nodeType){if(r.hasAttributes())for(const t of r.getAttributeNames())if(t.endsWith(h)){const i=v[a++],s=r.getAttribute(t).split(o$2),e=/([.?@])?(.*)/.exec(i);d.push({type:1,index:l,name:e[2],strings:s,ctor:"."===e[1]?I:"?"===e[1]?L:"@"===e[1]?z:H}),r.removeAttribute(t);}else t.startsWith(o$2)&&(d.push({type:6,index:l}),r.removeAttribute(t));if(y.test(r.tagName)){const t=r.textContent.split(o$2),i=t.length-1;if(i>0){r.textContent=s$1?s$1.emptyScript:"";for(let s=0;s<i;s++)r.append(t[s],c()),P.nextNode(),d.push({type:2,index:++l});r.append(t[i],c());}}}else if(8===r.nodeType)if(r.data===n$1)d.push({type:2,index:l});else {let t=-1;for(;-1!==(t=r.data.indexOf(o$2,t+1));)d.push({type:7,index:l}),t+=o$2.length-1;}l++;}}static createElement(t,i){const s=l.createElement("template");return s.innerHTML=t,s}}function M(t,i,s=t,e){if(i===E)return i;let h=void 0!==e?s._$Co?.[e]:s._$Cl;const o=a(i)?void 0:i._$litDirective$;return h?.constructor!==o&&(h?._$AO?.(false),void 0===o?h=void 0:(h=new o(t),h._$AT(t,s,e)),void 0!==e?(s._$Co??=[])[e]=h:s._$Cl=h),void 0!==h&&(i=M(t,h._$AS(t,i.values),h,e)),i}class R{constructor(t,i){this._$AV=[],this._$AN=void 0,this._$AD=t,this._$AM=i;}get parentNode(){return this._$AM.parentNode}get _$AU(){return this._$AM._$AU}u(t){const{el:{content:i},parts:s}=this._$AD,e=(t?.creationScope??l).importNode(i,true);P.currentNode=e;let h=P.nextNode(),o=0,n=0,r=s[0];for(;void 0!==r;){if(o===r.index){let i;2===r.type?i=new k(h,h.nextSibling,this,t):1===r.type?i=new r.ctor(h,r.name,r.strings,this,t):6===r.type&&(i=new Z(h,this,t)),this._$AV.push(i),r=s[++n];}o!==r?.index&&(h=P.nextNode(),o++);}return P.currentNode=l,e}p(t){let i=0;for(const s of this._$AV) void 0!==s&&(void 0!==s.strings?(s._$AI(t,s,i),i+=s.strings.length-2):s._$AI(t[i])),i++;}}class k{get _$AU(){return this._$AM?._$AU??this._$Cv}constructor(t,i,s,e){this.type=2,this._$AH=A,this._$AN=void 0,this._$AA=t,this._$AB=i,this._$AM=s,this.options=e,this._$Cv=e?.isConnected??true;}get parentNode(){let t=this._$AA.parentNode;const i=this._$AM;return void 0!==i&&11===t?.nodeType&&(t=i.parentNode),t}get startNode(){return this._$AA}get endNode(){return this._$AB}_$AI(t,i=this){t=M(this,t,i),a(t)?t===A||null==t||""===t?(this._$AH!==A&&this._$AR(),this._$AH=A):t!==this._$AH&&t!==E&&this._(t):void 0!==t._$litType$?this.$(t):void 0!==t.nodeType?this.T(t):d(t)?this.k(t):this._(t);}O(t){return this._$AA.parentNode.insertBefore(t,this._$AB)}T(t){this._$AH!==t&&(this._$AR(),this._$AH=this.O(t));}_(t){this._$AH!==A&&a(this._$AH)?this._$AA.nextSibling.data=t:this.T(l.createTextNode(t)),this._$AH=t;}$(t){const{values:i,_$litType$:s}=t,e="number"==typeof s?this._$AC(t):(void 0===s.el&&(s.el=S.createElement(V(s.h,s.h[0]),this.options)),s);if(this._$AH?._$AD===e)this._$AH.p(i);else {const t=new R(e,this),s=t.u(this.options);t.p(i),this.T(s),this._$AH=t;}}_$AC(t){let i=C.get(t.strings);return void 0===i&&C.set(t.strings,i=new S(t)),i}k(t){u(this._$AH)||(this._$AH=[],this._$AR());const i=this._$AH;let s,e=0;for(const h of t)e===i.length?i.push(s=new k(this.O(c()),this.O(c()),this,this.options)):s=i[e],s._$AI(h),e++;e<i.length&&(this._$AR(s&&s._$AB.nextSibling,e),i.length=e);}_$AR(t=this._$AA.nextSibling,s){for(this._$AP?.(false,true,s);t!==this._$AB;){const s=i$2(t).nextSibling;i$2(t).remove(),t=s;}}setConnected(t){ void 0===this._$AM&&(this._$Cv=t,this._$AP?.(t));}}class H{get tagName(){return this.element.tagName}get _$AU(){return this._$AM._$AU}constructor(t,i,s,e,h){this.type=1,this._$AH=A,this._$AN=void 0,this.element=t,this.name=i,this._$AM=e,this.options=h,s.length>2||""!==s[0]||""!==s[1]?(this._$AH=Array(s.length-1).fill(new String),this.strings=s):this._$AH=A;}_$AI(t,i=this,s,e){const h=this.strings;let o=false;if(void 0===h)t=M(this,t,i,0),o=!a(t)||t!==this._$AH&&t!==E,o&&(this._$AH=t);else {const e=t;let n,r;for(t=h[0],n=0;n<h.length-1;n++)r=M(this,e[s+n],i,n),r===E&&(r=this._$AH[n]),o||=!a(r)||r!==this._$AH[n],r===A?t=A:t!==A&&(t+=(r??"")+h[n+1]),this._$AH[n]=r;}o&&!e&&this.j(t);}j(t){t===A?this.element.removeAttribute(this.name):this.element.setAttribute(this.name,t??"");}}class I extends H{constructor(){super(...arguments),this.type=3;}j(t){this.element[this.name]=t===A?void 0:t;}}class L extends H{constructor(){super(...arguments),this.type=4;}j(t){this.element.toggleAttribute(this.name,!!t&&t!==A);}}class z extends H{constructor(t,i,s,e,h){super(t,i,s,e,h),this.type=5;}_$AI(t,i=this){if((t=M(this,t,i,0)??A)===E)return;const s=this._$AH,e=t===A&&s!==A||t.capture!==s.capture||t.once!==s.once||t.passive!==s.passive,h=t!==A&&(s===A||e);e&&this.element.removeEventListener(this.name,this,s),h&&this.element.addEventListener(this.name,this,t),this._$AH=t;}handleEvent(t){"function"==typeof this._$AH?this._$AH.call(this.options?.host??this.element,t):this._$AH.handleEvent(t);}}class Z{constructor(t,i,s){this.element=t,this.type=6,this._$AN=void 0,this._$AM=i,this.options=s;}get _$AU(){return this._$AM._$AU}_$AI(t){M(this,t);}}const B=t$2.litHtmlPolyfillSupport;B?.(S,k),(t$2.litHtmlVersions??=[]).push("3.3.2");const D=(t,i,s)=>{const e=s?.renderBefore??i;let h=e._$litPart$;if(void 0===h){const t=s?.renderBefore??null;e._$litPart$=h=new k(i.insertBefore(c(),t),t,void 0,s??{});}return h._$AI(t),h};
+
+    /**
+     * @license
+     * Copyright 2017 Google LLC
+     * SPDX-License-Identifier: BSD-3-Clause
+     */const s=globalThis;let i$1 = class i extends y$1{constructor(){super(...arguments),this.renderOptions={host:this},this._$Do=void 0;}createRenderRoot(){const t=super.createRenderRoot();return this.renderOptions.renderBefore??=t.firstChild,t}update(t){const r=this.render();this.hasUpdated||(this.renderOptions.isConnected=this.isConnected),super.update(t),this._$Do=D(r,this.renderRoot,this.renderOptions);}connectedCallback(){super.connectedCallback(),this._$Do?.setConnected(true);}disconnectedCallback(){super.disconnectedCallback(),this._$Do?.setConnected(false);}render(){return E}};i$1._$litElement$=true,i$1["finalized"]=true,s.litElementHydrateSupport?.({LitElement:i$1});const o$1=s.litElementPolyfillSupport;o$1?.({LitElement:i$1});(s.litElementVersions??=[]).push("4.2.2");
+
+    /**
+     * @license
+     * Copyright 2017 Google LLC
+     * SPDX-License-Identifier: BSD-3-Clause
+     */
+    const t$1=t=>(e,o)=>{ void 0!==o?o.addInitializer(()=>{customElements.define(t,e);}):customElements.define(t,e);};
+
+    /**
+     * @license
+     * Copyright 2017 Google LLC
+     * SPDX-License-Identifier: BSD-3-Clause
+     */const o={attribute:true,type:String,converter:u$1,reflect:false,hasChanged:f$1},r$1=(t=o,e,r)=>{const{kind:n,metadata:i}=r;let s=globalThis.litPropertyMetadata.get(i);if(void 0===s&&globalThis.litPropertyMetadata.set(i,s=new Map),"setter"===n&&((t=Object.create(t)).wrapped=true),s.set(r.name,t),"accessor"===n){const{name:o}=r;return {set(r){const n=e.get.call(this);e.set.call(this,r),this.requestUpdate(o,n,t,true,r);},init(e){return void 0!==e&&this.C(o,void 0,t,e),e}}}if("setter"===n){const{name:o}=r;return function(r){const n=this[o];e.call(this,r),this.requestUpdate(o,n,t,true,r);}}throw Error("Unsupported decorator location: "+n)};function n(t){return (e,o)=>"object"==typeof o?r$1(t,e,o):((t,e,o)=>{const r=e.hasOwnProperty(o);return e.constructor.createProperty(o,t),r?Object.getOwnPropertyDescriptor(e,o):void 0})(t,e,o)}
+
+    /**
+     * @license
+     * Copyright 2017 Google LLC
+     * SPDX-License-Identifier: BSD-3-Clause
+     */function r(r){return n({...r,state:true,attribute:false})}
+
+    /**
+     * @license
+     * Copyright 2017 Google LLC
+     * SPDX-License-Identifier: BSD-3-Clause
+     */
+    const t={ATTRIBUTE:1},e$1=t=>(...e)=>({_$litDirective$:t,values:e});class i{constructor(t){}get _$AU(){return this._$AM._$AU}_$AT(t,e,i){this._$Ct=t,this._$AM=e,this._$Ci=i;}_$AS(t,e){return this.update(t,e)}update(t,e){return this.render(...e)}}
+
+    /**
+     * @license
+     * Copyright 2018 Google LLC
+     * SPDX-License-Identifier: BSD-3-Clause
+     */const e=e$1(class extends i{constructor(t$1){if(super(t$1),t$1.type!==t.ATTRIBUTE||"class"!==t$1.name||t$1.strings?.length>2)throw Error("`classMap()` can only be used in the `class` attribute and must be the only part in the attribute.")}render(t){return " "+Object.keys(t).filter(s=>t[s]).join(" ")+" "}update(s,[i]){if(void 0===this.st){this.st=new Set,void 0!==s.strings&&(this.nt=new Set(s.strings.join(" ").split(/\s/).filter(t=>""!==t)));for(const t in i)i[t]&&!this.nt?.has(t)&&this.st.add(t);return this.render(i)}const r=s.element.classList;for(const t of this.st)t in i||(r.remove(t),this.st.delete(t));for(const t in i){const s=!!i[t];s===this.st.has(t)||this.nt?.has(t)||(s?(r.add(t),this.st.add(t)):(r.remove(t),this.st.delete(t)));}return E}});
+
+    // Shared bearer-token/fetch state for every admin page component. A single instance so the shell
+    // and each page it renders share one in-memory token instead of each re-deriving it.
+    class AdminApi {
+        constructor() {
+            this._apiBase = '';
+            this._token = null;
+        }
+        /** Deep links land here as {apiBase}/admin/whatever — everything before /admin is the
+         *  AuthStack route prefix this page's own API lives under. */
+        init() {
+            const adminIndex = location.pathname.indexOf('/admin');
+            this._apiBase = adminIndex === -1 ? '' : location.pathname.slice(0, adminIndex);
+        }
+        get apiBase() {
+            return this._apiBase;
+        }
+        /** POSTs {apiBase}/refresh — scoped to {prefix}/, so the app's own refresh cookie reaches it —
+         *  and stores the returned access token in memory. */
+        async refresh() {
+            try {
+                const res = await fetch(`${this._apiBase}/refresh`, { method: 'POST', credentials: 'same-origin' });
+                if (!res.ok)
+                    return false;
+                const body = await res.json();
+                // accessTokenInCookie mode has no body token for this page to hold and send as a
+                // bearer — the admin API is deliberately bearer-only (see AuthStack-admin-build.md).
+                if (!body.accessToken)
+                    return false;
+                this._token = body.accessToken;
+                return true;
+            }
+            catch {
+                return false;
+            }
+        }
+        /** Bearer-authed fetch against the admin API. On a 401 it refreshes once and retries — an
+         *  access token expiring mid-session should not sign the admin out, only a session that no
+         *  longer refreshes should. Returns null when even the retry cannot get a token. */
+        async authFetch(path, init) {
+            const attempt = () => fetch(`${this._apiBase}${path}`, {
+                ...init,
+                headers: {
+                    ...init?.headers,
+                    ...(this._token ? { Authorization: `Bearer ${this._token}` } : {}),
+                },
+            });
+            let res = await attempt();
+            if (res.status === 401) {
+                if (!await this.refresh())
+                    return null;
+                res = await attempt();
+            }
+            return res;
+        }
+        /** authFetch, decoded as JSON. 401 (including a failed retry) reports as status 401 so callers
+         *  don't need to special-case the null case separately. */
+        async getJson(path, init) {
+            const res = await this.authFetch(path, init);
+            if (res === null)
+                return { ok: false, status: 401 };
+            if (!res.ok)
+                return { ok: false, status: res.status };
+            return { ok: true, data: await res.json() };
+        }
+        /** A write call with no meaningful response body (204, or 200 with nothing worth decoding) —
+         *  the admin write endpoints (lock, unlock, sign out everywhere, revoke session) all answer
+         *  this way. */
+        async writeJson(method, path, body) {
+            const res = await this.authFetch(path, {
+                method,
+                headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
+                body: body === undefined ? undefined : JSON.stringify(body),
+            });
+            if (res === null)
+                return { ok: false, status: 401 };
+            if (!res.ok)
+                return { ok: false, status: res.status };
+            return { ok: true, data: undefined };
+        }
+        postJson(path, body) {
+            return this.writeJson('POST', path, body);
+        }
+        deleteJson(path) {
+            return this.writeJson('DELETE', path);
+        }
+    }
+    const adminApi = new AdminApi();
+
+    /** Parses the path below {apiBase}/admin into a route. Unknown paths — including /admin itself —
+     *  fall back to the Dashboard rather than a dead end, matching the page being "the same HTML for
+     *  every path so deep links work" one level up at the server. */
+    function parseRoute() {
+        const adminPrefix = `${adminApi.apiBase}/admin`;
+        const rest = location.pathname.startsWith(adminPrefix)
+            ? location.pathname.slice(adminPrefix.length)
+            : '';
+        const parts = rest.replace(/^\/+|\/+$/g, '').split('/').filter(Boolean);
+        if (parts[0] === 'users' && parts[1])
+            return { page: 'user', userId: decodeURIComponent(parts[1]) };
+        if (parts[0] === 'users')
+            return { page: 'users' };
+        if (parts[0] === 'config')
+            return { page: 'config' };
+        return { page: 'dashboard' };
+    }
+    /** Pushes a path below {apiBase}/admin and fires a popstate so admin-app re-renders — the same
+     *  pattern the portal admin's adminNavigate uses. */
+    function adminNavigate(path) {
+        history.pushState({}, '', `${adminApi.apiBase}/admin${path}`);
+        window.dispatchEvent(new PopStateEvent('popstate'));
+    }
+
+    // Same technique as the host app's own toggle (an explicit data-theme attribute overrides the
+    // system setting), kept separate and scoped to this page's own storage — the admin area is its
+    // own origin-relative page and shares no state with whatever app hosts AuthStack.
+    const STORAGE_KEY = 'authstack-admin-theme';
+    function initTheme() {
+        try {
+            const saved = localStorage.getItem(STORAGE_KEY);
+            if (saved === 'dark' || saved === 'light')
+                document.documentElement.setAttribute('data-theme', saved);
+        }
+        catch { /* localStorage unavailable (private mode, blocked storage) — falls back to prefers-color-scheme */ }
+    }
+    function toggleTheme() {
+        const next = isDark() ? 'light' : 'dark';
+        document.documentElement.setAttribute('data-theme', next);
+        try {
+            localStorage.setItem(STORAGE_KEY, next);
+        }
+        catch { /* best effort — the toggle still works for this page load */ }
+    }
+    function isDark() {
+        if (document.documentElement.getAttribute('data-theme') === 'dark')
+            return true;
+        if (document.documentElement.getAttribute('data-theme') === 'light')
+            return false;
+        return window.matchMedia('(prefers-color-scheme: dark)').matches;
+    }
+
+    // Date-range resolution for the admin dashboard's period dropdown. Mirrors the portal's own
+    // dashboard-periods.ts key format exactly, so a key resolved here matches one the backend's
+    // Statistics/StatsPeriods.cs computes for the same moment — both derive it in UTC for that reason.
+    const RANGE_LABELS = {
+        today: 'Today',
+        week: 'This week',
+        month: 'This month',
+        year: 'This year',
+        'all-time': 'All time',
+    };
+    const pad = (n) => String(n).padStart(2, '0');
+    const dayKey = (d) => `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`;
+    const monthKey = (d) => `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}`;
+    /** ISO-8601 week key ("YYYY-Www") for the UTC calendar day of {@link d}. Mirrors .NET's
+     *  System.Globalization.ISOWeek, which StatsPeriods.cs uses on the backend. */
+    function isoWeekKey(d) {
+        const date = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
+        const dayNum = (date.getUTCDay() + 6) % 7; // Mon=0 … Sun=6
+        date.setUTCDate(date.getUTCDate() - dayNum + 3); // Thursday of this ISO week
+        const isoYear = date.getUTCFullYear();
+        const firstThursday = new Date(Date.UTC(isoYear, 0, 4));
+        const firstDayNum = (firstThursday.getUTCDay() + 6) % 7;
+        firstThursday.setUTCDate(firstThursday.getUTCDate() - firstDayNum + 3);
+        const week = 1 + Math.round((date.getTime() - firstThursday.getTime()) / (7 * 24 * 60 * 60 * 1000));
+        return `${isoYear}-W${pad(week)}`;
+    }
+    /** The range as a phrase to append to a figure — "+3 new **this week**". Empty for all-time, where
+     *  the counter already covers everything and a suffix would only add noise. */
+    function periodPhrase(range) {
+        return range === 'all-time' ? '' : RANGE_LABELS[range].toLowerCase();
+    }
+    /** Resolves a dropdown selection to the stats bucket key to request. */
+    function resolveRange(range, now = new Date()) {
+        switch (range) {
+            case 'today': return dayKey(now);
+            case 'week': return isoWeekKey(now);
+            case 'month': return monthKey(now);
+            case 'year': return String(now.getUTCFullYear());
+            case 'all-time': return 'all-time';
+        }
+    }
+
+    var _AdminDashboardPage__stats_accessor_storage, _AdminDashboardPage__range_accessor_storage, _AdminDashboardPage__loading_accessor_storage, _AdminDashboardPage__error_accessor_storage, _AdminDashboardPage__backfilling_accessor_storage;
+    const RANGES = Object.keys(RANGE_LABELS);
+    function fmtNum(n) {
+        return n.toLocaleString();
+    }
+    let AdminDashboardPage = class AdminDashboardPage extends i$1 {
+        constructor() {
+            super(...arguments);
+            _AdminDashboardPage__stats_accessor_storage.set(this, null);
+            _AdminDashboardPage__range_accessor_storage.set(this, 'today');
+            _AdminDashboardPage__loading_accessor_storage.set(this, true);
+            _AdminDashboardPage__error_accessor_storage.set(this, null);
+            _AdminDashboardPage__backfilling_accessor_storage.set(this, false);
+        }
+        get _stats() { return __classPrivateFieldGet(this, _AdminDashboardPage__stats_accessor_storage, "f"); }
+        set _stats(value) { __classPrivateFieldSet(this, _AdminDashboardPage__stats_accessor_storage, value, "f"); }
+        get _range() { return __classPrivateFieldGet(this, _AdminDashboardPage__range_accessor_storage, "f"); }
+        set _range(value) { __classPrivateFieldSet(this, _AdminDashboardPage__range_accessor_storage, value, "f"); }
+        get _loading() { return __classPrivateFieldGet(this, _AdminDashboardPage__loading_accessor_storage, "f"); }
+        set _loading(value) { __classPrivateFieldSet(this, _AdminDashboardPage__loading_accessor_storage, value, "f"); }
+        get _error() { return __classPrivateFieldGet(this, _AdminDashboardPage__error_accessor_storage, "f"); }
+        set _error(value) { __classPrivateFieldSet(this, _AdminDashboardPage__error_accessor_storage, value, "f"); }
+        get _backfilling() { return __classPrivateFieldGet(this, _AdminDashboardPage__backfilling_accessor_storage, "f"); }
+        set _backfilling(value) { __classPrivateFieldSet(this, _AdminDashboardPage__backfilling_accessor_storage, value, "f"); }
+        createRenderRoot() {
+            return this;
+        }
+        connectedCallback() {
+            super.connectedCallback();
+            void this._load();
+        }
+        async _load() {
+            this._loading = true;
+            this._error = null;
+            const result = await adminApi.getJson(`/admin/api/stats?period=${resolveRange(this._range)}`);
+            this._loading = false;
+            if (!result.ok) {
+                this._error = `Could not load stats (${result.status}).`;
+                return;
+            }
+            this._stats = result.data;
+        }
+        _onRange(e) {
+            this._range = e.target.value;
+            void this._load();
+        }
+        async _onBackfill() {
+            this._backfilling = true;
+            await adminApi.getJson('/admin/api/setup/backfill', { method: 'POST' });
+            this._backfilling = false;
+            void this._load();
+        }
+        render() {
+            return b `
+            <div class="rl-stack rl-gap-2xl">
+                <div class="admin-dashboard-head rl-split rl-align-center rl-gap-l">
+                    <h1>Dashboard</h1>
+                    <select class="admin-select" @change=${this._onRange}>
+                        ${RANGES.map(r => b `
+                            <option value=${r} ?selected=${this._range === r}>${RANGE_LABELS[r]}</option>
+                        `)}
+                    </select>
+                </div>
+
+                ${this._loading ? b `<p>Loading…</p>` : A}
+                ${this._error ? b `<p role="alert">${this._error}</p>` : A}
+
+                ${this._stats?.needsSetup ? this._setupBanner() : A}
+
+                ${this._stats && !this._loading ? this._cards(this._stats) : A}
+            </div>
+        `;
+        }
+        _setupBanner() {
+            return b `
+            <div class="admin-setup-banner rl-split rl-align-center rl-gap-m">
+                <span>No sign-up history yet — rebuild it from existing users' sign-up dates.</span>
+                <button type="button" ?disabled=${this._backfilling} @click=${this._onBackfill}>
+                    ${this._backfilling ? 'Rebuilding…' : 'Rebuild sign-up history'}
+                </button>
+            </div>
+        `;
+        }
+        _cards(stats) {
+            const { current, allTime, lockedUsers } = stats;
+            const phrase = periodPhrase(this._range);
+            return b `
+            <div class="admin-stat-grid rl-grid rl-grid-fill-m rl-gap-m">
+                <div class="admin-stat-card">
+                    <div class="admin-stat-card__label">Total Users</div>
+                    <div class="admin-stat-card__value">${fmtNum(allTime.signUps)}</div>
+                    ${current.signUps > 0
+            ? b `<div class="admin-stat-card__delta">+${fmtNum(current.signUps)} new ${phrase}</div>`
+            : A}
+                </div>
+
+                <div class="admin-stat-card">
+                    <div class="admin-stat-card__label">Active Users${phrase ? ` (${phrase})` : ' (all time)'}</div>
+                    <div class="admin-stat-card__value">${fmtNum(current.activeUsers)}</div>
+                </div>
+
+                <div class="admin-stat-card ${lockedUsers > 0 ? 'admin-stat-card--danger' : ''}">
+                    <div class="admin-stat-card__label">Locked Users</div>
+                    <div class="admin-stat-card__value">${fmtNum(lockedUsers)}</div>
+                </div>
+            </div>
+        `;
+        }
+    };
+    _AdminDashboardPage__stats_accessor_storage = new WeakMap();
+    _AdminDashboardPage__range_accessor_storage = new WeakMap();
+    _AdminDashboardPage__loading_accessor_storage = new WeakMap();
+    _AdminDashboardPage__error_accessor_storage = new WeakMap();
+    _AdminDashboardPage__backfilling_accessor_storage = new WeakMap();
+    __decorate([
+        r()
+    ], AdminDashboardPage.prototype, "_stats", null);
+    __decorate([
+        r()
+    ], AdminDashboardPage.prototype, "_range", null);
+    __decorate([
+        r()
+    ], AdminDashboardPage.prototype, "_loading", null);
+    __decorate([
+        r()
+    ], AdminDashboardPage.prototype, "_error", null);
+    __decorate([
+        r()
+    ], AdminDashboardPage.prototype, "_backfilling", null);
+    AdminDashboardPage = __decorate([
+        t$1('admin-dashboard-page')
+    ], AdminDashboardPage);
+
+    var _AdminUsersPage__rows_accessor_storage, _AdminUsersPage__loading_accessor_storage, _AdminUsersPage__error_accessor_storage, _AdminUsersPage__searchInput_accessor_storage, _AdminUsersPage__activeSearch_accessor_storage, _AdminUsersPage__nextCursor_accessor_storage, _AdminUsersPage__pageIndex_accessor_storage;
+    var AdminUsersPage_1;
+    let AdminUsersPage = AdminUsersPage_1 = class AdminUsersPage extends i$1 {
+        constructor() {
+            super(...arguments);
+            _AdminUsersPage__rows_accessor_storage.set(this, []);
+            _AdminUsersPage__loading_accessor_storage.set(this, true);
+            _AdminUsersPage__error_accessor_storage.set(this, null);
+            _AdminUsersPage__searchInput_accessor_storage.set(this, '');
+            _AdminUsersPage__activeSearch_accessor_storage.set(this, null);
+            _AdminUsersPage__nextCursor_accessor_storage.set(this, null);
+            _AdminUsersPage__pageIndex_accessor_storage.set(this, 0);
+            // Cursors used to reach each page so far, so "Previous" can go back through a cursor that
+            // only ever points forward — index 0 is always the first page's null cursor.
+            this._cursorHistory = [null];
+        }
+        get _rows() { return __classPrivateFieldGet(this, _AdminUsersPage__rows_accessor_storage, "f"); }
+        set _rows(value) { __classPrivateFieldSet(this, _AdminUsersPage__rows_accessor_storage, value, "f"); }
+        get _loading() { return __classPrivateFieldGet(this, _AdminUsersPage__loading_accessor_storage, "f"); }
+        set _loading(value) { __classPrivateFieldSet(this, _AdminUsersPage__loading_accessor_storage, value, "f"); }
+        get _error() { return __classPrivateFieldGet(this, _AdminUsersPage__error_accessor_storage, "f"); }
+        set _error(value) { __classPrivateFieldSet(this, _AdminUsersPage__error_accessor_storage, value, "f"); }
+        get _searchInput() { return __classPrivateFieldGet(this, _AdminUsersPage__searchInput_accessor_storage, "f"); }
+        set _searchInput(value) { __classPrivateFieldSet(this, _AdminUsersPage__searchInput_accessor_storage, value, "f"); }
+        // Non-null while showing a search result rather than a paginated listing — Next/Previous are
+        // meaningless against an exact-match result, which is always a single page.
+        get _activeSearch() { return __classPrivateFieldGet(this, _AdminUsersPage__activeSearch_accessor_storage, "f"); }
+        set _activeSearch(value) { __classPrivateFieldSet(this, _AdminUsersPage__activeSearch_accessor_storage, value, "f"); }
+        get _nextCursor() { return __classPrivateFieldGet(this, _AdminUsersPage__nextCursor_accessor_storage, "f"); }
+        set _nextCursor(value) { __classPrivateFieldSet(this, _AdminUsersPage__nextCursor_accessor_storage, value, "f"); }
+        get _pageIndex() { return __classPrivateFieldGet(this, _AdminUsersPage__pageIndex_accessor_storage, "f"); }
+        set _pageIndex(value) { __classPrivateFieldSet(this, _AdminUsersPage__pageIndex_accessor_storage, value, "f"); }
+        createRenderRoot() {
+            return this;
+        }
+        connectedCallback() {
+            super.connectedCallback();
+            void this._load(null);
+        }
+        async _load(cursor, search) {
+            this._loading = true;
+            this._error = null;
+            const params = new URLSearchParams();
+            if (search) {
+                if (search.includes('@'))
+                    params.set('email', search);
+                else
+                    params.set('userId', search);
+            }
+            else if (cursor) {
+                params.set('cursor', cursor);
+            }
+            const qs = params.toString();
+            const result = await adminApi.getJson(`/admin/api/users${qs ? `?${qs}` : ''}`);
+            this._loading = false;
+            if (!result.ok) {
+                this._error = `Could not load users (${result.status}).`;
+                return;
+            }
+            this._rows = result.data.users;
+            this._nextCursor = search ? null : result.data.nextCursor;
+        }
+        _next() {
+            if (this._nextCursor === null)
+                return;
+            this._cursorHistory.push(this._nextCursor);
+            this._pageIndex++;
+            void this._load(this._nextCursor);
+        }
+        _previous() {
+            if (this._pageIndex === 0)
+                return;
+            this._pageIndex--;
+            void this._load(this._cursorHistory[this._pageIndex]);
+        }
+        _onSearchSubmit(e) {
+            e.preventDefault();
+            const term = this._searchInput.trim();
+            if (!term)
+                return;
+            this._activeSearch = term;
+            this._pageIndex = 0;
+            this._cursorHistory = [null];
+            void this._load(null, term);
+        }
+        _clearSearch() {
+            this._searchInput = '';
+            this._activeSearch = null;
+            this._pageIndex = 0;
+            this._cursorHistory = [null];
+            void this._load(null);
+        }
+        _openUser(userId) {
+            adminNavigate(`/users/${encodeURIComponent(userId)}`);
+        }
+        static _formatDate(iso) {
+            const d = new Date(iso);
+            return Number.isNaN(d.getTime()) ? iso : d.toLocaleString();
+        }
+        render() {
+            return b `
+            <h1>Users</h1>
+            <form class="admin-search rl-cluster rl-gap-s" @submit=${this._onSearchSubmit}>
+                <input
+                    type="text"
+                    placeholder="Exact email or user id"
+                    .value=${this._searchInput}
+                    @input=${(e) => { this._searchInput = e.target.value; }} />
+                <button type="submit">Search</button>
+                ${this._activeSearch ? b `<button type="button" @click=${this._clearSearch}>Clear</button>` : A}
+            </form>
+
+            ${this._loading ? b `<p>Loading…</p>` : A}
+            ${this._error ? b `<p role="alert">${this._error}</p>` : A}
+
+            ${!this._loading && !this._error ? b `
+                ${this._rows.length === 0 ? b `<p>No users found.</p>` : b `
+                    <table class="admin-table">
+                        <thead>
+                            <tr>
+                                <th>Email</th>
+                                <th>Name</th>
+                                <th>Created</th>
+                                <th>Last sign-in</th>
+                                <th>Status</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            ${this._rows.map(row => b `
+                                <tr class="admin-table__row" @click=${() => this._openUser(row.userId)}>
+                                    <td>${row.email}</td>
+                                    <td>${row.name}</td>
+                                    <td>${AdminUsersPage_1._formatDate(row.createdAt)}</td>
+                                    <td>${AdminUsersPage_1._formatDate(row.lastLoginAt)}</td>
+                                    <td>${row.lockedAt
+            ? b `<span class="admin-status admin-status--locked">Locked</span>`
+            : b `<span class="admin-status">Active</span>`}</td>
+                                </tr>
+                            `)}
+                        </tbody>
+                    </table>
+                `}
+                ${!this._activeSearch ? b `
+                    <div class="admin-pagination rl-cluster rl-gap-s">
+                        <button type="button" ?disabled=${this._pageIndex === 0} @click=${this._previous}>Previous</button>
+                        <button type="button" ?disabled=${this._nextCursor === null} @click=${this._next}>Next</button>
+                    </div>
+                ` : A}
+            ` : A}
+        `;
+        }
+    };
+    _AdminUsersPage__rows_accessor_storage = new WeakMap();
+    _AdminUsersPage__loading_accessor_storage = new WeakMap();
+    _AdminUsersPage__error_accessor_storage = new WeakMap();
+    _AdminUsersPage__searchInput_accessor_storage = new WeakMap();
+    _AdminUsersPage__activeSearch_accessor_storage = new WeakMap();
+    _AdminUsersPage__nextCursor_accessor_storage = new WeakMap();
+    _AdminUsersPage__pageIndex_accessor_storage = new WeakMap();
+    __decorate([
+        r()
+    ], AdminUsersPage.prototype, "_rows", null);
+    __decorate([
+        r()
+    ], AdminUsersPage.prototype, "_loading", null);
+    __decorate([
+        r()
+    ], AdminUsersPage.prototype, "_error", null);
+    __decorate([
+        r()
+    ], AdminUsersPage.prototype, "_searchInput", null);
+    __decorate([
+        r()
+    ], AdminUsersPage.prototype, "_activeSearch", null);
+    __decorate([
+        r()
+    ], AdminUsersPage.prototype, "_nextCursor", null);
+    __decorate([
+        r()
+    ], AdminUsersPage.prototype, "_pageIndex", null);
+    AdminUsersPage = AdminUsersPage_1 = __decorate([
+        t$1('admin-users-page')
+    ], AdminUsersPage);
+
+    var _AdminUserDetailPage_userId_accessor_storage, _AdminUserDetailPage__user_accessor_storage, _AdminUserDetailPage__loading_accessor_storage, _AdminUserDetailPage__error_accessor_storage, _AdminUserDetailPage__notFound_accessor_storage, _AdminUserDetailPage__working_accessor_storage;
+    var AdminUserDetailPage_1;
+    const ACTION_LABELS = {
+        lock: 'Locked',
+        unlock: 'Unlocked',
+        sign_out_everywhere: 'Signed out everywhere',
+        revoke_session: 'Revoked a session',
+    };
+    let AdminUserDetailPage = AdminUserDetailPage_1 = class AdminUserDetailPage extends i$1 {
+        constructor() {
+            super(...arguments);
+            _AdminUserDetailPage_userId_accessor_storage.set(this, '');
+            _AdminUserDetailPage__user_accessor_storage.set(this, null);
+            _AdminUserDetailPage__loading_accessor_storage.set(this, true);
+            _AdminUserDetailPage__error_accessor_storage.set(this, null);
+            _AdminUserDetailPage__notFound_accessor_storage.set(this, false);
+            _AdminUserDetailPage__working_accessor_storage.set(this, false);
+        }
+        get userId() { return __classPrivateFieldGet(this, _AdminUserDetailPage_userId_accessor_storage, "f"); }
+        set userId(value) { __classPrivateFieldSet(this, _AdminUserDetailPage_userId_accessor_storage, value, "f"); }
+        get _user() { return __classPrivateFieldGet(this, _AdminUserDetailPage__user_accessor_storage, "f"); }
+        set _user(value) { __classPrivateFieldSet(this, _AdminUserDetailPage__user_accessor_storage, value, "f"); }
+        get _loading() { return __classPrivateFieldGet(this, _AdminUserDetailPage__loading_accessor_storage, "f"); }
+        set _loading(value) { __classPrivateFieldSet(this, _AdminUserDetailPage__loading_accessor_storage, value, "f"); }
+        get _error() { return __classPrivateFieldGet(this, _AdminUserDetailPage__error_accessor_storage, "f"); }
+        set _error(value) { __classPrivateFieldSet(this, _AdminUserDetailPage__error_accessor_storage, value, "f"); }
+        get _notFound() { return __classPrivateFieldGet(this, _AdminUserDetailPage__notFound_accessor_storage, "f"); }
+        set _notFound(value) { __classPrivateFieldSet(this, _AdminUserDetailPage__notFound_accessor_storage, value, "f"); }
+        get _working() { return __classPrivateFieldGet(this, _AdminUserDetailPage__working_accessor_storage, "f"); }
+        set _working(value) { __classPrivateFieldSet(this, _AdminUserDetailPage__working_accessor_storage, value, "f"); }
+        createRenderRoot() {
+            return this;
+        }
+        connectedCallback() {
+            super.connectedCallback();
+            void this._load();
+        }
+        updated(changed) {
+            if (changed.has('userId'))
+                void this._load();
+        }
+        async _load() {
+            if (!this.userId)
+                return;
+            this._loading = true;
+            this._error = null;
+            this._notFound = false;
+            const result = await adminApi.getJson(`/admin/api/users/${encodeURIComponent(this.userId)}`);
+            this._loading = false;
+            if (!result.ok) {
+                if (result.status === 404)
+                    this._notFound = true;
+                else
+                    this._error = `Could not load this user (${result.status}).`;
+                return;
+            }
+            this._user = result.data;
+        }
+        async _onLock() {
+            if (this._working)
+                return;
+            const reason = window.prompt('Reason (optional, shown to admins only):') ?? undefined;
+            this._working = true;
+            const result = await adminApi.postJson(`/admin/api/users/${encodeURIComponent(this.userId)}/lock`, { reason });
+            this._working = false;
+            if (result.ok) {
+                void this._load();
+                return;
+            }
+            this._error = result.status === 400
+                ? "You can't lock your own account."
+                : `Could not lock this user (${result.status}).`;
+        }
+        async _onUnlock() {
+            if (this._working)
+                return;
+            this._working = true;
+            const result = await adminApi.postJson(`/admin/api/users/${encodeURIComponent(this.userId)}/unlock`);
+            this._working = false;
+            if (result.ok) {
+                void this._load();
+                return;
+            }
+            this._error = `Could not unlock this user (${result.status}).`;
+        }
+        async _onSignOutEverywhere() {
+            if (this._working)
+                return;
+            this._working = true;
+            const result = await adminApi.postJson(`/admin/api/users/${encodeURIComponent(this.userId)}/sessions/sign-out-everywhere`);
+            this._working = false;
+            if (result.ok) {
+                void this._load();
+                return;
+            }
+            this._error = `Could not sign this user out (${result.status}).`;
+        }
+        async _onRevokeSession(fingerprint) {
+            if (this._working)
+                return;
+            this._working = true;
+            const result = await adminApi.deleteJson(`/admin/api/users/${encodeURIComponent(this.userId)}/sessions/${fingerprint}`);
+            this._working = false;
+            if (result.ok) {
+                void this._load();
+                return;
+            }
+            this._error = `Could not revoke this session (${result.status}).`;
+        }
+        static _formatDate(iso) {
+            const d = new Date(iso);
+            return Number.isNaN(d.getTime()) ? iso : d.toLocaleString();
+        }
+        _backToUsers(e) {
+            e.preventDefault();
+            adminNavigate('/users');
+        }
+        render() {
+            return b `
+            <a href="#" @click=${this._backToUsers}>&larr; Users</a>
+
+            ${this._loading ? b `<p>Loading…</p>` : A}
+            ${this._notFound ? b `<p>No such user.</p>` : A}
+            ${this._error ? b `<p role="alert">${this._error}</p>` : A}
+
+            ${this._user ? b `
+                <h1>${this._user.name || this._user.email}</h1>
+                <dl class="admin-profile">
+                    <dt>Email</dt><dd>${this._user.email}</dd>
+                    <dt>Created</dt><dd>${AdminUserDetailPage_1._formatDate(this._user.createdAt)}</dd>
+                    <dt>Last sign-in</dt><dd>${AdminUserDetailPage_1._formatDate(this._user.lastLoginAt)}</dd>
+                    <dt>Status</dt>
+                    <dd>
+                        ${this._user.lockedAt
+            ? b `Locked ${AdminUserDetailPage_1._formatDate(this._user.lockedAt)}${this._user.lockReason ? b ` — ${this._user.lockReason}` : A}`
+            : 'Active'}
+                    </dd>
+                </dl>
+
+                <div class="rl-cluster rl-gap-s">
+                    ${this._user.lockedAt
+            ? b `<button class="admin-btn" ?disabled=${this._working} @click=${this._onUnlock}>Unlock</button>`
+            : b `<button class="admin-btn admin-btn--danger" ?disabled=${this._working} @click=${this._onLock}>Lock account</button>`}
+                    <button class="admin-btn admin-btn--danger" ?disabled=${this._working} @click=${this._onSignOutEverywhere}>Sign out everywhere</button>
+                </div>
+
+                <h2>Provider identities</h2>
+                ${this._user.identities.length === 0 ? b `<p>None — signed in by magic link only.</p>` : b `
+                    <table class="admin-table">
+                        <thead><tr><th>Provider</th><th>First seen</th><th>Last seen</th></tr></thead>
+                        <tbody>
+                            ${this._user.identities.map(i => b `
+                                <tr>
+                                    <td>${i.provider}</td>
+                                    <td>${AdminUserDetailPage_1._formatDate(i.firstSeenAt)}</td>
+                                    <td>${AdminUserDetailPage_1._formatDate(i.lastSeenAt)}</td>
+                                </tr>
+                            `)}
+                        </tbody>
+                    </table>
+                `}
+
+                <h2>Active sessions</h2>
+                ${this._user.sessions.length === 0 ? b `<p>No active sessions.</p>` : b `
+                    <table class="admin-table">
+                        <thead><tr><th>Session</th><th>Signed in via</th><th>Signed in at</th><th>Expires</th><th></th></tr></thead>
+                        <tbody>
+                            ${this._user.sessions.map(s => b `
+                                <tr>
+                                    <td><code>${s.fingerprint}</code></td>
+                                    <td>${s.provider}</td>
+                                    <td>${AdminUserDetailPage_1._formatDate(s.loginAt)}</td>
+                                    <td>${AdminUserDetailPage_1._formatDate(s.expiresAt)}</td>
+                                    <td>
+                                        <button
+                                            class="admin-btn admin-btn--danger"
+                                            ?disabled=${this._working}
+                                            @click=${() => this._onRevokeSession(s.fingerprint)}>
+                                            Revoke
+                                        </button>
+                                    </td>
+                                </tr>
+                            `)}
+                        </tbody>
+                    </table>
+                `}
+
+                <h2>Admin activity</h2>
+                ${this._user.auditHistory.length === 0 ? b `<p>No admin actions recorded for this user.</p>` : b `
+                    <table class="admin-table">
+                        <thead><tr><th>When</th><th>Admin</th><th>Action</th><th>Detail</th></tr></thead>
+                        <tbody>
+                            ${this._user.auditHistory.map(a => b `
+                                <tr>
+                                    <td>${AdminUserDetailPage_1._formatDate(a.createdAt)}</td>
+                                    <td>${a.actorId}</td>
+                                    <td>${ACTION_LABELS[a.action] ?? a.action}</td>
+                                    <td>${a.action === 'revoke_session' && a.detail
+            ? b `<code>${a.detail}</code>`
+            : (a.detail ?? '—')}</td>
+                                </tr>
+                            `)}
+                        </tbody>
+                    </table>
+                `}
+            ` : A}
+        `;
+        }
+    };
+    _AdminUserDetailPage_userId_accessor_storage = new WeakMap();
+    _AdminUserDetailPage__user_accessor_storage = new WeakMap();
+    _AdminUserDetailPage__loading_accessor_storage = new WeakMap();
+    _AdminUserDetailPage__error_accessor_storage = new WeakMap();
+    _AdminUserDetailPage__notFound_accessor_storage = new WeakMap();
+    _AdminUserDetailPage__working_accessor_storage = new WeakMap();
+    __decorate([
+        n({ type: String })
+    ], AdminUserDetailPage.prototype, "userId", null);
+    __decorate([
+        r()
+    ], AdminUserDetailPage.prototype, "_user", null);
+    __decorate([
+        r()
+    ], AdminUserDetailPage.prototype, "_loading", null);
+    __decorate([
+        r()
+    ], AdminUserDetailPage.prototype, "_error", null);
+    __decorate([
+        r()
+    ], AdminUserDetailPage.prototype, "_notFound", null);
+    __decorate([
+        r()
+    ], AdminUserDetailPage.prototype, "_working", null);
+    AdminUserDetailPage = AdminUserDetailPage_1 = __decorate([
+        t$1('admin-user-detail-page')
+    ], AdminUserDetailPage);
+
+    var _AdminConfigPage__providers_accessor_storage, _AdminConfigPage__settings_accessor_storage, _AdminConfigPage__loading_accessor_storage, _AdminConfigPage__error_accessor_storage;
+    /**
+     * Read-only diagnostic: which OAuth providers this deployment has wired up, and enough of each
+     * one's identity to confirm it's the credential you meant to deploy — the full client id (already
+     * not secret: it travels to the browser in every authorization-code redirect) and a short
+     * fingerprint of the client secret, never the secret itself. Compare a fingerprint here against one
+     * from another environment to tell "same secret" from "different secret" without either ever
+     * showing its actual characters. Also the non-secret session/token settings that shape sign-in
+     * behaviour, so a redirect or callback-URL bug can be checked here instead of by reading deployed
+     * config directly.
+     */
+    let AdminConfigPage = class AdminConfigPage extends i$1 {
+        constructor() {
+            super(...arguments);
+            _AdminConfigPage__providers_accessor_storage.set(this, []);
+            _AdminConfigPage__settings_accessor_storage.set(this, null);
+            _AdminConfigPage__loading_accessor_storage.set(this, true);
+            _AdminConfigPage__error_accessor_storage.set(this, null);
+        }
+        get _providers() { return __classPrivateFieldGet(this, _AdminConfigPage__providers_accessor_storage, "f"); }
+        set _providers(value) { __classPrivateFieldSet(this, _AdminConfigPage__providers_accessor_storage, value, "f"); }
+        get _settings() { return __classPrivateFieldGet(this, _AdminConfigPage__settings_accessor_storage, "f"); }
+        set _settings(value) { __classPrivateFieldSet(this, _AdminConfigPage__settings_accessor_storage, value, "f"); }
+        get _loading() { return __classPrivateFieldGet(this, _AdminConfigPage__loading_accessor_storage, "f"); }
+        set _loading(value) { __classPrivateFieldSet(this, _AdminConfigPage__loading_accessor_storage, value, "f"); }
+        get _error() { return __classPrivateFieldGet(this, _AdminConfigPage__error_accessor_storage, "f"); }
+        set _error(value) { __classPrivateFieldSet(this, _AdminConfigPage__error_accessor_storage, value, "f"); }
+        createRenderRoot() {
+            return this;
+        }
+        connectedCallback() {
+            super.connectedCallback();
+            void this._load();
+        }
+        async _load() {
+            this._loading = true;
+            this._error = null;
+            const result = await adminApi.getJson('/admin/api/config');
+            this._loading = false;
+            if (!result.ok) {
+                this._error = `Could not load config (${result.status}).`;
+                return;
+            }
+            this._providers = result.data.providers;
+            this._settings = result.data.settings;
+        }
+        render() {
+            return b `
+            <h1>Config</h1>
+
+            ${this._loading ? b `<p>Loading…</p>` : A}
+            ${this._error ? b `<p role="alert">${this._error}</p>` : A}
+
+            ${!this._loading && !this._error ? b `
+                ${this._providersSection()}
+                ${this._settings ? this._settingsSection(this._settings) : A}
+            ` : A}
+        `;
+        }
+        _providersSection() {
+            return b `
+            <section class="rl-stack rl-gap-s">
+                <p class="rl-color-text-muted">
+                    The OAuth providers configured for this deployment. Client secrets are never
+                    shown — only a fingerprint, so you can confirm two environments load the same
+                    value.
+                </p>
+
+                ${this._providers.length === 0 ? b `<p>No providers configured.</p>` : b `
+                    <table class="admin-table">
+                        <thead>
+                            <tr>
+                                <th>Provider</th>
+                                <th>Type</th>
+                                <th>Status</th>
+                                <th>Client ID</th>
+                                <th>Secret fingerprint</th>
+                                <th>Tenant</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            ${this._providers.map(p => this._row(p))}
+                        </tbody>
+                    </table>
+                `}
+            </section>
+        `;
+        }
+        _row(p) {
+            return b `
+            <tr>
+                <td>${p.id}</td>
+                <td>${p.type}</td>
+                <td>${this._status(p)}</td>
+                <td>${p.clientId || '—'}</td>
+                <td>${p.clientSecretFingerprint ? b `<code>${p.clientSecretFingerprint}</code>` : '—'}</td>
+                <td>${p.tenant || '—'}</td>
+            </tr>
+        `;
+        }
+        _status(p) {
+            if (!p.configured)
+                return b `<span class="admin-status admin-status--locked">Not configured</span>`;
+            if (!p.registered)
+                return b `<span class="admin-status admin-status--locked"
+                             title="Has a client id and secret, but its Type isn't a recognized provider or valid OIDC configuration, so it was never wired up.">
+                Configured, not active
+            </span>`;
+            return b `<span class="admin-status">Active</span>`;
+        }
+        _settingsSection(s) {
+            return b `
+            <section class="rl-stack rl-gap-s">
+                <h2>Session &amp; token settings</h2>
+                <table class="admin-table">
+                    <tbody>
+                        <tr><td>JWT issuer</td><td>${s.jwtIssuer || '—'}</td></tr>
+                        <tr><td>JWT audience</td><td>${s.jwtAudience || '—'}</td></tr>
+                        <tr><td>Access token lifetime</td><td>${s.accessTokenMinutes} min</td></tr>
+                        <tr><td>Session idle timeout</td><td>${s.sessionIdleMinutes} min</td></tr>
+                        <tr><td>Session absolute cap</td><td>${s.sessionAbsoluteMinutes === null ? 'None' : `${s.sessionAbsoluteMinutes} min`}</td></tr>
+                        <tr><td>Rotation grace window</td><td>${s.rotationGraceSeconds} s</td></tr>
+                        <tr><td>Enabled flows</td><td>${s.flows}</td></tr>
+                        <tr><td>Frontend URL</td><td>${s.frontendUrl || '—'}</td></tr>
+                        <tr><td>Backend URL</td><td>${s.backendUrl || '—'}</td></tr>
+                        <tr><td>Hash-based callback</td><td>${s.useHashCallback ? 'Yes' : 'No'}</td></tr>
+                        <tr><td>Refresh cookie name</td><td><code>${s.refreshCookieName}</code></td></tr>
+                        <tr><td>Access token in cookie</td><td>${s.useAccessTokenCookie ? `Yes (${s.accessTokenCookieName})` : 'No — returned in response body'}</td></tr>
+                    </tbody>
+                </table>
+            </section>
+        `;
+        }
+    };
+    _AdminConfigPage__providers_accessor_storage = new WeakMap();
+    _AdminConfigPage__settings_accessor_storage = new WeakMap();
+    _AdminConfigPage__loading_accessor_storage = new WeakMap();
+    _AdminConfigPage__error_accessor_storage = new WeakMap();
+    __decorate([
+        r()
+    ], AdminConfigPage.prototype, "_providers", null);
+    __decorate([
+        r()
+    ], AdminConfigPage.prototype, "_settings", null);
+    __decorate([
+        r()
+    ], AdminConfigPage.prototype, "_loading", null);
+    __decorate([
+        r()
+    ], AdminConfigPage.prototype, "_error", null);
+    AdminConfigPage = __decorate([
+        t$1('admin-config-page')
+    ], AdminConfigPage);
+
+    var _AdminApp_version_accessor_storage, _AdminApp__view_accessor_storage, _AdminApp__self_accessor_storage, _AdminApp__route_accessor_storage;
+    // The mark is inlined rather than loaded by URL, so it renders under this page's own
+    // `default-src 'self'` CSP with no img-src exception — the same reasoning authstack-sign-in.ts's
+    // attribution credit carries, and the same generated markup from codesense/logos/bin.
+    const AUTHSTACK_MARK = b `<svg xmlns="http://www.w3.org/2000/svg" viewBox="225.459 222.42 229.082 223.879" width="26" height="26" aria-hidden="true" focusable="false">
+    <polyline points="241,376 241,296 299,238 381,238 439,296 439,376" fill="none" stroke="#0393cb" stroke-width="31" stroke-linecap="round" stroke-linejoin="round"/>
+    <line x1="333.86" y1="340.278" x2="346.14" y2="340.278" stroke="#0393cb" stroke-width="36" stroke-linecap="round"/>
+    <line x1="315.4" y1="384.278" x2="364.6" y2="384.278" stroke="#0393cb" stroke-width="36" stroke-linecap="round"/>
+    <line x1="287" y1="428.278" x2="393" y2="428.278" stroke="#0393cb" stroke-width="36" stroke-linecap="round"/>
+</svg>`;
+    // Circle-half — a generic light/dark glyph, not a brand mark, so currentColor is fine here.
+    const THEME_ICON = b `<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" fill="currentColor" viewBox="0 0 256 256" aria-hidden="true" focusable="false"><path d="M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm8,16.37a86.4,86.4,0,0,1,16,3V212.67a86.4,86.4,0,0,1-16,3Zm32,9.26a87.81,87.81,0,0,1,16,10.54V195.83a87.81,87.81,0,0,1-16,10.54ZM40,128a88.11,88.11,0,0,1,80-87.63V215.63A88.11,88.11,0,0,1,40,128Zm160,50.54V77.46a87.82,87.82,0,0,1,0,101.08Z"></path></svg>`;
+    const DASHBOARD_ICON = b `<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+    <rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/>
+    <rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/>
+    <rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/>
+    <rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/>
+</svg>`;
+    const USERS_ICON = b `<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+    <circle cx="9" cy="8" r="3.25"/>
+    <path d="M3.5 20c0-3.2 2.5-5.5 5.5-5.5s5.5 2.3 5.5 5.5"/>
+    <circle cx="17" cy="8.5" r="2.5"/>
+    <path d="M15.5 14.5c2.6 .3 4.5 2.4 4.5 5.5"/>
+</svg>`;
+    const CONFIG_ICON = b `<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true" focusable="false">
+    <line x1="4" y1="6" x2="20" y2="6"/>
+    <line x1="4" y1="12" x2="20" y2="12"/>
+    <line x1="4" y1="18" x2="20" y2="18"/>
+    <circle cx="9" cy="6" r="2.25" fill="currentColor" stroke="none"/>
+    <circle cx="15" cy="12" r="2.25" fill="currentColor" stroke="none"/>
+    <circle cx="7" cy="18" r="2.25" fill="currentColor" stroke="none"/>
+</svg>`;
+    exports.AdminApp = class AdminApp extends i$1 {
+        constructor() {
+            super(...arguments);
+            _AdminApp_version_accessor_storage.set(this, '');
+            _AdminApp__view_accessor_storage.set(this, { kind: 'loading' });
+            _AdminApp__self_accessor_storage.set(this, null);
+            _AdminApp__route_accessor_storage.set(this, { page: 'dashboard' });
+            this._onPopState = () => { this._route = parseRoute(); };
+        }
+        // Filled in from the page's own %ADMIN_VERSION% substitution — see index.html — the same
+        // string already used to cache-bust the asset URLs, just also shown to a human here.
+        get version() { return __classPrivateFieldGet(this, _AdminApp_version_accessor_storage, "f"); }
+        set version(value) { __classPrivateFieldSet(this, _AdminApp_version_accessor_storage, value, "f"); }
+        get _view() { return __classPrivateFieldGet(this, _AdminApp__view_accessor_storage, "f"); }
+        set _view(value) { __classPrivateFieldSet(this, _AdminApp__view_accessor_storage, value, "f"); }
+        get _self() { return __classPrivateFieldGet(this, _AdminApp__self_accessor_storage, "f"); }
+        set _self(value) { __classPrivateFieldSet(this, _AdminApp__self_accessor_storage, value, "f"); }
+        get _route() { return __classPrivateFieldGet(this, _AdminApp__route_accessor_storage, "f"); }
+        set _route(value) { __classPrivateFieldSet(this, _AdminApp__route_accessor_storage, value, "f"); }
+        createRenderRoot() {
+            return this;
+        }
+        connectedCallback() {
+            super.connectedCallback();
+            initTheme();
+            adminApi.init();
+            this._route = parseRoute();
+            window.addEventListener('popstate', this._onPopState);
+            void this._boot();
+        }
+        disconnectedCallback() {
+            super.disconnectedCallback();
+            window.removeEventListener('popstate', this._onPopState);
+        }
+        async _boot() {
+            if (!await adminApi.refresh()) {
+                this._view = { kind: 'sign-in-required', signInUrl: adminApi.apiBase || '/' };
+                return;
+            }
+            const result = await adminApi.getJson('/admin/api/self');
+            if (!result.ok) {
+                this._view = result.status === 403
+                    ? { kind: 'forbidden' }
+                    : { kind: 'sign-in-required', signInUrl: adminApi.apiBase || '/' };
+                return;
+            }
+            this._self = result.data;
+            this._view = { kind: 'allowed' };
+        }
+        render() {
+            const view = this._view;
+            return b `
+            ${this._header()}
+            ${view.kind === 'loading' ? b `<main class="admin-main"><p>Loading…</p></main>` : A}
+            ${view.kind === 'sign-in-required' ? b `
+                <main class="admin-main">
+                    <p>Sign in to the app first, then reopen this page.</p>
+                    <a href=${view.signInUrl}>Go to sign-in</a>
+                </main>
+            ` : A}
+            ${view.kind === 'forbidden' ? b `
+                <main class="admin-main">
+                    <p>You're signed in, but this account doesn't have access to the admin area.</p>
+                </main>
+            ` : A}
+            ${view.kind === 'allowed' ? b `
+                <div class="admin-shell rl-flank rl-nowrap rl-align-stretch">
+                    ${this._sidebar()}
+                    <main class="admin-main rl-height-fill">
+                        ${this._page()}
+                    </main>
+                </div>
+            ` : A}
+        `;
+        }
+        _header() {
+            return b `
+            <header class="admin-topbar rl-split rl-align-center">
+                <div class="rl-cluster rl-gap-m rl-align-center">
+                    ${AUTHSTACK_MARK}
+                    <span class="admin-topbar__name">AuthStack</span>
+                    <span class="admin-topbar__label">ADMIN</span>
+                </div>
+                <div class="rl-cluster rl-gap-m rl-align-center">
+                    ${this._self ? b `<span class="admin-topbar__user">${this._self.name || this._self.email}</span>` : A}
+                    <button class="admin-theme-btn" @click=${toggleTheme} aria-label="Toggle theme">
+                        ${THEME_ICON}
+                    </button>
+                </div>
+            </header>
+        `;
+        }
+        _sidebar() {
+            // The version sits beside the nav, not inside it — it is not one of its links, so it
+            // stays out of the "Admin sections" landmark.
+            return b `
+            <div class="admin-sidebar rl-stack rl-gap-xs">
+                <nav aria-label="Admin sections" class="rl-stack rl-gap-xs">
+                    ${this._link('/', 'Dashboard', DASHBOARD_ICON, this._route.page === 'dashboard')}
+                    ${this._link('/users', 'Users', USERS_ICON, this._route.page === 'users' || this._route.page === 'user')}
+                    ${this._link('/config', 'Config', CONFIG_ICON, this._route.page === 'config')}
+                </nav>
+                <span class="admin-sidebar-version" title="AuthStack version">(${this.version})</span>
+            </div>
+        `;
+        }
+        _link(href, label, icon, active) {
+            return b `
+            <a href="#"
+               class=${e({ 'admin-nav-link': true, 'admin-nav-link--active': active })}
+               @click=${(e) => { e.preventDefault(); adminNavigate(href); }}>
+                <span class="admin-nav-link__icon">${icon}</span>
+                <span class="admin-nav-link__label">${label}</span>
+            </a>
+        `;
+        }
+        _page() {
+            if (this._route.page === 'user')
+                return b `<admin-user-detail-page .userId=${this._route.userId}></admin-user-detail-page>`;
+            if (this._route.page === 'users')
+                return b `<admin-users-page></admin-users-page>`;
+            if (this._route.page === 'config')
+                return b `<admin-config-page></admin-config-page>`;
+            return b `<admin-dashboard-page></admin-dashboard-page>`;
+        }
+    };
+    _AdminApp_version_accessor_storage = new WeakMap();
+    _AdminApp__view_accessor_storage = new WeakMap();
+    _AdminApp__self_accessor_storage = new WeakMap();
+    _AdminApp__route_accessor_storage = new WeakMap();
+    __decorate([
+        n({ type: String })
+    ], exports.AdminApp.prototype, "version", null);
+    __decorate([
+        r()
+    ], exports.AdminApp.prototype, "_view", null);
+    __decorate([
+        r()
+    ], exports.AdminApp.prototype, "_self", null);
+    __decorate([
+        r()
+    ], exports.AdminApp.prototype, "_route", null);
+    exports.AdminApp = __decorate([
+        t$1('admin-app')
+    ], exports.AdminApp);
+
+    return exports;
+
+})({});
+//# sourceMappingURL=admin.js.map

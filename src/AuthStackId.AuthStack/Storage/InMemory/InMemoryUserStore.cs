@@ -1,9 +1,10 @@
 using System.Collections.Concurrent;
+using System.Globalization;
 using AuthStackId.AuthStack.Models;
 
 namespace AuthStackId.AuthStack.Storage.InMemory;
 
-public class InMemoryUserStore : IAuthStackUserStore
+public class InMemoryUserStore : IAuthStackUserStore, IAuthStackUserQuery
 {
     private readonly ConcurrentDictionary<string, AuthStackUser> _byId = new();
     private readonly ConcurrentDictionary<string, AuthStackUser> _byEmail = new();
@@ -29,4 +30,25 @@ public class InMemoryUserStore : IAuthStackUserStore
         _byId[user.UserId] = user;
         return Task.FromResult(user);
     }
+
+    public Task<UserPage> ListNewestFirstAsync(string? cursor, int pageSize = 25)
+    {
+        // Offset cursor — fine for tests and small-scale local dev, the only use InMemory is for.
+        // Not the keyset scheme the real stores use, and not meant to be parsed by callers either way.
+        var offset = cursor is null ? 0 : int.Parse(cursor, CultureInfo.InvariantCulture);
+        var ordered = _byId.Values
+            .OrderByDescending(u => u.CreatedAt, StringComparer.Ordinal)
+            .Skip(offset)
+            .Take(pageSize + 1)
+            .ToList();
+
+        var hasMore = ordered.Count > pageSize;
+        var page = ordered.Take(pageSize).ToList();
+        var nextCursor = hasMore ? (offset + pageSize).ToString(CultureInfo.InvariantCulture) : null;
+        return Task.FromResult(new UserPage(page, nextCursor));
+    }
+
+    public Task<AuthStackUser?> FindByEmailAsync(string email) => GetByEmailAsync(email);
+
+    public Task<AuthStackUser?> FindByIdAsync(string userId) => GetAsync(userId);
 }

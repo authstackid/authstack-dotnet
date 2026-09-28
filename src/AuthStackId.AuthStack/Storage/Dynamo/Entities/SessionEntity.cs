@@ -30,6 +30,14 @@ internal class SessionEntity
     [DynamoDBProperty("isRotated")]
     public bool? IsRotated { get; set; }
 
+    // Set together with isRotated in the same conditional write — a tombstone never exists
+    // without already recording which session replaced it.
+    [DynamoDBProperty("successorSessionId")]
+    public string? SuccessorSessionId { get; set; }
+
+    [DynamoDBProperty("rotatedAt")]
+    public string? RotatedAt { get; set; }
+
     // Unix epoch timestamp read by DynamoDB TTL to auto-delete expired sessions
     [DynamoDBProperty("ttl")]
     public long Ttl { get; set; }

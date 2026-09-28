@@ -1,9 +1,12 @@
+using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text;
 using AuthStackId.AuthStack.Configuration;
+using AuthStackId.AuthStack.Email;
 using AuthStackId.AuthStack.Endpoints;
 using AuthStackId.AuthStack.Extensions;
 using AuthStackId.AuthStack.Hooks;
+using AuthStackId.AuthStack.Models;
 using AuthStackId.AuthStack.Providers;
 using AuthStackId.AuthStack.Services;
 using Microsoft.AspNetCore.Builder;
@@ -28,13 +31,20 @@ public class TestWebApp : IAsyncDisposable
     /// <summary>Shared provider instance — registered as singleton so tests can configure it.</summary>
     public TestOAuthProvider Provider { get; }
 
-    private TestWebApp(WebApplication app, HttpClient client, CookieHandler cookieHandler, TestAuthHooks hooks, TestOAuthProvider provider)
+    /// <summary>Non-null only when created with includeMagicLink: true — the sender AddAuthStack
+    /// would otherwise wire up for real (SMTP/SES) is replaced with this recording double.</summary>
+    public TestEmailSender? EmailSender { get; }
+
+    private TestWebApp(
+        WebApplication app, HttpClient client, CookieHandler cookieHandler,
+        TestAuthHooks hooks, TestOAuthProvider provider, TestEmailSender? emailSender)
     {
         _app = app;
         Client = client;
         _cookieHandler = cookieHandler;
         Hooks = hooks;
         Provider = provider;
+        EmailSender = emailSender;
     }
 
     public static async Task<TestWebApp> CreateAsync(
@@ -42,10 +52,15 @@ public class TestWebApp : IAsyncDisposable
         bool includeTestProvider = true,
         bool useHashCallback = false,
         int sessionIdleMinutes = 43200,
-        int? sessionAbsoluteMinutes = null)
+        int? sessionAbsoluteMinutes = null,
+        int? rotationGraceSeconds = null,
+        Action<AdminOptions>? admin = null,
+        bool includeMagicLink = false,
+        IReadOnlyDictionary<string, string?>? extraConfig = null)
     {
         var hooks = new TestAuthHooks();
         var provider = new TestOAuthProvider();
+        var emailSender = includeMagicLink ? new TestEmailSender() : null;
 
         var configValues = new Dictionary<string, string?>
         {
@@ -60,6 +75,20 @@ public class TestWebApp : IAsyncDisposable
         };
         if (sessionAbsoluteMinutes.HasValue)
             configValues["AuthStack:SessionAbsoluteMinutes"] = sessionAbsoluteMinutes.Value.ToString();
+        if (rotationGraceSeconds.HasValue)
+            configValues["AuthStack:RotationGraceSeconds"] = rotationGraceSeconds.Value.ToString();
+        if (includeMagicLink)
+        {
+            // FromAddress alone makes MagicLinkOptions.IsConfigured true; Sender:Host only needs to
+            // pass AddAuthStack's own startup guard — the real SmtpEmailSender it registers is
+            // swapped out for TestEmailSender below before anything tries to connect with it.
+            configValues["AuthStack:Providers:magic-link:FromAddress"] = "noreply@example.com";
+            configValues["AuthStack:Providers:magic-link:Sender:Type"] = "smtp";
+            configValues["AuthStack:Providers:magic-link:Sender:Host"] = "smtp.example.com";
+        }
+        if (extraConfig is not null)
+            foreach (var (key, value) in extraConfig)
+                configValues[key] = value;
 
         var config = new ConfigurationBuilder()
             .AddInMemoryCollection(configValues)
@@ -71,9 +100,11 @@ public class TestWebApp : IAsyncDisposable
         builder.Logging.ClearProviders();
         builder.Logging.SetMinimumLevel(LogLevel.None);
 
-        builder.Services
+        var authStackBuilder = builder.Services
             .AddAuthStack(builder.Configuration)
             .AddInMemoryStores();
+        if (admin is not null)
+            authStackBuilder.AddAdmin(admin);
 
         // Override NullAuthStackHooks with our singleton so all scopes share it
         builder.Services.AddSingleton<IAuthStackHooks>(hooks);
@@ -81,13 +112,16 @@ public class TestWebApp : IAsyncDisposable
         if (includeTestProvider)
             builder.Services.AddSingleton<IAuthStackOAuthProvider>(provider);
 
+        if (emailSender is not null)
+            builder.Services.AddScoped<IEmailSender>(_ => emailSender);
+
         var app = builder.Build();
         app.MapOAuthRoutes();
         await app.StartAsync();
 
         var cookieHandler = new CookieHandler(app.GetTestServer().CreateHandler());
         var client = new HttpClient(cookieHandler) { BaseAddress = new Uri("http://localhost") };
-        return new TestWebApp(app, client, cookieHandler, hooks, provider);
+        return new TestWebApp(app, client, cookieHandler, hooks, provider, emailSender);
     }
 
     public IServiceScope GetServiceScope() => _app.Services.CreateScope();
@@ -118,6 +152,19 @@ public class TestWebApp : IAsyncDisposable
         SetCsrfCookie(csrfRaw);
         return state;
     }
+
+    /// <summary>Issues an admin-API bearer token directly, bypassing the full sign-in flow — the
+    /// admin API validates tokens itself via IAuthService and needs no cookie or session.</summary>
+    public async Task<string> IssueAdminTokenAsync(string userId = "admin-1", string email = "admin@example.com", string name = "Admin User")
+    {
+        using var scope = GetServiceScope();
+        var auth = scope.ServiceProvider.GetRequiredService<IAuthService>();
+        return auth.IssueAccessToken(new AuthStackUser { UserId = userId, Email = email, Name = name });
+    }
+
+    /// <summary>Sets (or, with null, clears) the bearer token sent with every request from Client.</summary>
+    public void UseBearerToken(string? token) =>
+        Client.DefaultRequestHeaders.Authorization = token is null ? null : new AuthenticationHeaderValue("Bearer", token);
 
     public async ValueTask DisposeAsync()
     {

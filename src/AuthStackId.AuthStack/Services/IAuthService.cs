@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using AuthStackId.AuthStack.Models;
 
 namespace AuthStackId.AuthStack.Services;
@@ -25,6 +26,14 @@ public interface IAuthService
 
     /// <summary>Issues a short-lived access token JWT for the given user.</summary>
     string IssueAccessToken(AuthStackUser user);
+
+    /// <summary>Validates an access token issued by IssueAccessToken, checking signature, issuer,
+    /// audience (when configured) and lifetime with this AuthStack instance's own key — independent
+    /// of any JWT bearer authentication the app has set up for its own routes. Used to authenticate
+    /// the admin API, which an app that signs in some other way must still be able to reach.</summary>
+    /// <returns>The validated principal, or null if the token is missing, malformed, expired, or
+    /// improperly signed.</returns>
+    ClaimsPrincipal? ValidateAccessToken(string token);
 
     /// <summary>Creates a cryptographically random opaque refresh token string.</summary>
     string CreateRefreshToken();

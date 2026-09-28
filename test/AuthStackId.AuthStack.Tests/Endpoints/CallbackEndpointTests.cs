@@ -295,6 +295,68 @@ public class CallbackEndpointTests
     }
 
     [Fact]
+    public async Task Callback_LockedUser_RedirectsWithUserLocked()
+    {
+        await using var web = await TestWebApp.CreateAsync();
+        await RegisterUserAsync(web);
+
+        using (var scope = web.GetServiceScope())
+        {
+            var users = scope.ServiceProvider.GetRequiredService<IAuthStackUserStore>();
+            var user = await users.GetByEmailAsync("test@example.com");
+            user!.LockedAt = DateTimeOffset.UtcNow.ToString("O");
+            await users.SaveAsync(user);
+        }
+
+        var state2 = GetStateToken(web);
+        var response = await web.Client.GetAsync(
+            $"/authstack/oauth/callback?code=any&state={Uri.EscapeDataString(state2)}",
+            HttpCompletionOption.ResponseHeadersRead);
+
+        AssertFailureRedirect(response, "user_locked");
+        // The hook only ever ran at the original registration — the locked sign-in never reaches it.
+        Assert.Single(web.Hooks.SignInCalls);
+    }
+
+    [Fact]
+    public async Task Register_RaceCreatedUserIsLocked_ReturnsForbidden()
+    {
+        // The account didn't exist when /callback ran (a pending registration state was written),
+        // but by the time /register runs, a concurrent process has both created and locked it — the
+        // same "race: already registered" branch /register uses for an ordinary concurrent sign-up,
+        // now landing on a locked row.
+        await using var web = await TestWebApp.CreateAsync();
+        var state = GetStateToken(web);
+
+        var callbackResponse = await web.Client.GetAsync(
+            $"/authstack/oauth/callback?code=any&state={Uri.EscapeDataString(state)}",
+            HttpCompletionOption.ResponseHeadersRead);
+        var location = callbackResponse.Headers.Location!.ToString();
+        var nonce = Uri.UnescapeDataString(new Uri(location).Query.TrimStart('?')
+            .Split('&').Select(p => p.Split('=')).First(p => p[0] == "nonce")[1]);
+
+        using (var scope = web.GetServiceScope())
+        {
+            var users = scope.ServiceProvider.GetRequiredService<IAuthStackUserStore>();
+            await users.CreateAsync(new AuthStackUser
+            {
+                UserId = "concurrent-user",
+                Email = "test@example.com",
+                Name = "Concurrent",
+                CreatedAt = DateTimeOffset.UtcNow.ToString("O"),
+                LastLoginAt = DateTimeOffset.UtcNow.ToString("O"),
+                LockedAt = DateTimeOffset.UtcNow.ToString("O"),
+            });
+        }
+
+        var response = await web.Client.PostAsJsonAsync("/authstack/register", new { state = nonce, name = "Test User" });
+
+        Assert.Equal(System.Net.HttpStatusCode.Forbidden, response.StatusCode);
+        var json = await response.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("user_locked", json.GetProperty("error").GetString());
+    }
+
+    [Fact]
     public async Task Register_MissingState_ReturnsBadRequest()
     {
         await using var web = await TestWebApp.CreateAsync();

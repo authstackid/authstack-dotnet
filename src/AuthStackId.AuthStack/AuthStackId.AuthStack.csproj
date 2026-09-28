@@ -5,7 +5,11 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <PackageId>AuthStackId.AuthStack</PackageId>
-    <Version>0.0.0</Version>
+    <!-- The floor for -p:Version= overrides at pack time (see vendor/README.md in the portal
+         repo), kept in step with the last packed version so an unpacked build (the portal's
+         local ProjectReference path, or `dotnet run` here directly) shows a real number with its
+         git-sha suffix instead of a placeholder "0.0.0". -->
+    <Version>0.6.3</Version>
     <Authors>authstackid</Authors>
     <Description>OAuth integration layer for ASP.NET Core. Pair with @authstackid/authstack-ui to get ready-to-use sign-in components for web apps. Supports GitHub, Google, Microsoft, or any OIDC compliant IDP.</Description>
     <RepositoryUrl>https://github.com/authstackid/authstack-dotnet</RepositoryUrl>
@@ -25,6 +29,19 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="AuthStackId.AuthStack.Tests" />
+  </ItemGroup>
+
+  <!-- The admin page and its assets: a frozen copy of authstack-ui's dist/admin, refreshed by its
+       build:admin script (see Admin/wwwroot/version.txt). LogicalName gives predictable,
+       forward-slash resource names instead of MSBuild's dot-mangled default, so AdminEndpoints can
+       look each one up directly. -->
+  <ItemGroup>
+    <EmbeddedResource Include="Admin\wwwroot\**\*">
+      <!-- RecursiveDir carries the OS path separator (\ on Windows); normalized to / so the
+           logical name is deterministic regardless of the build machine, matching how
+           AdminEndpoints looks resources up. -->
+      <LogicalName>authstack-admin/$([System.String]::Copy('%(RecursiveDir)').Replace('\', '/'))%(Filename)%(Extension)</LogicalName>
+    </EmbeddedResource>
   </ItemGroup>
 
 </Project>

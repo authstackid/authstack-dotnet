@@ -8,6 +8,7 @@ using AuthStackId.AuthStack.Models;
 using AuthStackId.AuthStack.Providers;
 using AuthStackId.AuthStack.Providers.Oidc;
 using AuthStackId.AuthStack.Services;
+using AuthStackId.AuthStack.Statistics;
 using AuthStackId.AuthStack.Storage;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
@@ -95,6 +96,7 @@ public static class AuthEndpoints
             IAuthStackSessionStore sessions,
             IAuthStackStateStore authStates,
             IAuthStackHooks hooks,
+            IAuthStackStatsStore stats,
             IOptions<AuthStackOptions> options,
             HttpContext context,
             HttpRequest request,
@@ -218,6 +220,9 @@ public static class AuthEndpoints
                 bool extIsNew;
                 if (existingUser is not null)
                 {
+                    if (existingUser.LockedAt is not null)
+                        return await Fail(AuthStackErrorCodes.UserLocked, providerId);
+
                     extUser = existingUser;
                     extIsNew = false;
                     extUser.LastLoginAt = DateTimeOffset.UtcNow.ToString("O");
@@ -233,6 +238,8 @@ public static class AuthEndpoints
                         // Race: a concurrent sign-in created the account first. It is the same
                         // verified address, so record against the row that won.
                         extUser = (await users.GetByEmailAsync(userInfo.Email))!;
+                        if (extUser.LockedAt is not null)
+                            return await Fail(AuthStackErrorCodes.UserLocked, providerId);
                         extIsNew = false;
                         RecordIdentity(logger, extUser, providerId, userInfo.Subject);
                         await users.SaveAsync(extUser);
@@ -240,6 +247,7 @@ public static class AuthEndpoints
                 }
 
                 var extResult = await hooks.OnSignedInAsync(extUser, providerId, extIsNew);
+                await SignInStatsRecorder.RecordAsync(stats, extUser.UserId, extIsNew, logger);
                 var extSessionId = auth.CreateRefreshToken();
                 await sessions.CreateAsync(extUser.UserId, extSessionId, providerId, DateTimeOffset.UtcNow.ToString("O"));
                 await authStates.CompleteAsync(payload.ExtState, extUser.UserId, extSessionId, extResult.RedirectUrl);
@@ -253,12 +261,16 @@ public static class AuthEndpoints
 
             if (existingUser is not null)
             {
-                // Returning user — sign in directly
+                if (existingUser.LockedAt is not null)
+                    return await Fail(AuthStackErrorCodes.UserLocked, providerId);
+
+                // Returning user — sign in directly.
                 existingUser.LastLoginAt = DateTimeOffset.UtcNow.ToString("O");
                 RecordIdentity(logger, existingUser, providerId, userInfo.Subject);
                 await users.SaveAsync(existingUser);
 
                 var hookResult = await hooks.OnSignedInAsync(existingUser, providerId, isNew: false);
+                await SignInStatsRecorder.RecordAsync(stats, existingUser.UserId, isNew: false, logger);
                 var sessionId = auth.CreateRefreshToken();
                 await sessions.CreateAsync(existingUser.UserId, sessionId, providerId, DateTimeOffset.UtcNow.ToString("O"));
                 await authStates.CompleteAsync(nonce, existingUser.UserId, sessionId, hookResult.RedirectUrl);
@@ -310,16 +322,13 @@ public static class AuthEndpoints
             if (AuthStackSession is null)
                 return Results.Unauthorized();
 
-            // RFC 6819 §5.2.2.3: a rotated-tombstone appearing here means the old cookie was
-            // replayed after rotation — which implies theft. Cascade-revoke all user sessions so
-            // neither the attacker nor the real user retains a valid session; both must re-authenticate.
+            // A rotated tombstone here means the old cookie was replayed after rotation. Within the
+            // grace window this is most likely a crossed request (two tabs, or an app tab and a library
+            // dashboard tab both refreshing) rather than theft, so it is forwarded to the session that
+            // replaced it. Only outside the window — or past the hop cap, or a pre-upgrade tombstone with
+            // no recorded successor — is it treated as theft (RFC 6819 §5.2.2.3).
             if (AuthStackSession.IsRotated)
-            {
-                logger.LogWarning("[refresh] 401 reason=session_rotated_replayed UserId={UserId} — cascade-revoking all sessions", AuthStackSession.UserId);
-                await sessions.DeleteAllForUserAsync(AuthStackSession.UserId);
-                DeleteRefreshCookie(context, opts, prefix);
-                return Results.Unauthorized();
-            }
+                return await ForwardOrRevokeAsync(sessions, users, auth, opts, context, logger, AuthStackSession, prefix);
 
             // Note: DynamoDB TTL eviction may have up to ~48h lag; we enforce expiry at the application level
             // to ensure immediate revocation. InMemory store is redundant but harmless.
@@ -337,6 +346,14 @@ public static class AuthEndpoints
                 return Results.Unauthorized();
             }
 
+            if (user.LockedAt is not null)
+            {
+                logger.LogInformation("[refresh] 401 reason=user_locked UserId={UserId}", user.UserId);
+                await sessions.DeleteAllForUserAsync(user.UserId);
+                DeleteRefreshCookie(context, opts, prefix);
+                return Results.Unauthorized();
+            }
+
             // Enforce absolute session cap: if the original sign-in time plus the absolute limit has
             // passed, the session is expired regardless of recent activity. Delete and sign the user out.
             if (opts.SessionAbsoluteMinutes.HasValue
@@ -349,16 +366,22 @@ public static class AuthEndpoints
                 return Results.Unauthorized();
             }
 
+            // Generate the successor id before the CAS write so the tombstone can record it in the same
+            // conditional write — a tombstone never exists without already knowing its successor.
+            var newSessionId = auth.CreateRefreshToken();
+
             // Rotate: atomically claim the session via CAS. A false return means a concurrent /refresh
-            // request already rotated this session — the winning request already set the new cookie,
-            // so the client will retry with it. Return 401 without creating a second new session.
-            if (!await sessions.MarkRotatedAsync(incomingSessionId))
+            // request already rotated this session — re-read to pick up its successor and forward to it
+            // the same way a direct replay would be, instead of creating a second new session.
+            if (!await sessions.MarkRotatedAsync(incomingSessionId, newSessionId))
             {
-                logger.LogInformation("[refresh] 401 reason=concurrent_rotation_lost UserId={UserId} — another request won the CAS", AuthStackSession.UserId);
+                logger.LogInformation("[refresh] concurrent_rotation_lost UserId={UserId} — another request won the CAS, forwarding to its successor", AuthStackSession.UserId);
+                var raced = await sessions.GetAsync(incomingSessionId);
+                if (raced is { IsRotated: true })
+                    return await ForwardOrRevokeAsync(sessions, users, auth, opts, context, logger, raced, prefix);
                 return Results.Unauthorized();
             }
 
-            var newSessionId = auth.CreateRefreshToken();
             // Carry LoginAt forward so the absolute cap anchors to the original sign-in, not the rotation.
             await sessions.CreateAsync(user.UserId, newSessionId, AuthStackSession.Provider, AuthStackSession.LoginAt);
 
@@ -417,6 +440,9 @@ public static class AuthEndpoints
         var magicLinkOpts = app.ServiceProvider.GetRequiredService<IOptions<MagicLinkOptions>>();
         if (magicLinkOpts.Value.IsConfigured)
             MagicLinkEndpoints.MapMagicLinkRoutes(group, prefix);
+
+        // Admin area — only mapped when AddAdmin() was called with AllowAccess configured.
+        AdminEndpoints.AddAdminRoutes(group, prefix, app.ServiceProvider);
 
         // Extension flow endpoints — only registered when Extension flow is enabled
         var flows = app.ServiceProvider.GetRequiredService<IOptions<AuthStackOptions>>().Value.Flows;
@@ -526,9 +552,11 @@ public static class AuthEndpoints
             IAuthStackSessionStore sessions,
             IAuthStackStateStore authStates,
             IAuthStackHooks hooks,
+            IAuthStackStatsStore stats,
             IAuthService auth,
             IOptions<AuthStackOptions> options,
-            HttpContext context) =>
+            HttpContext context,
+            ILogger<AuthService> logger) =>
         {
             if (string.IsNullOrWhiteSpace(body.State))
                 return Results.BadRequest(new { error = "token_invalid", message = "state is required." });
@@ -544,12 +572,18 @@ public static class AuthEndpoints
             var existing = await users.GetByEmailAsync(authState.Email);
             if (existing is not null)
             {
+                if (existing.LockedAt is not null)
+                    return Results.Json(
+                        new { error = AuthStackErrorCodes.UserLocked, message = "This account has been locked." },
+                        statusCode: StatusCodes.Status403Forbidden);
+
                 existing.LastLoginAt = DateTimeOffset.UtcNow.ToString("O");
                 if (authState.Subject is not null)
                     ProviderIdentityRecorder.Record(existing, authState.Provider!, authState.Subject);
                 await users.SaveAsync(existing);
 
                 var existingHookResult = await hooks.OnSignedInAsync(existing, authState.Provider!, isNew: false);
+                await SignInStatsRecorder.RecordAsync(stats, existing.UserId, isNew: false, logger);
                 var existingSessionId = auth.CreateRefreshToken();
                 await sessions.CreateAsync(existing.UserId, existingSessionId, authState.Provider, DateTimeOffset.UtcNow.ToString("O"));
                 await authStates.DeleteAsync(body.State);
@@ -586,6 +620,7 @@ public static class AuthEndpoints
             }
 
             var newHookResult = await hooks.OnSignedInAsync(newUser, authState.Provider!, isNew: true);
+            await SignInStatsRecorder.RecordAsync(stats, newUser.UserId, isNew: true, logger);
             var newSessionId = auth.CreateRefreshToken();
             await sessions.CreateAsync(newUser.UserId, newSessionId, authState.Provider, DateTimeOffset.UtcNow.ToString("O"));
             await authStates.DeleteAsync(body.State);
@@ -653,6 +688,80 @@ public static class AuthEndpoints
 
         var callbackPath = options.UseHashCallback ? "/#/auth/callback" : "/auth/callback";
         return $"{BuildFrontendBase(options, request)}{callbackPath}{QueryString.Create(pairs)}";
+    }
+
+    private const int MaxRotationHops = 5;
+
+    /// <summary>Handles a /refresh request that landed on an already-rotated session: forwards it to the
+    /// live session at the end of the rotation chain when every hop is within its grace window, or treats
+    /// the replay as theft (RFC 6819 §5.2.2.3) — cascade-revoking the user's sessions — otherwise.</summary>
+    private static async Task<IResult> ForwardOrRevokeAsync(
+        IAuthStackSessionStore sessions,
+        IAuthStackUserStore users,
+        IAuthService auth,
+        AuthStackOptions opts,
+        HttpContext context,
+        ILogger logger,
+        AuthStackSession tombstone,
+        string prefix)
+    {
+        var successor = await FollowRotationChainAsync(sessions, tombstone, opts);
+        if (successor is null)
+        {
+            logger.LogWarning("[refresh] 401 reason=session_rotated_replayed UserId={UserId} — cascade-revoking all sessions", tombstone.UserId);
+            await sessions.DeleteAllForUserAsync(tombstone.UserId);
+            DeleteRefreshCookie(context, opts, prefix);
+            return Results.Unauthorized();
+        }
+
+        var user = await users.GetAsync(successor.UserId);
+        if (user is null)
+        {
+            logger.LogWarning("[refresh] 401 reason=user_not_found UserId={UserId}", successor.UserId);
+            return Results.Unauthorized();
+        }
+
+        AppendRefreshCookie(context, opts, successor.SessionId, prefix);
+        var accessToken = auth.IssueAccessToken(user);
+        // Prevent caching of tokens by browsers and intermediary proxies
+        context.Response.Headers.CacheControl = "no-store";
+        if (opts.UseAccessTokenCookie)
+        {
+            AppendAccessTokenCookie(context, opts, accessToken);
+            return Results.Ok(new { accessTokenInCookie = true });
+        }
+        return Results.Ok(new { accessToken });
+    }
+
+    /// <summary>Follows a rotation tombstone's SuccessorSessionId chain to the live session it leads to.
+    /// Each hop must be within AuthStackOptions.RotationGraceSeconds of its own RotatedAt, so a chain of
+    /// crossed requests converges on one live session while a genuinely stale replay does not. Returns
+    /// null — treated as theft by the caller — when a tombstone has no recorded successor (written before
+    /// this field existed), a hop is outside its window, the chain exceeds the hop cap, or a successor
+    /// cannot be found.</summary>
+    private static async Task<AuthStackSession?> FollowRotationChainAsync(
+        IAuthStackSessionStore sessions, AuthStackSession tombstone, AuthStackOptions opts)
+    {
+        var current = tombstone;
+        for (var hop = 0; hop < MaxRotationHops; hop++)
+        {
+            if (string.IsNullOrEmpty(current.SuccessorSessionId) || string.IsNullOrEmpty(current.RotatedAt))
+                return null;
+
+            if (!DateTimeOffset.TryParse(current.RotatedAt, out var rotatedAt)
+                || rotatedAt.AddSeconds(opts.RotationGraceSeconds) < DateTimeOffset.UtcNow)
+                return null;
+
+            var successor = await sessions.GetAsync(current.SuccessorSessionId);
+            if (successor is null)
+                return null;
+
+            if (!successor.IsRotated)
+                return successor;
+
+            current = successor;
+        }
+        return null;
     }
 
     private static void AppendRefreshCookie(HttpContext ctx, AuthStackOptions opts, string token, string prefix) =>

@@ -14,6 +14,14 @@ public interface IAuthStackHooks
     /// <summary>Called when a user logs out and their refresh token is revoked.
     /// Use this to perform additional cleanup such as revoking provider tokens or tracking logout events.</summary>
     Task OnSignedOutAsync(string userId, string provider);
+
+    /// <summary>Called after a user is locked (see <see cref="Services.IAuthStackUserAdmin"/>), once
+    /// their sessions have already been deleted. Use this to write your own audit trail — AuthStack
+    /// keeps no admin audit log of its own.</summary>
+    Task OnUserLockedAsync(string userId, string lockedBy, string? reason);
+
+    /// <summary>Called after a user is unlocked.</summary>
+    Task OnUserUnlockedAsync(string userId, string unlockedBy);
 }
 
 /// <summary>Default no-op implementation used when the consuming app does not register hooks.</summary>
@@ -23,4 +31,8 @@ internal class NullAuthStackHooks : IAuthStackHooks
         => Task.FromResult(AuthStackResult.Default());
 
     public Task OnSignedOutAsync(string userId, string provider) => Task.CompletedTask;
+
+    public Task OnUserLockedAsync(string userId, string lockedBy, string? reason) => Task.CompletedTask;
+
+    public Task OnUserUnlockedAsync(string userId, string unlockedBy) => Task.CompletedTask;
 }

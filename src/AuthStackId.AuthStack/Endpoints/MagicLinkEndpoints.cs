@@ -6,6 +6,7 @@ using AuthStackId.AuthStack.Email;
 using AuthStackId.AuthStack.Hooks;
 using AuthStackId.AuthStack.Models;
 using AuthStackId.AuthStack.Services;
+using AuthStackId.AuthStack.Statistics;
 using AuthStackId.AuthStack.Storage;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
@@ -28,6 +29,7 @@ internal static class MagicLinkEndpoints
         ml.MapPost("send", async (
             MagicLinkRequestBody body,
             IAuthStackMagicLinkStore tokenStore,
+            IAuthStackUserQuery userQuery,
             IMagicLinkEmailTemplate template,
             IEmailSender emailSender,
             IOptions<MagicLinkOptions> mlOptions,
@@ -40,6 +42,11 @@ internal static class MagicLinkEndpoints
 
             var email = body.Email.Trim().ToLowerInvariant();
             var opts  = mlOptions.Value;
+
+            // Same response either way — a locked address must read exactly like an unknown one.
+            var existingUser = await userQuery.FindByEmailAsync(email);
+            if (existingUser?.LockedAt is not null)
+                return Results.Ok(new { message = "If an account exists, a sign-in link has been sent." });
 
             var rawToken  = GenerateToken();
             var tokenHash = HashToken(rawToken);
@@ -104,6 +111,7 @@ internal static class MagicLinkEndpoints
             IAuthStackSessionStore sessions,
             IAuthStackStateStore authStates,
             IAuthStackHooks hooks,
+            IAuthStackStatsStore stats,
             IAuthService auth,
             IOptions<AuthStackOptions> options,
             HttpRequest request,
@@ -130,6 +138,9 @@ internal static class MagicLinkEndpoints
 
             if (existing is not null)
             {
+                if (existing.LockedAt is not null)
+                    return Results.Redirect($"{frontendBase}{errorPath}user_locked");
+
                 user  = existing;
                 isNew = false;
                 user.LastLoginAt = DateTimeOffset.UtcNow.ToString("O");
@@ -151,6 +162,8 @@ internal static class MagicLinkEndpoints
                 {
                     // Race: concurrent clicks of the same link; the other request already created the user.
                     user  = (await users.GetByEmailAsync(magicToken.Email))!;
+                    if (user.LockedAt is not null)
+                        return Results.Redirect($"{frontendBase}{errorPath}user_locked");
                     isNew = false;
                     user.LastLoginAt = DateTimeOffset.UtcNow.ToString("O");
                     await users.SaveAsync(user);
@@ -164,6 +177,7 @@ internal static class MagicLinkEndpoints
                 logger.LogWarning(ex, "OnSignedInAsync hook threw for magic-link user {UserId}", user.UserId);
                 hookResult = new AuthStackResult();
             }
+            await SignInStatsRecorder.RecordAsync(stats, user.UserId, isNew, logger);
 
             // Bridge into the existing /exchange flow: create a completed state entry so the
             // frontend can exchange the nonce for tokens without tokens ever appearing in a URL.

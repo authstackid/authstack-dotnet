@@ -67,8 +67,9 @@ public class RefreshEndpointTests
     }
 
     [Fact]
-    public async Task Refresh_ValidToken_OldTokenIsInvalidated()
+    public async Task Refresh_ValidToken_OldTokenIsForwardedToSuccessorWithinGraceWindow()
     {
+        // Default grace window (10s) comfortably covers the time a fast unit test takes between requests.
         await using var web = await TestWebApp.CreateAsync();
         await SignInAsync(web);
         var oldToken = web.GetRefreshToken()!;
@@ -76,13 +77,12 @@ public class RefreshEndpointTests
         // First refresh — rotates to a new token
         await web.Client.PostAsync("/authstack/refresh", null);
 
-        // Restore old token to simulate reuse attempt
+        // Restore old token — within the grace window this is forwarded to the successor, not theft.
         web.SetRefreshToken(oldToken);
 
-        // Second refresh with same token — should fail (token rotated)
         var response2 = await web.Client.PostAsync("/authstack/refresh", null);
 
-        Assert.Equal(System.Net.HttpStatusCode.Unauthorized, response2.StatusCode);
+        Assert.Equal(System.Net.HttpStatusCode.OK, response2.StatusCode);
     }
 
     [Fact]
@@ -132,9 +132,12 @@ public class RefreshEndpointTests
     }
 
     [Fact]
-    public async Task Refresh_TokenReuse_CascadesRevocationAndRejectsLegitimateSession()
+    public async Task Refresh_TokenReuse_OutsideGraceWindow_CascadesRevocationAndRejectsLegitimateSession()
     {
-        await using var web = await TestWebApp.CreateAsync();
+        // Zero grace window: a replay of an already-rotated cookie is outside it as soon as any time
+        // at all has passed, so this exercises the same theft path a stale replay would hit at any
+        // window size, deterministically.
+        await using var web = await TestWebApp.CreateAsync(rotationGraceSeconds: 0);
         await SignInAsync(web);
         var originalToken = web.GetRefreshToken()!;
 
@@ -143,7 +146,7 @@ public class RefreshEndpointTests
         Assert.Equal(System.Net.HttpStatusCode.OK, r1.StatusCode);
         var legitimateToken = web.GetRefreshToken()!;
 
-        // Attacker replays the already-rotated S1
+        // Attacker replays the already-rotated S1, outside the (zero-length) grace window
         web.SetRefreshToken(originalToken);
         var reuseResponse = await web.Client.PostAsync("/authstack/refresh", null);
 
@@ -157,10 +160,38 @@ public class RefreshEndpointTests
     }
 
     [Fact]
-    public async Task Refresh_ConcurrentRequests_OnlyOneSucceeds()
+    public async Task Refresh_ChainPastHopCap_CascadesRevocation()
     {
-        // Two simultaneous /refresh calls for the same session must not both succeed.
-        // The first to win the MarkRotatedAsync CAS gets 200; the other gets 401.
+        // A chain 6 rotations deep — one past FollowRotationChainAsync's 5-hop cap — so replaying the
+        // oldest cookie is theft even though every individual hop is well within its own grace window.
+        await using var web = await TestWebApp.CreateAsync();
+        await SignInAsync(web);
+        var firstToken = web.GetRefreshToken()!;
+
+        string? latestToken = null;
+        for (var i = 0; i < 6; i++)
+        {
+            var response = await web.Client.PostAsync("/authstack/refresh", null);
+            Assert.Equal(System.Net.HttpStatusCode.OK, response.StatusCode);
+            latestToken = web.GetRefreshToken();
+        }
+
+        web.SetRefreshToken(firstToken);
+        var replay = await web.Client.PostAsync("/authstack/refresh", null);
+        Assert.Equal(System.Net.HttpStatusCode.Unauthorized, replay.StatusCode);
+
+        // The cascade revoke takes the live session at the end of the chain too.
+        web.SetRefreshToken(latestToken!);
+        var latestAfterRevoke = await web.Client.PostAsync("/authstack/refresh", null);
+        Assert.Equal(System.Net.HttpStatusCode.Unauthorized, latestAfterRevoke.StatusCode);
+    }
+
+    [Fact]
+    public async Task Refresh_ConcurrentRequests_BothSucceedAndConvergeOnSameSession()
+    {
+        // Two simultaneous /refresh calls for the same session must not both create a new session.
+        // The first to win the MarkRotatedAsync CAS creates one; the other is forwarded to it within
+        // the grace window instead of getting a 401.
         await using var web = await TestWebApp.CreateAsync();
         await SignInAsync(web);
 
@@ -169,10 +200,39 @@ public class RefreshEndpointTests
         var t2 = web.Client.PostAsync("/authstack/refresh", null);
         var responses = await Task.WhenAll(t1, t2);
 
-        var statuses = responses.Select(r => (int)r.StatusCode).OrderBy(s => s).ToArray();
-        // Exactly one 200 and one 401 — no double-session creation.
-        Assert.Equal([200, 401], statuses);
+        Assert.All(responses, r => Assert.Equal(System.Net.HttpStatusCode.OK, r.StatusCode));
+
+        var cookies = responses.Select(ExtractRefreshCookie).ToArray();
+        Assert.All(cookies, c => Assert.NotNull(c));
+        Assert.Equal(cookies[0], cookies[1]);
     }
+
+    [Fact]
+    public async Task Refresh_ThreeWayRace_AllConvergeOnSameSession()
+    {
+        // Three tabs (or an app tab and two library dashboard tabs) refreshing at once should all end
+        // up pointing at the one session the CAS winner created, not two of them signed out.
+        await using var web = await TestWebApp.CreateAsync();
+        await SignInAsync(web);
+
+        var t1 = web.Client.PostAsync("/authstack/refresh", null);
+        var t2 = web.Client.PostAsync("/authstack/refresh", null);
+        var t3 = web.Client.PostAsync("/authstack/refresh", null);
+        var responses = await Task.WhenAll(t1, t2, t3);
+
+        Assert.All(responses, r => Assert.Equal(System.Net.HttpStatusCode.OK, r.StatusCode));
+
+        var cookies = responses.Select(ExtractRefreshCookie).ToArray();
+        Assert.All(cookies, c => Assert.NotNull(c));
+        Assert.Single(cookies.Distinct());
+    }
+
+    private static string? ExtractRefreshCookie(HttpResponseMessage response) =>
+        response.Headers.TryGetValues("Set-Cookie", out var setCookies)
+            ? setCookies
+                .Select(h => h.Split(';')[0].Trim())
+                .FirstOrDefault(h => h.StartsWith("auth_rt=", StringComparison.OrdinalIgnoreCase))
+            : null;
 
     [Fact]
     public async Task Refresh_UserDeletedAfterSessionCreation_ReturnsUnauthorized()
@@ -219,6 +279,40 @@ public class RefreshEndpointTests
     }
 
     [Fact]
+    public async Task Refresh_LockedUser_ReturnsUnauthorizedAndRevokesAllSessions()
+    {
+        await using var web = await TestWebApp.CreateAsync();
+        string sessionId;
+
+        using (var scope = web.GetServiceScope())
+        {
+            var sessions = scope.ServiceProvider.GetRequiredService<IAuthStackSessionStore>();
+            var users = scope.ServiceProvider.GetRequiredService<IAuthStackUserStore>();
+            var authService = scope.ServiceProvider.GetRequiredService<IAuthService>();
+
+            await users.CreateAsync(new AuthStackUser
+            {
+                UserId = "user-locked",
+                Email = "locked@example.com",
+                Name = "Locked",
+                LockedAt = DateTimeOffset.UtcNow.ToString("O"),
+            });
+
+            sessionId = authService.CreateRefreshToken();
+            await sessions.CreateAsync("user-locked", sessionId, "test", DateTimeOffset.UtcNow.ToString("O"));
+        }
+
+        web.SetRefreshToken(sessionId);
+        var response = await web.Client.PostAsync("/authstack/refresh", null);
+
+        Assert.Equal(System.Net.HttpStatusCode.Unauthorized, response.StatusCode);
+
+        using var scope2 = web.GetServiceScope();
+        var sessionQuery = scope2.ServiceProvider.GetRequiredService<IAuthStackSessionQuery>();
+        Assert.Empty(await sessionQuery.GetActiveSessionsAsync("user-locked"));
+    }
+
+    [Fact]
     public async Task Refresh_AbsoluteSessionNotYetExpired_Succeeds()
     {
         // Absolute cap of 60 minutes, idle of 30 minutes; session is only 30 minutes old — should still work.
@@ -240,24 +334,5 @@ public class RefreshEndpointTests
         var response = await web.Client.PostAsync("/authstack/refresh", null);
 
         Assert.Equal(System.Net.HttpStatusCode.OK, response.StatusCode);
-    }
-
-    [Fact]
-    public async Task Refresh_WebFlowNonceDoubleExchange_ReturnsNotFound()
-    {
-        await using var web = await TestWebApp.CreateAsync();
-        await SignInAsync(web);
-        var oldToken = web.GetRefreshToken()!;
-
-        // First refresh succeeds; cookie rotated
-        var response1 = await web.Client.PostAsync("/authstack/refresh", null);
-        Assert.Equal(System.Net.HttpStatusCode.OK, response1.StatusCode);
-
-        // Restore old token to simulate a replay attempt
-        web.SetRefreshToken(oldToken);
-
-        // Second refresh with old token should fail (token was rotated)
-        var response2 = await web.Client.PostAsync("/authstack/refresh", null);
-        Assert.Equal(System.Net.HttpStatusCode.Unauthorized, response2.StatusCode);
     }
 }

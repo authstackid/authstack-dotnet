@@ -57,15 +57,28 @@ public class EfCoreSessionStoreTests : IDisposable
     public async Task MarkRotatedAsync_FirstCaller_ReturnsTrue()
     {
         await _sut.CreateAsync("user-1", "session-1", "google", LoginAt());
-        Assert.True(await _sut.MarkRotatedAsync("session-1"));
+        Assert.True(await _sut.MarkRotatedAsync("session-1", "session-2"));
     }
 
     [Fact]
     public async Task MarkRotatedAsync_AlreadyRotated_ReturnsFalse()
     {
         await _sut.CreateAsync("user-1", "session-1", "google", LoginAt());
-        await _sut.MarkRotatedAsync("session-1");
-        Assert.False(await _sut.MarkRotatedAsync("session-1"));
+        await _sut.MarkRotatedAsync("session-1", "session-2");
+        Assert.False(await _sut.MarkRotatedAsync("session-1", "session-3"));
+    }
+
+    [Fact]
+    public async Task MarkRotatedAsync_RecordsSuccessorAndRotatedAt()
+    {
+        await _sut.CreateAsync("user-1", "session-1", "google", LoginAt());
+        await _sut.MarkRotatedAsync("session-1", "session-2");
+
+        var tombstone = await _sut.GetAsync("session-1");
+        Assert.NotNull(tombstone);
+        Assert.True(tombstone.IsRotated);
+        Assert.Equal("session-2", tombstone.SuccessorSessionId);
+        Assert.True(DateTimeOffset.Parse(tombstone.RotatedAt!) > DateTimeOffset.UtcNow.AddMinutes(-1));
     }
 
     [Fact]
@@ -84,5 +97,30 @@ public class EfCoreSessionStoreTests : IDisposable
         await _sut.DeleteAllForUserAsync("user-1");
         Assert.Null(await _sut.GetAsync("session-1"));
         Assert.Null(await _sut.GetAsync("session-2"));
+    }
+
+    [Fact]
+    public async Task GetActiveSessionsAsync_ExcludesOtherUsersAndRotated()
+    {
+        await _sut.CreateAsync("user-1", "session-live", "google", LoginAt());
+        await _sut.CreateAsync("user-1", "session-rotated", "google", LoginAt());
+        await _sut.MarkRotatedAsync("session-rotated", "session-live");
+        await _sut.CreateAsync("user-2", "session-other-user", "google", LoginAt());
+
+        var active = await _sut.GetActiveSessionsAsync("user-1");
+
+        Assert.Equal(["session-live"], active.Select(s => s.SessionId));
+    }
+
+    [Fact]
+    public async Task GetActiveSessionsAsync_NewestFirst()
+    {
+        var now = DateTimeOffset.UtcNow;
+        await _sut.CreateAsync("user-1", "session-older", "google", now.AddMinutes(-5).ToString("O"));
+        await _sut.CreateAsync("user-1", "session-newer", "google", now.ToString("O"));
+
+        var active = await _sut.GetActiveSessionsAsync("user-1");
+
+        Assert.Equal(["session-newer", "session-older"], active.Select(s => s.SessionId));
     }
 }

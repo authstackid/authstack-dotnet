@@ -23,6 +23,9 @@ public sealed class AuthStackOptionsValidator : IValidateOptions<AuthStackOption
         if (options.SessionAbsoluteMinutes.HasValue && options.SessionAbsoluteMinutes.Value <= 0)
             errors.Add("AuthStackOptions.SessionAbsoluteMinutes must be greater than zero when set.");
 
+        if (options.RotationGraceSeconds < 0)
+            errors.Add("AuthStackOptions.RotationGraceSeconds must not be negative.");
+
         // Absolute cap shorter than the idle window makes the idle setting unreachable —
         // the absolute always fires first. Warn early so the misconfiguration is caught at startup.
         if (options.SessionAbsoluteMinutes.HasValue &&

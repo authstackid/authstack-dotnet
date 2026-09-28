@@ -15,6 +15,7 @@ using AuthStackId.AuthStack.Storage.Dynamo;
 using AuthStackId.AuthStack.Storage.InMemory;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 
 namespace AuthStackId.AuthStack.Extensions;
@@ -34,7 +35,12 @@ public static class ServiceCollectionExtensions
         services.AddOptions<AuthStackOptions>().ValidateOnStart();
 
         services.AddScoped<IAuthService, AuthService>();
+        services.AddScoped<IAuthStackUserAdmin, AuthStackUserAdmin>();
         services.AddHttpClient();
+
+        // Backs UseAuthStackLockGate()'s per-request cache — registered unconditionally since it's
+        // cheap and the gate is opt-in at the app's own discretion, not at registration time.
+        services.AddMemoryCache();
 
         // Eagerly bind options to determine which providers are configured.
         // Each configured provider is registered as IAuthStackOAuthProvider so DI collects
@@ -93,6 +99,14 @@ public static class ServiceCollectionExtensions
 
         // Default no-op hooks — overridden by WithHooks<T>()
         services.AddScoped<IAuthStackHooks, NullAuthStackHooks>();
+
+        // Default no-op stats — overridden by AddDynamoStores/AddInMemoryStores/AddAllStoresEfCore.
+        // TryAdd so a store extension called before AddAuthStack (there is no such ordering today,
+        // but nothing enforces one) still wins over this default.
+        services.TryAddSingleton<IAuthStackStatsStore, NoOpStatsStore>();
+
+        // Default no-op audit log — same reasoning as the stats default above.
+        services.TryAddSingleton<IAuthStackAuditStore, NoOpAuditStore>();
 
         // Magic link — only registered when the provider entry is present and FromAddress is set.
         var magicLinkSection = configuration.GetSection($"{AuthStackOptions.SectionName}:Providers:magic-link");
@@ -156,10 +170,15 @@ public static class ServiceCollectionExtensions
 
         builder.Services.AddSingleton<DynamoAuthDb>();
         builder.Services.AddSingleton<IAuthStackUserStore, DynamoUserStore>();
+        builder.Services.AddSingleton<IAuthStackUserQuery, DynamoUserStore>();
+        builder.Services.AddSingleton<IAuthStackUserReindex, DynamoUserStore>();
         builder.Services.AddSingleton<IAuthStackSessionStore, DynamoSessionStore>();
+        builder.Services.AddSingleton<IAuthStackSessionQuery, DynamoSessionStore>();
         // IAuthStackStateStore is required for both the web nonce-exchange flow and the extension flow
         builder.Services.AddSingleton<IAuthStackStateStore, DynamoStateStore>();
         builder.Services.AddSingleton<IAuthStackMagicLinkStore, DynamoMagicLinkStore>();
+        builder.Services.AddSingleton<IAuthStackStatsStore, DynamoStatsStore>();
+        builder.Services.AddSingleton<IAuthStackAuditStore, DynamoAuditStore>();
 
         return builder;
     }
@@ -167,10 +186,22 @@ public static class ServiceCollectionExtensions
     /// <summary>Adds in-memory storage — suitable for testing only.</summary>
     public static AuthStackBuilder AddInMemoryStores(this AuthStackBuilder builder)
     {
-        builder.Services.AddSingleton<IAuthStackUserStore, InMemoryUserStore>();
-        builder.Services.AddSingleton<IAuthStackSessionStore, InMemorySessionStore>();
+        // Registered as the concrete type first and the interfaces resolved from that single
+        // instance: unlike the other backends, InMemory's state lives in the instance itself, so
+        // IAuthStackUserStore and IAuthStackUserQuery must share one rather than each getting its
+        // own singleton — otherwise a user created through one is invisible to the other.
+        builder.Services.AddSingleton<InMemoryUserStore>();
+        builder.Services.AddSingleton<IAuthStackUserStore>(sp => sp.GetRequiredService<InMemoryUserStore>());
+        builder.Services.AddSingleton<IAuthStackUserQuery>(sp => sp.GetRequiredService<InMemoryUserStore>());
+
+        builder.Services.AddSingleton<InMemorySessionStore>();
+        builder.Services.AddSingleton<IAuthStackSessionStore>(sp => sp.GetRequiredService<InMemorySessionStore>());
+        builder.Services.AddSingleton<IAuthStackSessionQuery>(sp => sp.GetRequiredService<InMemorySessionStore>());
+
         builder.Services.AddSingleton<IAuthStackStateStore, InMemoryStateStore>();
         builder.Services.AddSingleton<IAuthStackMagicLinkStore, InMemoryMagicLinkStore>();
+        builder.Services.AddSingleton<IAuthStackStatsStore, InMemoryStatsStore>();
+        builder.Services.AddSingleton<IAuthStackAuditStore, InMemoryAuditStore>();
         return builder;
     }
 }

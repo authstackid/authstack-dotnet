@@ -14,4 +14,11 @@ public class AuthStackSession
     /// <summary>ISO-8601 timestamp of the original sign-in. Carried through every rotation so
     /// the absolute session cap can be enforced regardless of how many times the session has been refreshed.</summary>
     public string LoginAt { get; set; } = string.Empty;
+    /// <summary>Set on a tombstone (IsRotated = true) to the session id that replaced it. Null on a live
+    /// session, and null on a tombstone written before this field existed. /refresh follows this to forward
+    /// a replayed old cookie to the live session instead of treating every rotation race as theft.</summary>
+    public string? SuccessorSessionId { get; set; }
+    /// <summary>ISO-8601 timestamp of the rotation that produced this tombstone. Null on a live session.
+    /// /refresh only follows SuccessorSessionId within AuthStackOptions.RotationGraceSeconds of this time.</summary>
+    public string? RotatedAt { get; set; }
 }

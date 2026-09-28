@@ -75,4 +75,36 @@ public class InMemorySessionStoreTests
         var retrieved = await _sut.GetAsync("session-id-1");
         Assert.Equal(loginAt, retrieved!.LoginAt);
     }
+
+    [Fact]
+    public async Task GetActiveSessionsAsync_ExcludesOtherUsersRotatedAndExpired()
+    {
+        await _sut.CreateAsync("user-1", "session-live", "google", LoginAt());
+        var rotated = await _sut.CreateAsync("user-1", "session-rotated", "google", LoginAt());
+        await _sut.MarkRotatedAsync("session-rotated", "session-live");
+        await _sut.CreateAsync("user-2", "session-other-user", "google", LoginAt());
+
+        var active = await _sut.GetActiveSessionsAsync("user-1");
+
+        Assert.Equal(["session-live"], active.Select(s => s.SessionId));
+    }
+
+    [Fact]
+    public async Task GetActiveSessionsAsync_NewestFirst()
+    {
+        var now = DateTimeOffset.UtcNow;
+        await _sut.CreateAsync("user-1", "session-older", "google", now.AddMinutes(-5).ToString("O"));
+        await _sut.CreateAsync("user-1", "session-newer", "google", now.ToString("O"));
+
+        var active = await _sut.GetActiveSessionsAsync("user-1");
+
+        Assert.Equal(["session-newer", "session-older"], active.Select(s => s.SessionId));
+    }
+
+    [Fact]
+    public async Task GetActiveSessionsAsync_NoSessions_ReturnsEmpty()
+    {
+        var active = await _sut.GetActiveSessionsAsync("nobody");
+        Assert.Empty(active);
+    }
 }

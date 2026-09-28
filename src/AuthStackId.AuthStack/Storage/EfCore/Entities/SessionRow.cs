@@ -9,4 +9,6 @@ internal class SessionRow
     public long ExpiresAt { get; set; }
     public string CreatedAt { get; set; } = "";
     public bool IsRotated { get; set; }
+    public string? SuccessorSessionId { get; set; }
+    public string? RotatedAt { get; set; }
 }

@@ -43,7 +43,7 @@ public class EfCoreConcurrencyTests : IDisposable
         await store.CreateAsync("user-1", "session-concurrent", "google", LoginAt());
 
         var results = await Task.WhenAll(
-            Enumerable.Range(0, 5).Select(_ => store.MarkRotatedAsync("session-concurrent")));
+            Enumerable.Range(0, 5).Select(i => store.MarkRotatedAsync("session-concurrent", $"session-successor-{i}")));
 
         Assert.Equal(1, results.Count(r => r));
         Assert.Equal(4, results.Count(r => !r));

@@ -17,6 +17,13 @@ public class AuthStackOptions
     /// When set, the user is signed out after this many minutes regardless of activity.</summary>
     public int? SessionAbsoluteMinutes { get; set; } = null;
 
+    /// <summary>How long after rotation a replayed old refresh cookie is still forwarded to the session
+    /// that replaced it, instead of being treated as a stolen cookie. Covers two concurrent /refresh calls
+    /// racing on the same cookie (two tabs, or an app tab and a library dashboard tab). Past this window,
+    /// or past the 5-hop chain-following cap, a replay is treated as theft (RFC 6819 §5.2.2.3) and
+    /// cascade-revokes the user's sessions, as it always has.</summary>
+    public int RotationGraceSeconds { get; set; } = 10;
+
     /// <summary>Which OAuth flows to enable. Defaults to Web only.</summary>
     public AuthFlows Flows { get; set; } = AuthFlows.Web;
 

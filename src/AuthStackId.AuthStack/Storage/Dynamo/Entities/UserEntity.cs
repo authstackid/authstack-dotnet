@@ -14,11 +14,31 @@ internal class UserEntity
     [DynamoDBProperty("name")]
     public string Name { get; set; } = string.Empty;
 
+    // Range key of created-index: read backwards (newest first) for the admin Users page.
+    // Written in one UTC "O" format everywhere CreatedAt is set, so text order is time order.
+    [DynamoDBGlobalSecondaryIndexRangeKey("created-index")]
     [DynamoDBProperty("createdAt")]
     public string CreatedAt { get; set; } = string.Empty;
 
     [DynamoDBProperty("lastLoginAt")]
     public string LastLoginAt { get; set; } = string.Empty;
+
+    [DynamoDBProperty("lockedAt")]
+    public string? LockedAt { get; set; }
+
+    [DynamoDBProperty("lockedBy")]
+    public string? LockedBy { get; set; }
+
+    [DynamoDBProperty("lockReason")]
+    public string? LockReason { get; set; }
+
+    /// <summary>Hash key of created-index: a constant so every user sits in the one partition a
+    /// query can read backwards by CreatedAt. Users saved before this field existed have no "kind"
+    /// attribute and so are absent from the index until their next save (sign-in) writes it; a
+    /// one-time backfill for the rest ships with phase 4.</summary>
+    [DynamoDBGlobalSecondaryIndexHashKey("created-index")]
+    [DynamoDBProperty("kind")]
+    public string Kind { get; set; } = "user";
 
     /// <summary>JSON map of provider name to the provider identity that last proved this address.
     /// Null when the user has never signed in through a provider — a magic-link-only user, or any

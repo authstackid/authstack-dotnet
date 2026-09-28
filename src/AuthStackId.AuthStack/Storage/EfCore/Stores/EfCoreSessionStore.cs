@@ -9,7 +9,7 @@ namespace AuthStackId.AuthStack.Storage.EfCore.Stores;
 internal class EfCoreSessionStore(
     IDbContextFactory<AuthStackDbContext> factory,
     IOptions<AuthStackOptions> authOptions,
-    IOptions<EfCoreOptions> efOptions) : IAuthStackSessionStore
+    IOptions<EfCoreOptions> efOptions) : IAuthStackSessionStore, IAuthStackSessionQuery
 {
     private readonly int _sessionIdleMinutes = authOptions.Value.SessionIdleMinutes;
     private readonly TimeSpan _tombstoneTtl = efOptions.Value.RotationTombstoneTtl;
@@ -49,14 +49,17 @@ internal class EfCoreSessionStore(
         return row is null ? null : ToModel(row);
     }
 
-    public async Task<bool> MarkRotatedAsync(string sessionId)
+    public async Task<bool> MarkRotatedAsync(string sessionId, string successorSessionId)
     {
         await using var ctx = factory.CreateDbContext();
-        var tombstone = DateTimeOffset.UtcNow.Add(_tombstoneTtl).ToUnixTimeSeconds();
+        var now = DateTimeOffset.UtcNow;
+        var tombstone = now.Add(_tombstoneTtl).ToUnixTimeSeconds();
         var rows = await ctx.Sessions
             .Where(s => s.SessionId == sessionId && !s.IsRotated)
             .ExecuteUpdateAsync(s => s
                 .SetProperty(e => e.IsRotated, true)
+                .SetProperty(e => e.SuccessorSessionId, successorSessionId)
+                .SetProperty(e => e.RotatedAt, now.ToString("O"))
                 .SetProperty(e => e.ExpiresAt, tombstone));
         return rows > 0;
     }
@@ -73,6 +76,17 @@ internal class EfCoreSessionStore(
         await ctx.Sessions.Where(s => s.SessionId == sessionId).ExecuteDeleteAsync();
     }
 
+    public async Task<IReadOnlyList<AuthStackSession>> GetActiveSessionsAsync(string userId)
+    {
+        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        await using var ctx = factory.CreateDbContext();
+        var rows = await ctx.Sessions
+            .Where(s => s.UserId == userId && !s.IsRotated && s.ExpiresAt > now)
+            .OrderByDescending(s => s.LoginAt)
+            .ToListAsync();
+        return rows.Select(ToModel).ToList();
+    }
+
     private static AuthStackSession ToModel(SessionRow row) => new()
     {
         SessionId = row.SessionId,
@@ -81,6 +95,8 @@ internal class EfCoreSessionStore(
         LoginAt = row.LoginAt,
         ExpiresAt = DateTimeOffset.FromUnixTimeSeconds(row.ExpiresAt).ToString("O"),
         CreatedAt = row.CreatedAt,
-        IsRotated = row.IsRotated
+        IsRotated = row.IsRotated,
+        SuccessorSessionId = row.SuccessorSessionId,
+        RotatedAt = row.RotatedAt,
     };
 }

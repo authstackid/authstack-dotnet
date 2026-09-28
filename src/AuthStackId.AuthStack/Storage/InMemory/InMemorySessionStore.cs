@@ -5,7 +5,7 @@ using Microsoft.Extensions.Options;
 
 namespace AuthStackId.AuthStack.Storage.InMemory;
 
-public class InMemorySessionStore(IOptions<AuthStackOptions> options) : IAuthStackSessionStore
+public class InMemorySessionStore(IOptions<AuthStackOptions> options) : IAuthStackSessionStore, IAuthStackSessionQuery
 {
     private readonly int _sessionIdleMinutes = options.Value.SessionIdleMinutes;
     private readonly ConcurrentDictionary<string, AuthStackSession> _sessions = new();
@@ -41,7 +41,7 @@ public class InMemorySessionStore(IOptions<AuthStackOptions> options) : IAuthSta
         return Task.FromResult<AuthStackSession?>(AuthStackSession);
     }
 
-    public Task<bool> MarkRotatedAsync(string sessionId)
+    public Task<bool> MarkRotatedAsync(string sessionId, string successorSessionId)
     {
         if (!_sessions.TryGetValue(sessionId, out var session) || session.IsRotated)
             return Task.FromResult(false);
@@ -55,6 +55,8 @@ public class InMemorySessionStore(IOptions<AuthStackOptions> options) : IAuthSta
             LoginAt = session.LoginAt,
             CreatedAt = session.CreatedAt,
             IsRotated = true,
+            SuccessorSessionId = successorSessionId,
+            RotatedAt = DateTimeOffset.UtcNow.ToString("O"),
             ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(5).ToString("O"),
         };
         // TryUpdate is a CAS: succeeds only if the current value is still the same reference.
@@ -77,5 +79,16 @@ public class InMemorySessionStore(IOptions<AuthStackOptions> options) : IAuthSta
     {
         _sessions.TryRemove(sessionId, out _);
         return Task.CompletedTask;
+    }
+
+    public Task<IReadOnlyList<AuthStackSession>> GetActiveSessionsAsync(string userId)
+    {
+        var now = DateTimeOffset.UtcNow;
+        IReadOnlyList<AuthStackSession> active = _sessions.Values
+            .Where(s => s.UserId == userId && !s.IsRotated
+                && DateTimeOffset.TryParse(s.ExpiresAt, out var expiresAt) && expiresAt > now)
+            .OrderByDescending(s => s.LoginAt, StringComparer.Ordinal)
+            .ToList();
+        return Task.FromResult(active);
     }
 }

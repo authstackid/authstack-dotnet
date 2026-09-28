@@ -1,3 +1,4 @@
+using AuthStackId.AuthStack.Configuration;
 using AuthStackId.AuthStack.Email;
 using AuthStackId.AuthStack.Hooks;
 using Microsoft.Extensions.DependencyInjection;
@@ -12,6 +13,18 @@ public class AuthStackBuilder(IServiceCollection services)
     public AuthStackBuilder WithHooks<T>() where T : class, IAuthStackHooks
     {
         Services.AddScoped<IAuthStackHooks, T>();
+        return this;
+    }
+
+    /// <summary>Turns on the admin area at {prefix}/admin — sign-in stats, a user list and each user's
+    /// sessions, from data AuthStack already has. Maps nothing until AllowAccess is called inside
+    /// configure; see AdminOptions.AllowAccess.</summary>
+    public AuthStackBuilder AddAdmin(Action<AdminOptions> configure)
+    {
+        ArgumentNullException.ThrowIfNull(configure);
+        var options = new AdminOptions();
+        configure(options);
+        Services.AddSingleton(options);
         return this;
     }
 

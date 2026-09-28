@@ -23,6 +23,7 @@ public static class AuthStackBuilderEfCoreExtensions
     {
         RegisterOptions(builder, configure);
         builder.Services.AddSingleton<IAuthStackUserStore, EfCoreUserStore>();
+        builder.Services.AddSingleton<IAuthStackUserQuery, EfCoreUserStore>();
         return builder;
     }
 
@@ -40,6 +41,7 @@ public static class AuthStackBuilderEfCoreExtensions
     {
         RegisterOptions(builder, configure);
         builder.Services.AddSingleton<IAuthStackSessionStore, EfCoreSessionStore>();
+        builder.Services.AddSingleton<IAuthStackSessionQuery, EfCoreSessionStore>();
         builder.Services.AddSingleton<IAuthStackStateStore, EfCoreStateStore>();
         builder.Services.AddSingleton<IAuthStackMagicLinkStore, EfCoreMagicLinkStore>();
         return builder;
@@ -57,9 +59,13 @@ public static class AuthStackBuilderEfCoreExtensions
     {
         RegisterOptions(builder, configure);
         builder.Services.AddSingleton<IAuthStackUserStore, EfCoreUserStore>();
+        builder.Services.AddSingleton<IAuthStackUserQuery, EfCoreUserStore>();
         builder.Services.AddSingleton<IAuthStackSessionStore, EfCoreSessionStore>();
+        builder.Services.AddSingleton<IAuthStackSessionQuery, EfCoreSessionStore>();
         builder.Services.AddSingleton<IAuthStackStateStore, EfCoreStateStore>();
         builder.Services.AddSingleton<IAuthStackMagicLinkStore, EfCoreMagicLinkStore>();
+        builder.Services.AddSingleton<IAuthStackStatsStore, EfCoreStatsStore>();
+        builder.Services.AddSingleton<IAuthStackAuditStore, EfCoreAuditStore>();
         return builder;
     }
 

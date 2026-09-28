@@ -12,7 +12,11 @@ namespace AuthStackId.AuthStack.Services;
 public class AuthService(IOptions<AuthStackOptions> options) : IAuthService
 {
     private readonly AuthStackOptions _options = options.Value;
-    private readonly JwtSecurityTokenHandler _handler = new();
+    // MapInboundClaims off: without it, ValidateToken silently renames well-known claims on the way
+    // out (e.g. "email" becomes the long http://schemas.xmlsoap.org/.../emailaddress URI), so a
+    // principal built from a validated token wouldn't carry the same claim names IssueAccessToken
+    // put in — including for AdminOptions.AllowAccess predicates reading ctx.User.
+    private readonly JwtSecurityTokenHandler _handler = new() { MapInboundClaims = false };
     private readonly SymmetricSecurityKey _key =
         new(Encoding.UTF8.GetBytes(options.Value.JwtSecret));
 
@@ -92,6 +96,31 @@ public class AuthService(IOptions<AuthStackOptions> options) : IAuthService
             SigningCredentials = new SigningCredentials(_key, SecurityAlgorithms.HmacSha256)
         };
         return _handler.CreateEncodedJwt(descriptor);
+    }
+
+    public ClaimsPrincipal? ValidateAccessToken(string token)
+    {
+        var validationParams = new TokenValidationParameters
+        {
+            ValidateIssuer = true,
+            ValidIssuer = _options.JwtIssuer,
+            ValidateAudience = !string.IsNullOrEmpty(_options.JwtAudience),
+            ValidAudience = _options.JwtAudience,
+            ValidateLifetime = true,
+            IssuerSigningKey = _key,
+        };
+
+        try
+        {
+            return _handler.ValidateToken(token, validationParams, out _);
+        }
+        // SecurityTokenException covers expiry, signature and issuer/audience mismatches;
+        // ArgumentException covers a string that isn't even a well-formed JWT (e.g. a garbage
+        // bearer value) — both mean "not a valid access token", which the caller treats as no token.
+        catch (Exception ex) when (ex is SecurityTokenException or ArgumentException)
+        {
+            return null;
+        }
     }
 
     public string CreateRefreshToken()

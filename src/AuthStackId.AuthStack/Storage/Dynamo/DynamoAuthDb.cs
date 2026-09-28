@@ -50,4 +50,22 @@ internal class DynamoAuthDb
         var search = Context.FromQueryAsync<T>(config);
         return await search.GetRemainingAsync();
     }
+
+    /// <summary>One page of a GSI query, newest (highest sort key) first. PaginationToken is
+    /// DynamoDB's own opaque cursor — round-tripped by the caller, never parsed.</summary>
+    public async Task<(List<T> Items, string? NextCursor)> QueryPageDescendingAsync<T>(
+        string indexName, string keyName, string keyValue, int pageSize, string? cursor)
+    {
+        var config = new QueryOperationConfig
+        {
+            IndexName = indexName,
+            Filter = new QueryFilter(keyName, QueryOperator.Equal, keyValue),
+            BackwardSearch = true,
+            Limit = pageSize,
+            PaginationToken = cursor,
+        };
+        var search = Context.FromQueryAsync<T>(config);
+        var items = await search.GetNextSetAsync();
+        return (items, search.IsDone ? null : search.PaginationToken);
+    }
 }
