@@ -52,7 +52,7 @@ internal class RedisStateStore(
     {
         var value = await _db.StringGetAsync(StateKey(stateToken));
         if (value.IsNullOrEmpty) return null;
-        var state = JsonSerializer.Deserialize<AuthStackState>(value!, JsonOptions);
+        var state = JsonSerializer.Deserialize<AuthStackState>(value.ToString(), JsonOptions);
         if (state is null) return null;
         return DateTimeOffset.Parse(state.ExpiresAt) > DateTimeOffset.UtcNow ? state : null;
     }
@@ -108,7 +108,7 @@ internal class RedisStateStore(
     {
         var value = await _db.StringGetAsync(StateKey(stateToken));
         if (value.IsNullOrEmpty) return (null, TimeSpan.Zero);
-        var state = JsonSerializer.Deserialize<AuthStackState>(value!, JsonOptions);
+        var state = JsonSerializer.Deserialize<AuthStackState>(value.ToString(), JsonOptions);
         if (state is null) return (null, TimeSpan.Zero);
         var ttl = DateTimeOffset.Parse(state.ExpiresAt) - DateTimeOffset.UtcNow;
         return (state, ttl);

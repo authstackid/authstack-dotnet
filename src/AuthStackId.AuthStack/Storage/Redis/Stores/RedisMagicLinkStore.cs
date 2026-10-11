@@ -37,7 +37,7 @@ internal class RedisMagicLinkStore(
         // Requires Redis 6.2+.
         var value = await _db.StringGetDeleteAsync(MagicLinkKey(tokenHash));
         if (value.IsNullOrEmpty) return null;
-        var token = JsonSerializer.Deserialize<MagicLinkToken>(value!, JsonOptions);
+        var token = JsonSerializer.Deserialize<MagicLinkToken>(value.ToString(), JsonOptions);
         if (token is null) return null;
         // In-value expiry check guards against Redis TTL lag.
         return DateTimeOffset.Parse(token.ExpiresAt) > DateTimeOffset.UtcNow ? token : null;

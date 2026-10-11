@@ -64,7 +64,7 @@ return 1";
     {
         var value = await _db.StringGetAsync(SessionKey(sessionId));
         if (value.IsNullOrEmpty) return null;
-        var session = JsonSerializer.Deserialize<AuthStackSession>(value!, JsonOptions);
+        var session = JsonSerializer.Deserialize<AuthStackSession>(value.ToString(), JsonOptions);
         if (session is null) return null;
         // Guard against Redis TTL lag — mirror the in-value expiry check used in other stores.
         return DateTimeOffset.Parse(session.ExpiresAt) > DateTimeOffset.UtcNow ? session : null;
@@ -109,7 +109,7 @@ return 1";
             // A member with no key left is a tombstone or session GetAsync already lazily reaped
             // via its own TTL check — the set is best-effort membership, not the source of truth.
             if (value.IsNullOrEmpty) continue;
-            var session = JsonSerializer.Deserialize<AuthStackSession>(value!, JsonOptions);
+            var session = JsonSerializer.Deserialize<AuthStackSession>(value.ToString(), JsonOptions);
             if (session is null || session.IsRotated) continue;
             if (!DateTimeOffset.TryParse(session.ExpiresAt, out var expiresAt) || expiresAt <= now) continue;
             sessions.Add(session);
