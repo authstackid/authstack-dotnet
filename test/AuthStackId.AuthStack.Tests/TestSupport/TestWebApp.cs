@@ -56,7 +56,8 @@ public class TestWebApp : IAsyncDisposable
         int? rotationGraceSeconds = null,
         Action<AdminOptions>? admin = null,
         bool includeMagicLink = false,
-        IReadOnlyDictionary<string, string?>? extraConfig = null)
+        IReadOnlyDictionary<string, string?>? extraConfig = null,
+        Action<IServiceCollection>? services = null)
     {
         var hooks = new TestAuthHooks();
         var provider = new TestOAuthProvider();
@@ -114,6 +115,8 @@ public class TestWebApp : IAsyncDisposable
 
         if (emailSender is not null)
             builder.Services.AddScoped<IEmailSender>(_ => emailSender);
+
+        services?.Invoke(builder.Services);
 
         var app = builder.Build();
         app.MapOAuthRoutes();

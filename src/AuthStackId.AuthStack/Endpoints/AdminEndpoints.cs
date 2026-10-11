@@ -371,7 +371,7 @@ internal static class AdminEndpoints
     /// active users) beside the all-time stock (total users). No compare bucket — every figure here
     /// is either a stock or the interval's own arrivals, so there is nothing to diff against.</summary>
     private static async Task<IResult> GetStats(
-        string? period, IAuthStackStatsStore stats, IAuthStackUserQuery userQuery)
+        string? period, IAuthStackStatsStore stats, IAuthStackUserQuery userQuery, IServiceProvider services)
     {
         var currentPeriod = string.IsNullOrWhiteSpace(period)
             ? DateTimeOffset.UtcNow.ToString("yyyy-MM-dd")
@@ -387,6 +387,21 @@ internal static class AdminEndpoints
         {
             var anyUsers = await userQuery.ListNewestFirstAsync(null, pageSize: 1);
             needsSetup = anyUsers.Users.Count > 0;
+
+            // The check above still misses its own worst case: on a backend whose "newest first"
+            // listing depends on an index some rows lack (DynamoDB's created-index — see
+            // IAuthStackUserReindex), it is exactly the rows needing reindexing that
+            // ListNewestFirstAsync cannot see. If every user is affected, that query returns empty
+            // and the check above wrongly concludes there is nothing to set up. Ask the backend
+            // directly, off the base table rather than the index — only reached here, inside the
+            // same SignUps-is-zero gate, so a healthy stage with real sign-up history never pays for
+            // this scan.
+            if (!needsSetup)
+            {
+                var reindex = services.GetService<IAuthStackUserReindex>();
+                if (reindex is not null)
+                    needsSetup = await reindex.HasUnindexedUsersAsync();
+            }
         }
 
         return Results.Ok(new

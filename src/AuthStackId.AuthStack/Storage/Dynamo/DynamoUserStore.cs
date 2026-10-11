@@ -156,6 +156,31 @@ internal class DynamoUserStore(DynamoAuthDb db) : IAuthStackUserStore, IAuthStac
         return fixedCount;
     }
 
+    /// <summary>Stops at the first page that has a match, rather than paging the whole table the way
+    /// <see cref="ReindexMissingAsync"/> must to fix every row.</summary>
+    public async Task<bool> HasUnindexedUsersAsync(CancellationToken ct = default)
+    {
+        var usersTable = db.TablePrefix + "authstack-users";
+        Dictionary<string, AttributeValue>? lastKey = null;
+
+        do
+        {
+            var scan = await db.RawClient.ScanAsync(new ScanRequest
+            {
+                TableName = usersTable,
+                FilterExpression = "attribute_not_exists(kind) AND attribute_not_exists(ownerId)",
+                ExclusiveStartKey = lastKey,
+            }, ct);
+
+            if (scan.Items.Count > 0)
+                return true;
+
+            lastKey = scan.LastEvaluatedKey?.Count > 0 ? scan.LastEvaluatedKey : null;
+        } while (lastKey is not null);
+
+        return false;
+    }
+
     private static AuthStackUser ToModel(UserEntity e) => new()
     {
         UserId = e.UserId,

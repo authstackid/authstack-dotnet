@@ -10,8 +10,8 @@ namespace AuthStackId.AuthStack.Tests.Endpoints;
 
 public class AdminStatsEndpointsTests
 {
-    private static async Task<TestWebApp> CreateAllowedAsync() =>
-        await TestWebApp.CreateAsync(admin: a => a.AllowAccess(_ => ValueTask.FromResult(true)));
+    private static async Task<TestWebApp> CreateAllowedAsync(Action<IServiceCollection>? services = null) =>
+        await TestWebApp.CreateAsync(admin: a => a.AllowAccess(_ => ValueTask.FromResult(true)), services: services);
 
     private static async Task SeedUserAsync(TestWebApp web, string userId, string email, DateTimeOffset createdAt)
     {
@@ -53,6 +53,70 @@ public class AdminStatsEndpointsTests
         var body = await response.Content.ReadFromJsonAsync<JsonElement>();
 
         Assert.True(body.GetProperty("needsSetup").GetBoolean());
+    }
+
+    /// <summary>
+    /// The blind spot found live on a deployed stage: every real user predated the created-index GSI,
+    /// so ListNewestFirstAsync — what the check above reads — saw none of them and concluded (wrongly)
+    /// that there was nothing to set up. Only a check off the base table can tell the difference
+    /// between "no users" and "users the index cannot see".
+    /// </summary>
+    [Fact]
+    public async Task GetStats_NoIndexedUsersButBackendReportsUnindexedOnes_StillNeedsSetup()
+    {
+        await using var web = await CreateAllowedAsync(
+            services => services.AddSingleton<IAuthStackUserReindex>(new FakeUserReindex(hasUnindexed: true)));
+        web.UseBearerToken(await web.IssueAdminTokenAsync());
+
+        var response = await web.Client.GetAsync("/authstack/admin/api/stats");
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+
+        Assert.True(body.GetProperty("needsSetup").GetBoolean());
+    }
+
+    [Fact]
+    public async Task GetStats_BackendReportsNothingUnindexed_DoesNotNeedSetup()
+    {
+        await using var web = await CreateAllowedAsync(
+            services => services.AddSingleton<IAuthStackUserReindex>(new FakeUserReindex(hasUnindexed: false)));
+        web.UseBearerToken(await web.IssueAdminTokenAsync());
+
+        var response = await web.Client.GetAsync("/authstack/admin/api/stats");
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+
+        Assert.False(body.GetProperty("needsSetup").GetBoolean());
+    }
+
+    /// <summary>The backend check can mean a table scan, so it is skipped once the cheap check above
+    /// already has an answer.</summary>
+    [Fact]
+    public async Task GetStats_SignUpsAlreadyRecorded_NeverAsksTheBackendCheck()
+    {
+        var reindex = new FakeUserReindex(hasUnindexed: true);
+        await using var web = await CreateAllowedAsync(services => services.AddSingleton<IAuthStackUserReindex>(reindex));
+        web.UseBearerToken(await web.IssueAdminTokenAsync());
+        using (var scope = web.GetServiceScope())
+        {
+            var stats = scope.ServiceProvider.GetRequiredService<IAuthStackStatsStore>();
+            await stats.IncrementAsync([new StatsCounterUpdate("all-time", "SignUps", 1)]);
+        }
+
+        await web.Client.GetAsync("/authstack/admin/api/stats");
+
+        Assert.False(reindex.Asked);
+    }
+
+    private sealed class FakeUserReindex(bool hasUnindexed) : IAuthStackUserReindex
+    {
+        public bool Asked { get; private set; }
+
+        public Task<int> ReindexMissingAsync(CancellationToken ct = default) => Task.FromResult(0);
+
+        public Task<bool> HasUnindexedUsersAsync(CancellationToken ct = default)
+        {
+            Asked = true;
+            return Task.FromResult(hasUnindexed);
+        }
     }
 
     [Fact]
