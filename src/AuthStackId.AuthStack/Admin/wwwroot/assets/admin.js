@@ -337,8 +337,8 @@ var AuthStackAdmin = (function (exports) {
         }
         render() {
             return b `
-            <div class="rl-stack rl-gap-2xl">
-                <div class="admin-dashboard-head rl-split rl-align-center rl-gap-l">
+            <div class="rl-column rl-gap-2xl">
+                <div class="admin-dashboard-head rl-row rl-justify-between rl-align-center rl-gap-l">
                     <h1>Dashboard</h1>
                     <select class="admin-select" @change=${this._onRange}>
                         ${RANGES.map(r => b `
@@ -358,7 +358,7 @@ var AuthStackAdmin = (function (exports) {
         }
         _setupBanner() {
             return b `
-            <div class="admin-setup-banner rl-split rl-align-center rl-gap-m">
+            <div class="admin-setup-banner rl-row rl-justify-between rl-align-center rl-gap-m">
                 <span>No sign-up history yet — rebuild it from existing users' sign-up dates.</span>
                 <button type="button" ?disabled=${this._backfilling} @click=${this._onBackfill}>
                     ${this._backfilling ? 'Rebuilding…' : 'Rebuild sign-up history'}
@@ -518,7 +518,7 @@ var AuthStackAdmin = (function (exports) {
         render() {
             return b `
             <h1>Users</h1>
-            <form class="admin-search rl-cluster rl-gap-s" @submit=${this._onSearchSubmit}>
+            <form class="admin-search rl-row rl-gap-s" @submit=${this._onSearchSubmit}>
                 <input
                     type="text"
                     placeholder="Exact email or user id"
@@ -559,7 +559,7 @@ var AuthStackAdmin = (function (exports) {
                     </table>
                 `}
                 ${!this._activeSearch ? b `
-                    <div class="admin-pagination rl-cluster rl-gap-s">
+                    <div class="admin-pagination rl-row rl-gap-s">
                         <button type="button" ?disabled=${this._pageIndex === 0} @click=${this._previous}>Previous</button>
                         <button type="button" ?disabled=${this._nextCursor === null} @click=${this._next}>Next</button>
                     </div>
@@ -739,7 +739,7 @@ var AuthStackAdmin = (function (exports) {
                     </dd>
                 </dl>
 
-                <div class="rl-cluster rl-gap-s">
+                <div class="rl-row rl-gap-s">
                     ${this._user.lockedAt
             ? b `<button class="admin-btn" ?disabled=${this._working} @click=${this._onUnlock}>Unlock</button>`
             : b `<button class="admin-btn admin-btn--danger" ?disabled=${this._working} @click=${this._onLock}>Lock account</button>`}
@@ -898,7 +898,7 @@ var AuthStackAdmin = (function (exports) {
         }
         _providersSection() {
             return b `
-            <section class="rl-stack rl-gap-s">
+            <section class="rl-column rl-gap-s">
                 <p class="rl-color-text-muted">
                     The OAuth providers configured for this deployment. Client secrets are never
                     shown — only a fingerprint, so you can confirm two environments load the same
@@ -949,7 +949,7 @@ var AuthStackAdmin = (function (exports) {
         }
         _settingsSection(s) {
             return b `
-            <section class="rl-stack rl-gap-s">
+            <section class="rl-column rl-gap-s">
                 <h2>Session &amp; token settings</h2>
                 <table class="admin-table">
                     <tbody>
@@ -1089,9 +1089,9 @@ var AuthStackAdmin = (function (exports) {
                 </main>
             ` : A}
             ${view.kind === 'allowed' ? b `
-                <div class="admin-shell rl-flank rl-nowrap rl-align-stretch">
+                <div class="admin-shell rl-row rl-nowrap rl-align-stretch">
                     ${this._sidebar()}
-                    <main class="admin-main rl-height-fill">
+                    <main class="admin-main rl-width-fill rl-scroll">
                         ${this._page()}
                     </main>
                 </div>
@@ -1100,13 +1100,13 @@ var AuthStackAdmin = (function (exports) {
         }
         _header() {
             return b `
-            <header class="admin-topbar rl-split rl-align-center">
-                <div class="rl-cluster rl-gap-m rl-align-center">
+            <header class="admin-topbar rl-row rl-justify-between rl-align-center">
+                <div class="rl-row rl-gap-m rl-align-center">
                     ${AUTHSTACK_MARK}
                     <span class="admin-topbar__name">AuthStack</span>
                     <span class="admin-topbar__label">ADMIN</span>
                 </div>
-                <div class="rl-cluster rl-gap-m rl-align-center">
+                <div class="rl-row rl-gap-m rl-align-center">
                     ${this._self ? b `<span class="admin-topbar__user">${this._self.name || this._self.email}</span>` : A}
                     <button class="admin-theme-btn" @click=${toggleTheme} aria-label="Toggle theme">
                         ${THEME_ICON}
@@ -1119,8 +1119,8 @@ var AuthStackAdmin = (function (exports) {
             // The version sits beside the nav, not inside it — it is not one of its links, so it
             // stays out of the "Admin sections" landmark.
             return b `
-            <div class="admin-sidebar rl-stack rl-gap-xs">
-                <nav aria-label="Admin sections" class="rl-stack rl-gap-xs">
+            <div class="admin-sidebar rl-column rl-gap-xs">
+                <nav aria-label="Admin sections" class="rl-column rl-gap-xs">
                     ${this._link('/', 'Dashboard', DASHBOARD_ICON, this._route.page === 'dashboard')}
                     ${this._link('/users', 'Users', USERS_ICON, this._route.page === 'users' || this._route.page === 'user')}
                     ${this._link('/config', 'Config', CONFIG_ICON, this._route.page === 'config')}
