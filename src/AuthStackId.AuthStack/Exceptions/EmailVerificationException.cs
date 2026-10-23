@@ -38,7 +38,7 @@ public sealed class EmailVerificationException(string provider, string reason, s
     /// <remarks>
     /// authstack-ui renders its own copy of this wording for the <c>email_unverified</c> code,
     /// because the text never crosses the redirect. The two are kept in step through
-    /// <c>authstack-spec/openapi.yaml</c>, which carries the canonical wording alongside the code.
+    /// <c>spec/openapi.yaml</c> in the authstack repo, which carries the canonical wording alongside the code.
     /// </remarks>
     public const string DefaultUserMessage =
         "Seems we are not able to verify your email. Try a different provider or email identity.";
