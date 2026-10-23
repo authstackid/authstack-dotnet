@@ -12,7 +12,7 @@ namespace AuthStackId.AuthStack.Endpoints;
 /// </para>
 /// <para>
 /// They are constants rather than literals because each one is written in three places — here, in
-/// <c>authstack-spec/openapi.yaml</c>, and in authstack-ui's copy — and a typo in the first would
+/// <c>spec/openapi.yaml</c> in the authstack repo, and in authstack-ui's copy — and a typo in the first would
 /// silently produce a code the frontend has no wording for.
 /// </para>
 /// </remarks>
