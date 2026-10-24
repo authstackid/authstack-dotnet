@@ -8,7 +8,8 @@ namespace AuthStackId.AuthStack.Extensions;
 public static class AuthStackBuilderEfCoreExtensions
 {
     /// <summary>
-    /// Registers EF Core as the user store (non-ephemeral — permanent identity records).
+    /// Registers EF Core as the user store (non-ephemeral — permanent identity records), and the
+    /// passkey credential store that goes with it.
     /// <para>
     /// The app must separately call
     /// <c>services.AddDbContextFactory&lt;AuthStackDbContext&gt;(opts => opts.Use...())</c>
@@ -24,11 +25,13 @@ public static class AuthStackBuilderEfCoreExtensions
         RegisterOptions(builder, configure);
         builder.Services.AddSingleton<IAuthStackUserStore, EfCoreUserStore>();
         builder.Services.AddSingleton<IAuthStackUserQuery, EfCoreUserStore>();
+        builder.Services.AddSingleton<IAuthStackCredentialStore, EfCoreCredentialStore>();
         return builder;
     }
 
     /// <summary>
-    /// Registers EF Core as the provider for all ephemeral stores (sessions, states, magic links).
+    /// Registers EF Core as the provider for all ephemeral stores (sessions, states, magic links,
+    /// passkey challenges and email codes).
     /// Future ephemeral store types are automatically covered by this call.
     /// <para>
     /// The app must separately call <c>services.AddDbContextFactory&lt;AuthStackDbContext&gt;</c> —
@@ -44,11 +47,13 @@ public static class AuthStackBuilderEfCoreExtensions
         builder.Services.AddSingleton<IAuthStackSessionQuery, EfCoreSessionStore>();
         builder.Services.AddSingleton<IAuthStackStateStore, EfCoreStateStore>();
         builder.Services.AddSingleton<IAuthStackMagicLinkStore, EfCoreMagicLinkStore>();
+        builder.Services.AddSingleton<IAuthStackChallengeStore, EfCoreChallengeStore>();
         return builder;
     }
 
     /// <summary>
-    /// Registers EF Core as the provider for all stores (user, sessions, states, magic links).
+    /// Registers EF Core as the provider for all stores (user, sessions, states, magic links,
+    /// passkeys).
     /// Equivalent to calling <see cref="AddUserStoreEfCore"/> and <see cref="AddEphemeralStoresEfCore"/>
     /// with the same options. The app must separately call
     /// <c>services.AddDbContextFactory&lt;AuthStackDbContext&gt;</c>.
@@ -64,6 +69,8 @@ public static class AuthStackBuilderEfCoreExtensions
         builder.Services.AddSingleton<IAuthStackSessionQuery, EfCoreSessionStore>();
         builder.Services.AddSingleton<IAuthStackStateStore, EfCoreStateStore>();
         builder.Services.AddSingleton<IAuthStackMagicLinkStore, EfCoreMagicLinkStore>();
+        builder.Services.AddSingleton<IAuthStackCredentialStore, EfCoreCredentialStore>();
+        builder.Services.AddSingleton<IAuthStackChallengeStore, EfCoreChallengeStore>();
         builder.Services.AddSingleton<IAuthStackStatsStore, EfCoreStatsStore>();
         builder.Services.AddSingleton<IAuthStackAuditStore, EfCoreAuditStore>();
         return builder;

@@ -13,6 +13,7 @@ using AuthStackId.AuthStack.Services;
 using AuthStackId.AuthStack.Storage;
 using AuthStackId.AuthStack.Storage.Dynamo;
 using AuthStackId.AuthStack.Storage.InMemory;
+using Fido2NetLib;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -117,8 +118,11 @@ public static class ServiceCollectionExtensions
         {
             services.Configure<MagicLinkOptions>(magicLinkSection);
 
-            // Built-in default template — replaced when the app calls UseMagicLinkTemplate().
+            // Built-in default templates — replaced when the app calls UseMagicLinkTemplate() or
+            // registers its own IPasskeyCodeEmailTemplate. The passkey code goes out through the
+            // magic-link email settings, so it is registered here rather than with the passkeys.
             services.AddSingleton<IMagicLinkEmailTemplate, DefaultMagicLinkEmailTemplate>();
+            services.TryAddSingleton<IPasskeyCodeEmailTemplate, DefaultPasskeyCodeEmailTemplate>();
 
             switch (magicLinkOpts.Sender.Type.ToLowerInvariant())
             {
@@ -140,6 +144,34 @@ public static class ServiceCollectionExtensions
                         $"Unknown magic-link sender type '{magicLinkOpts.Sender.Type}'. " +
                         "Expected 'smtp' or 'ses'. For other transports, register a custom IEmailSender.");
             }
+        }
+
+        // Passkeys — only registered when the provider entry names a relying party.
+        var passkeySection = configuration.GetSection($"{AuthStackOptions.SectionName}:Providers:passkey");
+        var passkeyOpts    = new PasskeyOptions();
+        passkeySection.Bind(passkeyOpts);
+
+        if (passkeyOpts.IsConfigured)
+        {
+            services.Configure<PasskeyOptions>(passkeySection);
+            services.AddSingleton<IValidateOptions<PasskeyOptions>, PasskeyOptionsValidator>();
+            services.AddOptions<PasskeyOptions>().ValidateOnStart();
+
+            services.AddSingleton(sp =>
+            {
+                var passkeys = sp.GetRequiredService<IOptions<PasskeyOptions>>().Value;
+                var auth     = sp.GetRequiredService<IOptions<AuthStackOptions>>().Value;
+                return new Fido2Configuration
+                {
+                    RPID    = passkeys.RelyingPartyId,
+                    RPName  = passkeys.RelyingPartyName,
+                    Origins = passkeys.ResolveOrigins(auth),
+                    Timeout = (uint)TimeSpan.FromMinutes(passkeys.ChallengeTtlMinutes).TotalMilliseconds,
+                };
+            });
+            // No metadata service: AuthStack asks for attestation "none", so there is no
+            // authenticator model to check against FIDO's metadata.
+            services.AddSingleton<IFido2>(sp => new Fido2(sp.GetRequiredService<Fido2Configuration>()));
         }
 
         return new AuthStackBuilder(services);
@@ -177,6 +209,8 @@ public static class ServiceCollectionExtensions
         // IAuthStackStateStore is required for both the web nonce-exchange flow and the extension flow
         builder.Services.AddSingleton<IAuthStackStateStore, DynamoStateStore>();
         builder.Services.AddSingleton<IAuthStackMagicLinkStore, DynamoMagicLinkStore>();
+        builder.Services.AddSingleton<IAuthStackCredentialStore, DynamoCredentialStore>();
+        builder.Services.AddSingleton<IAuthStackChallengeStore, DynamoChallengeStore>();
         builder.Services.AddSingleton<IAuthStackStatsStore, DynamoStatsStore>();
         builder.Services.AddSingleton<IAuthStackAuditStore, DynamoAuditStore>();
 
@@ -200,6 +234,8 @@ public static class ServiceCollectionExtensions
 
         builder.Services.AddSingleton<IAuthStackStateStore, InMemoryStateStore>();
         builder.Services.AddSingleton<IAuthStackMagicLinkStore, InMemoryMagicLinkStore>();
+        builder.Services.AddSingleton<IAuthStackCredentialStore, InMemoryCredentialStore>();
+        builder.Services.AddSingleton<IAuthStackChallengeStore, InMemoryChallengeStore>();
         builder.Services.AddSingleton<IAuthStackStatsStore, InMemoryStatsStore>();
         builder.Services.AddSingleton<IAuthStackAuditStore, InMemoryAuditStore>();
         return builder;

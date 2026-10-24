@@ -18,6 +18,9 @@ public class AuthStackDbContext(
     internal DbSet<StatsCounterRow> StatsCounters => Set<StatsCounterRow>();
     internal DbSet<StatsActiveUserRow> StatsActiveUsers => Set<StatsActiveUserRow>();
     internal DbSet<AuditEntryRow> AuditEntries => Set<AuditEntryRow>();
+    internal DbSet<PasskeyCredentialRow> PasskeyCredentials => Set<PasskeyCredentialRow>();
+    internal DbSet<PasskeyChallengeRow> PasskeyChallenges => Set<PasskeyChallengeRow>();
+    internal DbSet<PasskeyEmailCodeRow> PasskeyEmailCodes => Set<PasskeyEmailCodeRow>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -113,6 +116,42 @@ public class AuthStackDbContext(
             e.Property(a => a.CreatedAt).HasMaxLength(32);
             // Every read filters by UserId and sorts by CreatedAt — see EfCoreAuditStore.GetForUserAsync.
             e.HasIndex(a => new { a.UserId, a.CreatedAt });
+        });
+
+        modelBuilder.Entity<PasskeyCredentialRow>(e =>
+        {
+            e.ToTable($"{_prefix}passkey_credentials");
+            e.HasKey(c => c.CredentialId);
+            // Discoverable credentials have short IDs (16–64 bytes). 450 characters keeps the key
+            // inside SQL Server's 900-byte index limit while leaving room for 330-byte IDs.
+            e.Property(c => c.CredentialId).HasMaxLength(450);
+            e.Property(c => c.UserId).HasMaxLength(128);
+            e.Property(c => c.PublicKey).HasMaxLength(2048);
+            e.Property(c => c.Aaguid).HasMaxLength(36);
+            e.Property(c => c.DeviceName).HasMaxLength(128);
+            e.Property(c => c.CreatedAt).HasMaxLength(32);
+            e.Property(c => c.LastUsedAt).HasMaxLength(32);
+            e.HasIndex(c => c.UserId);
+        });
+
+        modelBuilder.Entity<PasskeyChallengeRow>(e =>
+        {
+            e.ToTable($"{_prefix}passkey_challenges");
+            e.HasKey(c => c.ChallengeId);
+            e.Property(c => c.ChallengeId).HasMaxLength(64);
+            e.Property(c => c.Challenge).HasMaxLength(64);
+            e.Property(c => c.UserId).HasMaxLength(128);
+            e.Property(c => c.Email).HasMaxLength(320);
+            e.HasIndex(c => c.ExpiresAt);
+        });
+
+        modelBuilder.Entity<PasskeyEmailCodeRow>(e =>
+        {
+            e.ToTable($"{_prefix}passkey_email_codes");
+            e.HasKey(c => c.Email);
+            e.Property(c => c.Email).HasMaxLength(320);
+            e.Property(c => c.CodeHash).HasMaxLength(128);
+            e.HasIndex(c => c.ExpiresAt);
         });
     }
 }

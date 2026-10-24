@@ -8,7 +8,8 @@ namespace AuthStackId.AuthStack.Extensions;
 public static class AuthStackBuilderRedisExtensions
 {
     /// <summary>
-    /// Registers Redis as the provider for all ephemeral stores (sessions, states, magic links).
+    /// Registers Redis as the provider for all ephemeral stores (sessions, states, magic links,
+    /// passkey challenges and email codes).
     /// Future ephemeral store types are automatically covered by this call.
     /// <para>
     /// The app must separately register <c>IConnectionMultiplexer</c> in DI before building the
@@ -30,6 +31,7 @@ public static class AuthStackBuilderRedisExtensions
         builder.Services.AddSingleton<IAuthStackSessionQuery, RedisSessionStore>();
         builder.Services.AddSingleton<IAuthStackStateStore, RedisStateStore>();
         builder.Services.AddSingleton<IAuthStackMagicLinkStore, RedisMagicLinkStore>();
+        builder.Services.AddSingleton<IAuthStackChallengeStore, RedisChallengeStore>();
         return builder;
     }
 }

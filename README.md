@@ -1,6 +1,6 @@
 # AuthStackId.AuthStack
 
-OAuth integration layer for ASP.NET Core. Pair with @authstackid/authstack-ui to get ready-to-use sign-in components for web apps. Supports GitHub, Google, and Microsoft.
+OAuth integration layer for ASP.NET Core. Pair with @authstackid/authstack-ui to get ready-to-use sign-in components for web apps. Supports GitHub, Google, Microsoft, magic links and passkeys.
 
 ## Installation
 
@@ -114,6 +114,33 @@ Startup validation refuses to boot on a policy that cannot work — a basis the 
 
 When verification fails, the callback answers `400` with `{ "error": "email_unverified" }` and creates no user and no session. The message is safe to display and never names which check failed. It is terminal for that provider — offer the others rather than a retry.
 
+## Passkeys
+
+Passkeys (WebAuthn) are a sign-in method next to the OAuth providers and magic link, in this package. Add a `passkey` entry:
+
+```json
+"Providers": {
+  "passkey": { "RelyingPartyId": "example.com", "RelyingPartyName": "Example" }
+}
+```
+
+| Field | Default | Description |
+|-------|---------|-------------|
+| `RelyingPartyId` | _(required)_ | The domain passkeys are bound to: the page's host, or a parent of it. Changing it later strands every passkey already registered |
+| `RelyingPartyName` | _(required)_ | The name the browser shows in its passkey prompt |
+| `Origins` | `FrontendUrl`, else `BackendUrl` | The origins (`scheme://host[:port]`) the ceremonies may run on. Each must be on `RelyingPartyId` |
+| `ChallengeTtlMinutes` | `5` | How long a register or sign-in challenge stays valid |
+
+Passkeys are discoverable and always ask for user verification (a biometric or PIN). Keys are ES256 or RS256, and AuthStack asks for attestation `none`.
+
+**Sign-up proves the email.** A new user types their email and gets a 6-digit code: single-use, valid for 10 minutes, void after 5 wrong tries, and at most 3 codes per address per 10 minutes. The code proves the address the way a magic link does, so if the address already has an account the passkey is added to it. The code is sent through the magic-link email settings (`Providers:magic-link`), and its email can be replaced by registering your own `IPasskeyCodeEmailTemplate`. Without magic-link settings there is no sign-up by email: passkeys can only be added by a user who is already signed in.
+
+**Adding a passkey while signed in.** A user signed in any other way can add a passkey: register/begin with no email reads the user from AuthStack's access token (the bearer header, or its cookie in cookie mode). From then on they can sign in either way to the same account.
+
+**Sign-in** takes no identifier. The browser offers whichever passkeys it holds for the site, so no response reveals whether an email has an account. A passkey's signature counter must keep rising when it keeps one; one that doesn't is refused and recorded in the user's audit history as `passkey_counter_rejected`. Synced passkeys report 0 throughout, which is accepted.
+
+Sessions are the same as every other method's, with `Provider = "passkey"`.
+
 ## Storage
 
 ### In-memory (development and testing)
@@ -141,6 +168,11 @@ The prefix is prepended to every table name: `myapp-authstack-users`, `myapp-aut
 | `authstack-users` | `userId` (S) | `email-index` on `email` (S) |
 | `authstack-sessions` | `sessionId` (S) | `userId-index` on `userId` (S) |
 | `authstack-states` | `stateToken` (S) | — |
+| `authstack-passkey-credentials` | `credentialId` (S) | `userId-index` on `userId` (S) |
+| `authstack-passkey-challenges` | `challengeId` (S) | — |
+| `authstack-passkey-email-codes` | `email` (S) | — |
+
+The three passkey tables are needed only when passkeys are configured. Enable TTL on `ttl` for the challenges and email-codes tables, as for sessions and states below.
 
 #### TTL
 
@@ -231,6 +263,11 @@ All endpoints are mounted under the prefix passed to `MapOAuthRoutes`.
 | GET | `{prefix}/oauth/ext-connect?provider=&state=` | Extension flow only — initiate OAuth for a browser extension |
 | GET | `{prefix}/exchange?state=` | Exchange nonce for tokens |
 | POST | `{prefix}/register` | Confirm opt-in registration |
+| POST | `{prefix}/passkey/register/code` | Passkeys and magic-link email only — email a 6-digit code |
+| POST | `{prefix}/passkey/register/begin` | Passkeys only — registration options, for an email with its code or for the signed-in user |
+| POST | `{prefix}/passkey/register/complete` | Passkeys only — verify and store the passkey; a sign-up by code also signs in |
+| POST | `{prefix}/passkey/login/begin` | Passkeys only — sign-in options |
+| POST | `{prefix}/passkey/login/complete` | Passkeys only — verify the assertion and sign in |
 | POST | `{prefix}/refresh` | Rotate refresh session |
 | POST | `{prefix}/logout` | Revoke session |
 

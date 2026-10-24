@@ -1,7 +1,8 @@
 namespace AuthStackId.AuthStack.Endpoints;
 
 /// <summary>
-/// The codes <c>/oauth/callback</c> reports a failed sign-in with.
+/// The codes <c>/oauth/callback</c> reports a failed sign-in with, and the passkey endpoints
+/// answer with in their error bodies.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -50,4 +51,30 @@ public static class AuthStackErrorCodes
     /// <summary>The account exists and the identity is proven, but an admin has locked it. Refused
     /// at every sign-in path — see AuthStack-admin.md, "The lock".</summary>
     public const string UserLocked = "user_locked";
+
+    /// <summary>Too many requests for this email in the window. Same answer for every address.</summary>
+    public const string RateLimited = "rate_limited";
+
+    /// <summary>The email code was wrong, expired, already used, or void after too many wrong tries.
+    /// One code for all four, so a guess learns nothing about which.</summary>
+    public const string CodeInvalid = "code_invalid";
+
+    /// <summary>The passkey challenge was unknown, expired, already used, or for the other ceremony.
+    /// Start again.</summary>
+    public const string ChallengeInvalid = "challenge_invalid";
+
+    /// <summary>The authenticator's response did not verify: signature, origin, RP ID, user
+    /// verification, or a signature counter that went backwards.</summary>
+    public const string PasskeyInvalid = "passkey_invalid";
+
+    /// <summary>The passkey the browser offered is not registered here, or its account is gone —
+    /// typically one removed on the server but still on the device.</summary>
+    public const string PasskeyUnknown = "passkey_unknown";
+
+    /// <summary>Adding a passkey with no email code needs a signed-in user, and there was none.</summary>
+    public const string SignInRequired = "sign_in_required";
+
+    /// <summary>The email gained a different account between the code and the passkey — a
+    /// concurrent sign-up. Start again.</summary>
+    public const string RegistrationConflict = "registration_conflict";
 }

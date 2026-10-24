@@ -1,0 +1,102 @@
+using System.Data;
+using AuthStackId.AuthStack.Models;
+using AuthStackId.AuthStack.Storage.EfCore.Entities;
+using Microsoft.EntityFrameworkCore;
+
+namespace AuthStackId.AuthStack.Storage.EfCore.Stores;
+
+internal class EfCoreChallengeStore(IDbContextFactory<AuthStackDbContext> factory) : IAuthStackChallengeStore
+{
+    public async Task CreateAsync(PasskeyChallenge challenge)
+    {
+        await using var ctx = factory.CreateDbContext();
+        ctx.PasskeyChallenges.Add(new PasskeyChallengeRow
+        {
+            ChallengeId = challenge.ChallengeId,
+            Challenge = challenge.Challenge,
+            UserId = challenge.UserId,
+            Email = challenge.Email,
+            ExpiresAt = challenge.Ttl,
+        });
+        await ctx.SaveChangesAsync();
+    }
+
+    public async Task<PasskeyChallenge?> ConsumeAsync(string challengeId)
+    {
+        await using var ctx = factory.CreateDbContext();
+        // Serializable: only one concurrent caller reads and deletes the challenge — the same
+        // shape as EfCoreMagicLinkStore.ConsumeAsync, with the same SQLite caveat.
+        using var tx = await ctx.Database.BeginTransactionAsync(IsolationLevel.Serializable);
+        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var row = await ctx.PasskeyChallenges
+            .FirstOrDefaultAsync(c => c.ChallengeId == challengeId && c.ExpiresAt >= now);
+        if (row is null) return null;
+        ctx.PasskeyChallenges.Remove(row);
+        await ctx.SaveChangesAsync();
+        await tx.CommitAsync();
+        return new PasskeyChallenge
+        {
+            ChallengeId = row.ChallengeId,
+            Challenge = row.Challenge,
+            UserId = row.UserId,
+            Email = row.Email,
+            ExpiresAt = DateTimeOffset.FromUnixTimeSeconds(row.ExpiresAt).ToString("O"),
+            Ttl = row.ExpiresAt,
+        };
+    }
+
+    public async Task<bool> PutEmailCodeAsync(string email, string codeHash, DateTimeOffset expiresAt)
+    {
+        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var windowFloor = DateTimeOffset.UtcNow.Subtract(PasskeyEmailCodeLimits.Window).ToUnixTimeSeconds();
+
+        await using var ctx = factory.CreateDbContext();
+        using var tx = await ctx.Database.BeginTransactionAsync(IsolationLevel.Serializable);
+        var row = await ctx.PasskeyEmailCodes.FirstOrDefaultAsync(c => c.Email == email);
+
+        if (row is not null && row.WindowStartsAt > windowFloor)
+        {
+            if (row.Sends >= PasskeyEmailCodeLimits.MaxSends)
+                return false;
+            row.Sends++;
+        }
+        else if (row is not null)
+        {
+            row.Sends = 1;
+            row.WindowStartsAt = now;
+        }
+        else
+        {
+            row = new PasskeyEmailCodeRow { Email = email, Sends = 1, WindowStartsAt = now };
+            ctx.PasskeyEmailCodes.Add(row);
+        }
+
+        row.CodeHash = codeHash;
+        row.Attempts = 0;
+        row.ExpiresAt = expiresAt.ToUnixTimeSeconds();
+        await ctx.SaveChangesAsync();
+        await tx.CommitAsync();
+        return true;
+    }
+
+    public async Task<bool> ConsumeEmailCodeAsync(string email, string codeHash)
+    {
+        await using var ctx = factory.CreateDbContext();
+        using var tx = await ctx.Database.BeginTransactionAsync(IsolationLevel.Serializable);
+        var row = await ctx.PasskeyEmailCodes.FirstOrDefaultAsync(c => c.Email == email);
+        if (row is null) return false;
+
+        var matched = row.CodeHash == codeHash
+            && row.Attempts < PasskeyEmailCodeLimits.MaxAttempts
+            && row.ExpiresAt >= DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+
+        if (matched)
+            ctx.PasskeyEmailCodes.Remove(row);
+        else
+            row.Attempts++;
+
+        await ctx.SaveChangesAsync();
+        await tx.CommitAsync();
+        return matched;
+    }
+}

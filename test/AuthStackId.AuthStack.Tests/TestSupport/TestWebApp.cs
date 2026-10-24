@@ -56,6 +56,7 @@ public class TestWebApp : IAsyncDisposable
         int? rotationGraceSeconds = null,
         Action<AdminOptions>? admin = null,
         bool includeMagicLink = false,
+        bool includePasskeys = false,
         IReadOnlyDictionary<string, string?>? extraConfig = null,
         Action<IServiceCollection>? services = null)
     {
@@ -86,6 +87,12 @@ public class TestWebApp : IAsyncDisposable
             configValues["AuthStack:Providers:magic-link:FromAddress"] = "noreply@example.com";
             configValues["AuthStack:Providers:magic-link:Sender:Type"] = "smtp";
             configValues["AuthStack:Providers:magic-link:Sender:Host"] = "smtp.example.com";
+        }
+        if (includePasskeys)
+        {
+            // The origin defaults to FrontendUrl above, http://localhost:5173 — TestAuthenticator's default.
+            configValues["AuthStack:Providers:passkey:RelyingPartyId"] = "localhost";
+            configValues["AuthStack:Providers:passkey:RelyingPartyName"] = "Test App";
         }
         if (extraConfig is not null)
             foreach (var (key, value) in extraConfig)
