@@ -7,7 +7,9 @@ public interface IAuthStackSessionStore
     /// <param name="sessionId">Opaque random ID that goes in the HttpOnly cookie.</param>
     /// <param name="loginAt">ISO-8601 timestamp of the original sign-in. Pass DateTimeOffset.UtcNow for new logins;
     /// carry forward from the existing session on rotation so the absolute cap anchors to the original sign-in.</param>
-    Task<AuthStackSession> CreateAsync(string userId, string sessionId, string provider, string loginAt);
+    /// <param name="credentialId">The passkey that signed the user in, or null for any other method.
+    /// Carry it forward from the existing session on rotation, as with <paramref name="loginAt"/>.</param>
+    Task<AuthStackSession> CreateAsync(string userId, string sessionId, string provider, string loginAt, string? credentialId = null);
     Task<AuthStackSession?> GetAsync(string sessionId);
     /// <summary>Atomically mark a session as consumed by rotation, recording which session replaced it.
     /// The tombstone (with its successor and rotation time) is kept for a short detection window so
@@ -24,5 +26,9 @@ public interface IAuthStackSessionStore
     /// Called on reuse detection to ensure neither the attacker nor the real user
     /// retains a valid session — both must re-authenticate (RFC 6819 §5.2.2.3).</summary>
     Task DeleteAllForUserAsync(string userId);
+    /// <summary>Delete the sessions a passkey signed in — live ones and rotated tombstones, so a
+    /// replayed old cookie finds nothing instead of looking like theft. The user's other sessions are
+    /// untouched. Called when the passkey is removed.</summary>
+    Task DeleteAllForCredentialAsync(string userId, string credentialId);
     Task DeleteAsync(string sessionId);
 }

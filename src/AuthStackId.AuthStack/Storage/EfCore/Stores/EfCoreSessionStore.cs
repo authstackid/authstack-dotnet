@@ -14,7 +14,7 @@ internal class EfCoreSessionStore(
     private readonly int _sessionIdleMinutes = authOptions.Value.SessionIdleMinutes;
     private readonly TimeSpan _tombstoneTtl = efOptions.Value.RotationTombstoneTtl;
 
-    public async Task<AuthStackSession> CreateAsync(string userId, string sessionId, string provider, string loginAt)
+    public async Task<AuthStackSession> CreateAsync(string userId, string sessionId, string provider, string loginAt, string? credentialId = null)
     {
         var now = DateTimeOffset.UtcNow;
         var expiresAt = now.AddMinutes(_sessionIdleMinutes);
@@ -25,6 +25,7 @@ internal class EfCoreSessionStore(
             UserId = userId,
             Provider = provider,
             LoginAt = loginAt,
+            CredentialId = credentialId,
             ExpiresAt = expiresAt.ToUnixTimeSeconds(),
             CreatedAt = now.ToString("O")
         });
@@ -35,6 +36,7 @@ internal class EfCoreSessionStore(
             UserId = userId,
             Provider = provider,
             LoginAt = loginAt,
+            CredentialId = credentialId,
             ExpiresAt = expiresAt.ToString("O"),
             CreatedAt = now.ToString("O")
         };
@@ -70,6 +72,12 @@ internal class EfCoreSessionStore(
         await ctx.Sessions.Where(s => s.UserId == userId).ExecuteDeleteAsync();
     }
 
+    public async Task DeleteAllForCredentialAsync(string userId, string credentialId)
+    {
+        await using var ctx = factory.CreateDbContext();
+        await ctx.Sessions.Where(s => s.UserId == userId && s.CredentialId == credentialId).ExecuteDeleteAsync();
+    }
+
     public async Task DeleteAsync(string sessionId)
     {
         await using var ctx = factory.CreateDbContext();
@@ -93,6 +101,7 @@ internal class EfCoreSessionStore(
         UserId = row.UserId,
         Provider = row.Provider,
         LoginAt = row.LoginAt,
+        CredentialId = row.CredentialId,
         ExpiresAt = DateTimeOffset.FromUnixTimeSeconds(row.ExpiresAt).ToString("O"),
         CreatedAt = row.CreatedAt,
         IsRotated = row.IsRotated,

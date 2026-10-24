@@ -100,6 +100,37 @@ public class EfCoreSessionStoreTests : IDisposable
     }
 
     [Fact]
+    public async Task CreateAsync_CredentialId_IsRoundTrippedAndKeptOnTheTombstone()
+    {
+        await _sut.CreateAsync("user-1", "session-1", "passkey", LoginAt(), "cred-1");
+        await _sut.CreateAsync("user-1", "session-2", "google", LoginAt());
+
+        await _sut.MarkRotatedAsync("session-1", "session-1b");
+
+        Assert.Equal("cred-1", (await _sut.GetAsync("session-1"))!.CredentialId);
+        Assert.Null((await _sut.GetAsync("session-2"))!.CredentialId);
+    }
+
+    [Fact]
+    public async Task DeleteAllForCredentialAsync_RemovesItsSessionsAndTombstonesOnly()
+    {
+        await _sut.CreateAsync("user-1", "session-rotated", "passkey", LoginAt(), "cred-1");
+        await _sut.MarkRotatedAsync("session-rotated", "session-live");
+        await _sut.CreateAsync("user-1", "session-live", "passkey", LoginAt(), "cred-1");
+        await _sut.CreateAsync("user-1", "session-other-passkey", "passkey", LoginAt(), "cred-2");
+        await _sut.CreateAsync("user-1", "session-google", "google", LoginAt());
+        await _sut.CreateAsync("user-2", "session-other-user", "passkey", LoginAt(), "cred-1");
+
+        await _sut.DeleteAllForCredentialAsync("user-1", "cred-1");
+
+        Assert.Null(await _sut.GetAsync("session-rotated"));
+        Assert.Null(await _sut.GetAsync("session-live"));
+        Assert.NotNull(await _sut.GetAsync("session-other-passkey"));
+        Assert.NotNull(await _sut.GetAsync("session-google"));
+        Assert.NotNull(await _sut.GetAsync("session-other-user"));
+    }
+
+    [Fact]
     public async Task GetActiveSessionsAsync_ExcludesOtherUsersAndRotated()
     {
         await _sut.CreateAsync("user-1", "session-live", "google", LoginAt());

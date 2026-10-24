@@ -13,10 +13,10 @@ namespace AuthStackId.AuthStack.Tests.Endpoints;
 /// P-256 responses for Fido2 to verify.</summary>
 public class PasskeyEndpointsTests
 {
-    private static Task<TestWebApp> CreateAppAsync() =>
+    internal static Task<TestWebApp> CreateAppAsync() =>
         TestWebApp.CreateAsync(includeMagicLink: true, includePasskeys: true);
 
-    private static async Task<AuthStackUser> SeedUserAsync(TestWebApp web, string email, string? lockedAt = null)
+    internal static async Task<AuthStackUser> SeedUserAsync(TestWebApp web, string email, string? lockedAt = null)
     {
         using var scope = web.GetServiceScope();
         var users = scope.ServiceProvider.GetRequiredService<IAuthStackUserStore>();
@@ -31,7 +31,7 @@ public class PasskeyEndpointsTests
         });
     }
 
-    private static async Task<string> RequestCodeAsync(TestWebApp web, string email)
+    internal static async Task<string> RequestCodeAsync(TestWebApp web, string email)
     {
         var sent = web.EmailSender!.Sent.Count;
         var response = await web.Client.PostAsJsonAsync("/authstack/passkey/register/code", new { email });
@@ -39,10 +39,10 @@ public class PasskeyEndpointsTests
         return Regex.Match(web.EmailSender.Sent[sent].Text!, @"\b(\d{6})\b").Groups[1].Value;
     }
 
-    private static async Task<JsonElement> ReadJsonAsync(HttpResponseMessage response) =>
+    internal static async Task<JsonElement> ReadJsonAsync(HttpResponseMessage response) =>
         await response.Content.ReadFromJsonAsync<JsonElement>();
 
-    private static async Task<HttpResponseMessage> RegisterAsync(
+    internal static async Task<HttpResponseMessage> RegisterAsync(
         TestWebApp web, TestAuthenticator authenticator, object beginBody)
     {
         var begin = await web.Client.PostAsJsonAsync("/authstack/passkey/register/begin", beginBody);
@@ -55,13 +55,13 @@ public class PasskeyEndpointsTests
         });
     }
 
-    private static async Task<HttpResponseMessage> RegisterByCodeAsync(TestWebApp web, TestAuthenticator authenticator, string email)
+    internal static async Task<HttpResponseMessage> RegisterByCodeAsync(TestWebApp web, TestAuthenticator authenticator, string email)
     {
         var code = await RequestCodeAsync(web, email);
         return await RegisterAsync(web, authenticator, new { email, code });
     }
 
-    private static async Task<HttpResponseMessage> SignInAsync(TestWebApp web, TestAuthenticator authenticator)
+    internal static async Task<HttpResponseMessage> SignInAsync(TestWebApp web, TestAuthenticator authenticator)
     {
         var begin = await web.Client.PostAsync("/authstack/passkey/login/begin", null);
         begin.EnsureSuccessStatusCode();
@@ -73,7 +73,7 @@ public class PasskeyEndpointsTests
         });
     }
 
-    private static string SubjectOf(string accessToken) =>
+    internal static string SubjectOf(string accessToken) =>
         new System.IdentityModel.Tokens.Jwt.JwtSecurityTokenHandler().ReadJwtToken(accessToken).Subject;
 
     // ── Sign-up by email code ────────────────────────────────────────────────

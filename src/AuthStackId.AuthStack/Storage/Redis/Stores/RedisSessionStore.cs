@@ -40,7 +40,7 @@ return 1";
     private string SessionKey(string sessionId) => $"{_prefix}session:{sessionId}";
     private string UserSessionsKey(string userId) => $"{_prefix}user_sessions:{userId}";
 
-    public async Task<AuthStackSession> CreateAsync(string userId, string sessionId, string provider, string loginAt)
+    public async Task<AuthStackSession> CreateAsync(string userId, string sessionId, string provider, string loginAt, string? credentialId = null)
     {
         var now = DateTimeOffset.UtcNow;
         var expiresAt = now.AddMinutes(_sessionIdleMinutes);
@@ -50,6 +50,7 @@ return 1";
             UserId = userId,
             Provider = provider,
             LoginAt = loginAt,
+            CredentialId = credentialId,
             ExpiresAt = expiresAt.ToString("O"),
             CreatedAt = now.ToString("O")
         };
@@ -89,6 +90,24 @@ return 1";
         tasks.Add(batch.KeyDeleteAsync(UserSessionsKey(userId)));
         batch.Execute();
         await Task.WhenAll(tasks);
+    }
+
+    public async Task DeleteAllForCredentialAsync(string userId, string credentialId)
+    {
+        // The user's session set names every session, tombstones included (the rotate script keeps a
+        // tombstone's fields, credentialId among them). Read each, delete the ones this passkey made.
+        var ids = await _db.SetMembersAsync(UserSessionsKey(userId));
+        if (ids.Length == 0) return;
+
+        var values = await _db.StringGetAsync(ids.Select(id => (RedisKey)SessionKey(id!)).ToArray());
+        for (var i = 0; i < ids.Length; i++)
+        {
+            if (values[i].IsNullOrEmpty) continue;
+            var session = JsonSerializer.Deserialize<AuthStackSession>(values[i].ToString(), JsonOptions);
+            if (session?.CredentialId != credentialId) continue;
+            await _db.KeyDeleteAsync(SessionKey(ids[i]!));
+            await _db.SetRemoveAsync(UserSessionsKey(userId), ids[i]);
+        }
     }
 
     public Task DeleteAsync(string sessionId) =>

@@ -35,4 +35,17 @@ internal class InMemoryCredentialStore : IAuthStackCredentialStore
         }
         return Task.CompletedTask;
     }
+
+    public Task RenameAsync(string credentialId, string deviceName)
+    {
+        if (_credentials.TryGetValue(credentialId, out var credential))
+            credential.DeviceName = deviceName;
+        return Task.CompletedTask;
+    }
+
+    public Task DeleteAsync(string credentialId)
+    {
+        _credentials.TryRemove(credentialId, out _);
+        return Task.CompletedTask;
+    }
 }
