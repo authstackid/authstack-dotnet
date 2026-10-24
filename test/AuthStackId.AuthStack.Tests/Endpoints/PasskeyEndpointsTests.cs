@@ -414,6 +414,73 @@ public class PasskeyEndpointsTests
         Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
     }
 
+    // ── PRF ──────────────────────────────────────────────────────────────────
+
+    private static Task<TestWebApp> CreatePrfAppAsync() =>
+        TestWebApp.CreateAsync(
+            includeMagicLink: true,
+            includePasskeys: true,
+            extraConfig: new Dictionary<string, string?> { ["AuthStack:Providers:passkey:EnablePrf"] = "true" });
+
+    // SHA-256 of "authstack-prf-v1:" and the RP ID, computed here rather than borrowed from the
+    // endpoint, so a change to the scheme shows up as a failure.
+    private static readonly string ExpectedPrfSalt = System.Buffers.Text.Base64Url.EncodeToString(
+        System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes("authstack-prf-v1:localhost")));
+
+    [Fact]
+    public async Task RegisterBegin_WithEnablePrf_AsksForPrfWithTheAppSalt()
+    {
+        await using var web = await CreatePrfAppAsync();
+        var code = await RequestCodeAsync(web, "new@example.com");
+
+        var begin = await web.Client.PostAsJsonAsync("/authstack/passkey/register/begin", new { email = "new@example.com", code });
+
+        var options = (await ReadJsonAsync(begin)).GetProperty("options");
+        Assert.Equal(ExpectedPrfSalt,
+            options.GetProperty("extensions").GetProperty("prf").GetProperty("eval").GetProperty("first").GetString());
+    }
+
+    [Fact]
+    public async Task LoginBegin_WithEnablePrf_AsksForPrfWithTheSameSalt()
+    {
+        await using var web = await CreatePrfAppAsync();
+
+        var response = await web.Client.PostAsync("/authstack/passkey/login/begin", null);
+
+        var options = (await ReadJsonAsync(response)).GetProperty("options");
+        Assert.Equal(ExpectedPrfSalt,
+            options.GetProperty("extensions").GetProperty("prf").GetProperty("eval").GetProperty("first").GetString());
+    }
+
+    [Fact]
+    public async Task Begin_WithoutEnablePrf_AsksForNoPrf()
+    {
+        await using var web = await CreateAppAsync();
+        var code = await RequestCodeAsync(web, "new@example.com");
+
+        var register = (await ReadJsonAsync(await web.Client.PostAsJsonAsync(
+            "/authstack/passkey/register/begin", new { email = "new@example.com", code }))).GetProperty("options");
+        var login = (await ReadJsonAsync(await web.Client.PostAsync("/authstack/passkey/login/begin", null))).GetProperty("options");
+
+        Assert.False(register.TryGetProperty("extensions", out var registerExtensions) && registerExtensions.TryGetProperty("prf", out _));
+        Assert.False(login.TryGetProperty("extensions", out var loginExtensions) && loginExtensions.TryGetProperty("prf", out _));
+    }
+
+    [Fact]
+    public async Task RegisterAndSignIn_WithEnablePrf_VerifyWithPrfEnabledInTheResults()
+    {
+        await using var web = await CreatePrfAppAsync();
+        using var authenticator = new TestAuthenticator { ClientExtensionResults = new { prf = new { enabled = true } } };
+
+        var registered = await RegisterByCodeAsync(web, authenticator, "a@example.com");
+        authenticator.ClientExtensionResults = new { prf = new { } };
+        web.SetRefreshToken("none");
+        var signedIn = await SignInAsync(web, authenticator);
+
+        registered.EnsureSuccessStatusCode();
+        signedIn.EnsureSuccessStatusCode();
+    }
+
     // ── Sessions ─────────────────────────────────────────────────────────────
 
     [Fact]

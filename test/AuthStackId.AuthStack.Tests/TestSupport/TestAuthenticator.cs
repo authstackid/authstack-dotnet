@@ -30,6 +30,10 @@ public sealed class TestAuthenticator : IDisposable
     /// <summary>The user handle stored at registration, sent back with every assertion.</summary>
     public byte[]? UserHandle { get; set; }
 
+    /// <summary>The clientExtensionResults sent with each response. authstack-ui keeps PRF's
+    /// <c>enabled</c> and strips its <c>results</c>, so that is what the backend sees.</summary>
+    public object ClientExtensionResults { get; set; } = new { };
+
     /// <summary>Answers register/begin's options with the body register/complete expects.</summary>
     public object Create(JsonElement options)
     {
@@ -58,7 +62,7 @@ public sealed class TestAuthenticator : IDisposable
                 clientDataJSON = Base64Url.EncodeToString(clientData),
                 transports = new[] { "internal" },
             },
-            clientExtensionResults = new { },
+            clientExtensionResults = ClientExtensionResults,
         };
     }
 
@@ -84,7 +88,7 @@ public sealed class TestAuthenticator : IDisposable
                 signature = Base64Url.EncodeToString(signature),
                 userHandle = UserHandle is null ? null : Base64Url.EncodeToString(UserHandle),
             },
-            clientExtensionResults = new { },
+            clientExtensionResults = ClientExtensionResults,
         };
     }
 
