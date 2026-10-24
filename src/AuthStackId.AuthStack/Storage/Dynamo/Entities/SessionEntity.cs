@@ -25,6 +25,11 @@ internal class SessionEntity
     [DynamoDBProperty("loginAt")]
     public string LoginAt { get; set; } = string.Empty;
 
+    // The passkey that signed the session in; absent for every other sign-in method. Carried through
+    // rotation, and kept on the tombstone, so removing the passkey finds every session it made.
+    [DynamoDBProperty("credentialId")]
+    public string? CredentialId { get; set; }
+
     // Nullable so unrotated sessions have no isRotated attribute in DynamoDB.
     // MarkRotatedAsync uses attribute_not_exists(isRotated) to avoid any type dependency.
     [DynamoDBProperty("isRotated")]

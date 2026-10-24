@@ -58,6 +58,20 @@ internal class EfCoreCredentialStore(IDbContextFactory<AuthStackDbContext> facto
                 .SetProperty(c => c.LastUsedAt, lastUsedAt));
     }
 
+    public async Task RenameAsync(string credentialId, string deviceName)
+    {
+        await using var ctx = factory.CreateDbContext();
+        await ctx.PasskeyCredentials
+            .Where(c => c.CredentialId == credentialId)
+            .ExecuteUpdateAsync(s => s.SetProperty(c => c.DeviceName, deviceName));
+    }
+
+    public async Task DeleteAsync(string credentialId)
+    {
+        await using var ctx = factory.CreateDbContext();
+        await ctx.PasskeyCredentials.Where(c => c.CredentialId == credentialId).ExecuteDeleteAsync();
+    }
+
     private static PasskeyCredential ToModel(PasskeyCredentialRow row) => new()
     {
         CredentialId = row.CredentialId,

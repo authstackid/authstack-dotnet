@@ -18,3 +18,6 @@ public record PasskeyRegisterCompleteRequest(string ChallengeId, Fido2NetLib.Aut
 
 /// <summary>Request model for /passkey/login/complete.</summary>
 public record PasskeyLoginCompleteRequest(string ChallengeId, Fido2NetLib.AuthenticatorAssertionRawResponse Credential);
+
+/// <summary>Request model for renaming a passkey at /passkey/devices/{credentialId}.</summary>
+public record PasskeyRenameRequest(string? Name);

@@ -359,6 +359,19 @@ public static class AuthEndpoints
                 return Results.Unauthorized();
             }
 
+            // A passkey session lives only as long as its passkey. Removing the passkey deletes the
+            // sessions it signed in, but a sign-in or refresh in flight at that moment can still write
+            // one afterwards — this is where that one ends.
+            if (AuthStackSession.CredentialId is { } credentialId
+                && context.RequestServices.GetService<IAuthStackCredentialStore>() is { } credentials
+                && await credentials.GetAsync(credentialId) is null)
+            {
+                logger.LogInformation("[refresh] 401 reason=passkey_removed UserId={UserId}", user.UserId);
+                await sessions.DeleteAllForCredentialAsync(user.UserId, credentialId);
+                DeleteRefreshCookie(context, opts, prefix);
+                return Results.Unauthorized();
+            }
+
             // Enforce absolute session cap: if the original sign-in time plus the absolute limit has
             // passed, the session is expired regardless of recent activity. Delete and sign the user out.
             if (opts.SessionAbsoluteMinutes.HasValue
@@ -387,8 +400,9 @@ public static class AuthEndpoints
                 return Results.Unauthorized();
             }
 
-            // Carry LoginAt forward so the absolute cap anchors to the original sign-in, not the rotation.
-            await sessions.CreateAsync(user.UserId, newSessionId, AuthStackSession.Provider, AuthStackSession.LoginAt);
+            // Carry LoginAt forward so the absolute cap anchors to the original sign-in, not the rotation,
+            // and the passkey so removing it still finds this session.
+            await sessions.CreateAsync(user.UserId, newSessionId, AuthStackSession.Provider, AuthStackSession.LoginAt, AuthStackSession.CredentialId);
 
             AppendRefreshCookie(context, opts, newSessionId, prefix);
             var refreshedAccessToken = auth.IssueAccessToken(user);

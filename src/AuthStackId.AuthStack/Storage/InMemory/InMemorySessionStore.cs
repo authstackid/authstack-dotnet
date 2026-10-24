@@ -10,7 +10,7 @@ public class InMemorySessionStore(IOptions<AuthStackOptions> options) : IAuthSta
     private readonly int _sessionIdleMinutes = options.Value.SessionIdleMinutes;
     private readonly ConcurrentDictionary<string, AuthStackSession> _sessions = new();
 
-    public Task<AuthStackSession> CreateAsync(string userId, string sessionId, string provider, string loginAt)
+    public Task<AuthStackSession> CreateAsync(string userId, string sessionId, string provider, string loginAt, string? credentialId = null)
     {
         var AuthStackSession = new AuthStackSession
         {
@@ -18,6 +18,7 @@ public class InMemorySessionStore(IOptions<AuthStackOptions> options) : IAuthSta
             UserId = userId,
             Provider = provider,
             LoginAt = loginAt,
+            CredentialId = credentialId,
             ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(_sessionIdleMinutes).ToString("O"),
             CreatedAt = DateTimeOffset.UtcNow.ToString("O")
         };
@@ -53,6 +54,7 @@ public class InMemorySessionStore(IOptions<AuthStackOptions> options) : IAuthSta
             UserId = session.UserId,
             Provider = session.Provider,
             LoginAt = session.LoginAt,
+            CredentialId = session.CredentialId,
             CreatedAt = session.CreatedAt,
             IsRotated = true,
             SuccessorSessionId = successorSessionId,
@@ -68,6 +70,17 @@ public class InMemorySessionStore(IOptions<AuthStackOptions> options) : IAuthSta
     {
         var keys = _sessions
             .Where(kv => kv.Value.UserId == userId)
+            .Select(kv => kv.Key)
+            .ToList();
+        foreach (var key in keys)
+            _sessions.TryRemove(key, out _);
+        return Task.CompletedTask;
+    }
+
+    public Task DeleteAllForCredentialAsync(string userId, string credentialId)
+    {
+        var keys = _sessions
+            .Where(kv => kv.Value.UserId == userId && kv.Value.CredentialId == credentialId)
             .Select(kv => kv.Key)
             .ToList();
         foreach (var key in keys)

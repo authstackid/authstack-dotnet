@@ -10,7 +10,7 @@ internal class DynamoSessionStore(DynamoAuthDb db, IOptions<AuthStackOptions> op
 {
     private readonly int _sessionIdleMinutes = options.Value.SessionIdleMinutes;
 
-    public async Task<AuthStackSession> CreateAsync(string userId, string sessionId, string provider, string loginAt)
+    public async Task<AuthStackSession> CreateAsync(string userId, string sessionId, string provider, string loginAt, string? credentialId = null)
     {
         var expiresAt = DateTimeOffset.UtcNow.AddMinutes(_sessionIdleMinutes);
         var AuthStackSession = new AuthStackSession
@@ -19,6 +19,7 @@ internal class DynamoSessionStore(DynamoAuthDb db, IOptions<AuthStackOptions> op
             UserId = userId,
             Provider = provider,
             LoginAt = loginAt,
+            CredentialId = credentialId,
             ExpiresAt = expiresAt.ToString("O"),
             CreatedAt = DateTimeOffset.UtcNow.ToString("O")
         };
@@ -85,6 +86,15 @@ internal class DynamoSessionStore(DynamoAuthDb db, IOptions<AuthStackOptions> op
             await db.DeleteAsync<SessionEntity>(s.SessionId);
     }
 
+    public async Task DeleteAllForCredentialAsync(string userId, string credentialId)
+    {
+        // The user's sessions come from the userId-index GSI, so no index of its own is needed. A
+        // tombstone keeps the credentialId (MarkRotatedAsync only sets attributes), so it goes too.
+        var sessions = await db.QueryIndexAsync<SessionEntity>("userId-index", "userId", userId);
+        foreach (var s in sessions.Where(s => s.CredentialId == credentialId))
+            await db.DeleteAsync<SessionEntity>(s.SessionId);
+    }
+
     public Task DeleteAsync(string sessionId) =>
         db.DeleteAsync<SessionEntity>(sessionId);
 
@@ -106,6 +116,7 @@ internal class DynamoSessionStore(DynamoAuthDb db, IOptions<AuthStackOptions> op
         UserId = e.UserId,
         Provider = e.Provider,
         LoginAt = e.LoginAt,
+        CredentialId = e.CredentialId,
         ExpiresAt = e.ExpiresAt,
         CreatedAt = e.CreatedAt,
         IsRotated = e.IsRotated ?? false,
@@ -119,6 +130,7 @@ internal class DynamoSessionStore(DynamoAuthDb db, IOptions<AuthStackOptions> op
         UserId = s.UserId,
         Provider = s.Provider,
         LoginAt = s.LoginAt,
+        CredentialId = s.CredentialId,
         ExpiresAt = s.ExpiresAt,
         CreatedAt = s.CreatedAt,
         IsRotated = s.IsRotated ? true : null,

@@ -77,6 +77,29 @@ internal class DynamoCredentialStore(DynamoAuthDb db) : IAuthStackCredentialStor
         }
     }
 
+    public async Task RenameAsync(string credentialId, string deviceName)
+    {
+        try
+        {
+            await db.RawClient.UpdateItemAsync(new UpdateItemRequest
+            {
+                TableName = TableName,
+                Key = new Dictionary<string, AttributeValue> { ["credentialId"] = new() { S = credentialId } },
+                UpdateExpression = "SET deviceName = :name",
+                // As in UpdateSignCountAsync: no stub item for a credential removed meanwhile.
+                ConditionExpression = "attribute_exists(credentialId)",
+                ExpressionAttributeValues = new Dictionary<string, AttributeValue> { [":name"] = new() { S = deviceName } },
+            });
+        }
+        catch (ConditionalCheckFailedException)
+        {
+            // Removed meanwhile — nothing to name.
+        }
+    }
+
+    public Task DeleteAsync(string credentialId) =>
+        db.DeleteAsync<PasskeyCredentialEntity>(credentialId);
+
     private static PasskeyCredential ToModel(PasskeyCredentialEntity e) => new()
     {
         CredentialId = e.CredentialId,

@@ -141,6 +141,10 @@ Passkeys are discoverable and always ask for user verification (a biometric or P
 
 Sessions are the same as every other method's, with `Provider = "passkey"`.
 
+**Managing passkeys.** A signed-in user can list their passkeys (`GET {prefix}/passkey/devices`: name, created, last used), rename one (`PATCH {prefix}/passkey/devices/{credentialId}`, a name of 1 to 64 characters) and remove one (`DELETE`). Another user's passkey answers like a missing one (`404 passkey_not_found`). Removing a passkey is how a lost or stolen device loses access: it can't sign in again, and the sessions that passkey signed in are deleted, also after they have rotated. The user's other sessions stay. A phone's passkey used by QR code to sign in on another machine counts as the phone's, so removing it signs that machine out too. Each removal is recorded in the user's audit history as `passkey_removed`.
+
+A passkey session records the credential in `AuthStackSession.CredentialId`, carried through every rotation. `/refresh` refuses a session whose passkey no longer exists.
+
 ## Storage
 
 ### In-memory (development and testing)
@@ -218,6 +222,8 @@ public class RedisStateStore : IAuthStackStateStore { ... }
 
 Register them directly in DI — they take precedence over built-in implementations.
 
+A session store keeps the optional `credentialId` that `CreateAsync` receives for a passkey session, on rotated tombstones too, and implements `DeleteAllForCredentialAsync(userId, credentialId)`, which deletes the sessions and tombstones that passkey signed in. A credential store implements `RenameAsync` and `DeleteAsync`. With the EF Core stores, add a nullable `CredentialId` column (up to 450 characters) to the sessions table.
+
 ## Hooks
 
 ```csharp
@@ -268,6 +274,9 @@ All endpoints are mounted under the prefix passed to `MapOAuthRoutes`.
 | POST | `{prefix}/passkey/register/complete` | Passkeys only — verify and store the passkey; a sign-up by code also signs in |
 | POST | `{prefix}/passkey/login/begin` | Passkeys only — sign-in options |
 | POST | `{prefix}/passkey/login/complete` | Passkeys only — verify the assertion and sign in |
+| GET | `{prefix}/passkey/devices` | Passkeys only — the signed-in user's passkeys |
+| PATCH | `{prefix}/passkey/devices/{credentialId}` | Passkeys only — rename one |
+| DELETE | `{prefix}/passkey/devices/{credentialId}` | Passkeys only — remove one, and the sessions it signed in |
 | POST | `{prefix}/refresh` | Rotate refresh session |
 | POST | `{prefix}/logout` | Revoke session |
 

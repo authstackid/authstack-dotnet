@@ -32,6 +32,9 @@ internal static class PasskeyEndpoints
 
     private const int EmailCodeTtlMinutes = 10;
 
+    // Half the 128 characters the EF Core column holds.
+    private const int MaxDeviceNameLength = 64;
+
     // The actor recorded on an audit entry nobody triggered on purpose.
     private const string SystemActor = "authstack";
 
@@ -297,7 +300,8 @@ internal static class PasskeyEndpoints
             if (challenge.Email is null)
                 return Results.NoContent();
 
-            return await SignInAsync(user, isNew, hooks, stats, sessions, auth, options.Value, context, prefix, logger);
+            return await SignInAsync(
+                user, Base64Url.EncodeToString(registered.Id), isNew, hooks, stats, sessions, auth, options.Value, context, prefix, logger);
         });
 
         // POST /passkey/login/begin — a sign-in challenge. Takes no identifier and returns no
@@ -382,7 +386,99 @@ internal static class PasskeyEndpoints
             user.LastLoginAt = now;
             await users.SaveAsync(user);
 
-            return await SignInAsync(user, isNew: false, hooks, stats, sessions, auth, options.Value, context, prefix, logger);
+            return await SignInAsync(
+                user, credential.CredentialId, isNew: false, hooks, stats, sessions, auth, options.Value, context, prefix, logger);
+        });
+
+        // GET /passkey/devices — the signed-in user's passkeys, oldest first.
+        passkey.MapGet("devices", async (
+            IAuthStackCredentialStore credentials,
+            IAuthStackUserStore users,
+            IAuthService auth,
+            IOptions<AuthStackOptions> options,
+            HttpContext context) =>
+        {
+            var user = await GetSignedInUserAsync(context, auth, users, options.Value);
+            if (user is null)
+                return SignInRequired();
+            if (user.LockedAt is not null)
+                return Locked();
+
+            var devices = (await credentials.GetForUserAsync(user.UserId)).Select(ToDevice).ToList();
+            return Results.Ok(new { devices });
+        });
+
+        // PATCH /passkey/devices/{credentialId} — renames one of the signed-in user's passkeys.
+        passkey.MapPatch("devices/{credentialId}", async (
+            string credentialId,
+            PasskeyRenameRequest body,
+            IAuthStackCredentialStore credentials,
+            IAuthStackUserStore users,
+            IAuthService auth,
+            IOptions<AuthStackOptions> options,
+            HttpContext context) =>
+        {
+            var user = await GetSignedInUserAsync(context, auth, users, options.Value);
+            if (user is null)
+                return SignInRequired();
+            if (user.LockedAt is not null)
+                return Locked();
+
+            var name = body.Name?.Trim();
+            if (string.IsNullOrEmpty(name) || name.Length > MaxDeviceNameLength || name.Any(char.IsControl))
+                return Error(StatusCodes.Status400BadRequest, AuthStackErrorCodes.InvalidName,
+                    $"A name is 1 to {MaxDeviceNameLength} characters.");
+
+            // Another user's passkey answers like a missing one.
+            var credential = await credentials.GetAsync(credentialId);
+            if (credential is null || credential.UserId != user.UserId)
+                return PasskeyNotFound();
+
+            await credentials.RenameAsync(credentialId, name);
+            var renamed = await credentials.GetAsync(credentialId);
+            return renamed is null ? PasskeyNotFound() : Results.Ok(ToDevice(renamed));
+        });
+
+        // DELETE /passkey/devices/{credentialId} — removes one of the signed-in user's passkeys, and the
+        // sessions it signed in. The user's other sessions stay.
+        passkey.MapDelete("devices/{credentialId}", async (
+            string credentialId,
+            IAuthStackCredentialStore credentials,
+            IAuthStackSessionStore sessions,
+            IAuthStackAuditStore audit,
+            IAuthStackUserStore users,
+            IAuthService auth,
+            IOptions<AuthStackOptions> options,
+            HttpContext context,
+            ILogger<AuthService> logger) =>
+        {
+            var user = await GetSignedInUserAsync(context, auth, users, options.Value);
+            if (user is null)
+                return SignInRequired();
+            if (user.LockedAt is not null)
+                return Locked();
+
+            var credential = await credentials.GetAsync(credentialId);
+            if (credential is null || credential.UserId != user.UserId)
+                return PasskeyNotFound();
+
+            // The passkey first, so nothing new can sign in with it; then the sessions it already
+            // signed in. A sign-in or refresh that was mid-flight is caught at /refresh, which refuses
+            // a session whose passkey is gone.
+            await credentials.DeleteAsync(credentialId);
+            await sessions.DeleteAllForCredentialAsync(user.UserId, credentialId);
+
+            try
+            {
+                await audit.RecordAsync(new AuditEntry(
+                    user.UserId, user.UserId, "passkey_removed", credentialId, DateTimeOffset.UtcNow.ToString("O")));
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "Audit log write failed for user {UserId}", user.UserId);
+            }
+
+            return Results.NoContent();
         });
     }
 
@@ -453,9 +549,10 @@ internal static class PasskeyEndpoints
         return PasskeyInvalid();
     }
 
-    /// <summary>Issues the session and the access token, as /register does for an OAuth sign-up.</summary>
+    /// <summary>Issues the session and the access token, as /register does for an OAuth sign-up. The
+    /// session records the passkey that signed it in, so removing that passkey can end it.</summary>
     private static async Task<IResult> SignInAsync(
-        AuthStackUser user, bool isNew, IAuthStackHooks hooks, IAuthStackStatsStore stats,
+        AuthStackUser user, string credentialId, bool isNew, IAuthStackHooks hooks, IAuthStackStatsStore stats,
         IAuthStackSessionStore sessions, IAuthService auth, AuthStackOptions opts, HttpContext context,
         string prefix, ILogger logger)
     {
@@ -469,7 +566,7 @@ internal static class PasskeyEndpoints
         await SignInStatsRecorder.RecordAsync(stats, user.UserId, isNew, logger);
 
         var sessionId = auth.CreateRefreshToken();
-        await sessions.CreateAsync(user.UserId, sessionId, ProviderName, DateTimeOffset.UtcNow.ToString("O"));
+        await sessions.CreateAsync(user.UserId, sessionId, ProviderName, DateTimeOffset.UtcNow.ToString("O"), credentialId);
 
         // Prevent caching of tokens by browsers and intermediary proxies
         context.Response.Headers.CacheControl = "no-store";
@@ -523,6 +620,10 @@ internal static class PasskeyEndpoints
         return doc.RootElement.Clone();
     }
 
+    // What the device list shows. The public key, counter and AAGUID stay on the server.
+    private static object ToDevice(PasskeyCredential c) =>
+        new { credentialId = c.CredentialId, name = c.DeviceName, createdAt = c.CreatedAt, lastUsedAt = c.LastUsedAt };
+
     private static IResult CodeSent() =>
         Results.Ok(new { message = "If the address can receive email, a code has been sent." });
 
@@ -537,6 +638,12 @@ internal static class PasskeyEndpoints
 
     private static IResult PasskeyInvalid() =>
         Error(StatusCodes.Status401Unauthorized, AuthStackErrorCodes.PasskeyInvalid, "The passkey could not be verified.");
+
+    private static IResult SignInRequired() =>
+        Error(StatusCodes.Status401Unauthorized, AuthStackErrorCodes.SignInRequired, "Sign in first.");
+
+    private static IResult PasskeyNotFound() =>
+        Error(StatusCodes.Status404NotFound, AuthStackErrorCodes.PasskeyNotFound, "That passkey isn't registered to your account.");
 
     private static IResult RegistrationConflict() =>
         Error(StatusCodes.Status409Conflict, AuthStackErrorCodes.RegistrationConflict, "Please start again.");

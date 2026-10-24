@@ -181,4 +181,55 @@ public abstract class PasskeyStoreContract
         Assert.Equal(7, credential!.SignCount);
         Assert.Equal("2026-10-24T00:00:00.0000000+00:00", credential.LastUsedAt);
     }
+
+    [Fact]
+    public async Task Credential_RenameChangesOnlyTheName()
+    {
+        await Credentials.CreateAsync(MakeCredential("cred-1"));
+        await Credentials.CreateAsync(MakeCredential("cred-2"));
+
+        await Credentials.RenameAsync("cred-1", "MacBook Pro");
+
+        var renamed = await Credentials.GetAsync("cred-1");
+        Assert.Equal("MacBook Pro", renamed!.DeviceName);
+        Assert.Equal("pk-cred-1", renamed.PublicKey);
+        Assert.Equal("", (await Credentials.GetAsync("cred-2"))!.DeviceName);
+    }
+
+    [Fact]
+    public async Task Credential_RenameOfARemovedPasskeyCreatesNothing()
+    {
+        await Credentials.RenameAsync("cred-gone", "Ghost");
+
+        Assert.Null(await Credentials.GetAsync("cred-gone"));
+    }
+
+    [Fact]
+    public async Task Credential_DeleteRemovesOnlyThatPasskey()
+    {
+        await Credentials.CreateAsync(MakeCredential("cred-1"));
+        await Credentials.CreateAsync(MakeCredential("cred-2"));
+
+        await Credentials.DeleteAsync("cred-1");
+
+        Assert.Null(await Credentials.GetAsync("cred-1"));
+        Assert.Equal(["cred-2"], (await Credentials.GetForUserAsync("user-1")).Select(c => c.CredentialId));
+    }
+
+    [Fact]
+    public async Task Credential_DeleteOfAMissingPasskeyDoesNotThrow()
+    {
+        await Credentials.DeleteAsync("cred-gone");
+    }
+
+    [Fact]
+    public async Task Credential_DeletedIdCanBeRegisteredAgain()
+    {
+        await Credentials.CreateAsync(MakeCredential("cred-1"));
+        await Credentials.DeleteAsync("cred-1");
+
+        await Credentials.CreateAsync(MakeCredential("cred-1", userId: "user-2"));
+
+        Assert.Equal("user-2", (await Credentials.GetAsync("cred-1"))!.UserId);
+    }
 }

@@ -49,6 +49,8 @@ public class AuthStackDbContext(
             e.Property(s => s.UserId).HasMaxLength(128);
             e.Property(s => s.Provider).HasMaxLength(64);
             e.Property(s => s.LoginAt).HasMaxLength(32);
+            // Matches PasskeyCredentialRow.CredentialId. Not indexed: a removal narrows by UserId first.
+            e.Property(s => s.CredentialId).HasMaxLength(450);
             e.Property(s => s.CreatedAt).HasMaxLength(32);
             e.Property(s => s.SuccessorSessionId).HasMaxLength(128);
             e.Property(s => s.RotatedAt).HasMaxLength(32);

@@ -71,8 +71,16 @@ public static class AuthStackErrorCodes
     /// typically one removed on the server but still on the device.</summary>
     public const string PasskeyUnknown = "passkey_unknown";
 
-    /// <summary>Adding a passkey with no email code needs a signed-in user, and there was none.</summary>
+    /// <summary>Adding a passkey with no email code, or listing, renaming or removing passkeys,
+    /// needs a signed-in user, and there was none.</summary>
     public const string SignInRequired = "sign_in_required";
+
+    /// <summary>The passkey to rename or remove doesn't exist, or belongs to another user. One code
+    /// for both, so a credential ID learns nothing about whose it is.</summary>
+    public const string PasskeyNotFound = "passkey_not_found";
+
+    /// <summary>A passkey name must be 1 to 64 characters, with no control characters.</summary>
+    public const string InvalidName = "invalid_name";
 
     /// <summary>The email gained a different account between the code and the passkey — a
     /// concurrent sign-up. Start again.</summary>
