@@ -86,7 +86,7 @@ internal class EfCoreUserStore(IDbContextFactory<AuthStackDbContext> factory) : 
         };
     }
 
-    private static bool IsUniqueConstraintViolation(DbUpdateException ex)
+    internal static bool IsUniqueConstraintViolation(DbUpdateException ex)
     {
         var inner = ex.InnerException;
         if (inner is null) return false;

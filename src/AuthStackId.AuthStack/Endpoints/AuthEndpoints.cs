@@ -36,17 +36,22 @@ public static class AuthEndpoints
         // GET /providers — public; used by the authstack CLI and optionally by authstack-ui in dev mode.
         group.MapGet("providers", (
             IOptions<AuthStackOptions> options,
-            IOptions<MagicLinkOptions> magicLink) =>
+            IOptions<MagicLinkOptions> magicLink,
+            IOptions<PasskeyOptions> passkeys) =>
         {
             var configured = options.Value.Providers
                 .Where(kvp => !kvp.Key.Equals("magic-link", StringComparison.OrdinalIgnoreCase)
+                           && !kvp.Key.Equals(PasskeyEndpoints.ProviderName, StringComparison.OrdinalIgnoreCase)
                            && kvp.Value.IsConfigured)
                 .Select(kvp => new { id = kvp.Key, type = kvp.Value.Type });
 
-            if (!magicLink.Value.IsConfigured)
-                return Results.Ok(configured);
+            if (magicLink.Value.IsConfigured)
+                configured = configured.Append(new { id = "magic-link", type = "magic-link" });
 
-            return Results.Ok(configured.Append(new { id = "magic-link", type = "magic-link" }));
+            if (passkeys.Value.IsConfigured)
+                configured = configured.Append(new { id = PasskeyEndpoints.ProviderName, type = PasskeyEndpoints.ProviderName });
+
+            return Results.Ok(configured);
         });
 
         // GET /oauth/login?provider=google|microsoft|github
@@ -441,6 +446,11 @@ public static class AuthEndpoints
         if (magicLinkOpts.Value.IsConfigured)
             MagicLinkEndpoints.MapMagicLinkRoutes(group, prefix);
 
+        // Passkey routes — only registered when a relying party is configured.
+        var passkeyOpts = app.ServiceProvider.GetRequiredService<IOptions<PasskeyOptions>>();
+        if (passkeyOpts.Value.IsConfigured)
+            PasskeyEndpoints.MapPasskeyRoutes(group, prefix, app.ServiceProvider);
+
         // Admin area — only mapped when AddAdmin() was called with AllowAccess configured.
         AdminEndpoints.AddAdminRoutes(group, prefix, app.ServiceProvider);
 
@@ -764,7 +774,7 @@ public static class AuthEndpoints
         return null;
     }
 
-    private static void AppendRefreshCookie(HttpContext ctx, AuthStackOptions opts, string token, string prefix) =>
+    internal static void AppendRefreshCookie(HttpContext ctx, AuthStackOptions opts, string token, string prefix) =>
         ctx.Response.Cookies.Append(opts.RefreshCookieName, token, new CookieOptions
         {
             HttpOnly = true,
@@ -783,7 +793,7 @@ public static class AuthEndpoints
             Path = $"/{prefix.Trim('/')}/",
         });
 
-    private static void AppendAccessTokenCookie(HttpContext ctx, AuthStackOptions opts, string token) =>
+    internal static void AppendAccessTokenCookie(HttpContext ctx, AuthStackOptions opts, string token) =>
         ctx.Response.Cookies.Append(opts.AccessTokenCookieName, token, new CookieOptions
         {
             HttpOnly = true,

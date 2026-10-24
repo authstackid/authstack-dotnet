@@ -1,0 +1,172 @@
+using Amazon.DynamoDBv2.Model;
+using AuthStackId.AuthStack.Models;
+using AuthStackId.AuthStack.Storage.Dynamo.Entities;
+
+namespace AuthStackId.AuthStack.Storage.Dynamo;
+
+internal class DynamoChallengeStore(DynamoAuthDb db) : IAuthStackChallengeStore
+{
+    private string ChallengesTable => $"{db.TablePrefix}authstack-passkey-challenges";
+    private string CodesTable => $"{db.TablePrefix}authstack-passkey-email-codes";
+
+    public Task CreateAsync(PasskeyChallenge challenge) =>
+        db.SaveAsync(new PasskeyChallengeEntity
+        {
+            ChallengeId = challenge.ChallengeId,
+            Challenge = challenge.Challenge,
+            UserId = challenge.UserId,
+            Email = challenge.Email,
+            ExpiresAt = challenge.ExpiresAt,
+            Ttl = challenge.Ttl,
+        });
+
+    public async Task<PasskeyChallenge?> ConsumeAsync(string challengeId)
+    {
+        // Atomic fetch-and-delete, with expiry in the condition because TTL eviction can lag up to
+        // ~48h — the same shape as DynamoMagicLinkStore.ConsumeAsync.
+        try
+        {
+            var response = await db.RawClient.DeleteItemAsync(new DeleteItemRequest
+            {
+                TableName = ChallengesTable,
+                Key = new Dictionary<string, AttributeValue> { ["challengeId"] = new() { S = challengeId } },
+                ConditionExpression = "attribute_exists(challengeId) AND #ttl >= :now",
+                ExpressionAttributeNames = new Dictionary<string, string> { ["#ttl"] = "ttl" },
+                ExpressionAttributeValues = new Dictionary<string, AttributeValue>
+                {
+                    [":now"] = new() { N = DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString() }
+                },
+                ReturnValues = "ALL_OLD",
+            });
+
+            var item = response.Attributes;
+            if (!item.TryGetValue("challenge", out var challengeAttr))
+                return null;
+
+            return new PasskeyChallenge
+            {
+                ChallengeId = challengeId,
+                Challenge = challengeAttr.S,
+                UserId = item.TryGetValue("userId", out var userId) ? userId.S : null,
+                Email = item.TryGetValue("email", out var email) ? email.S : null,
+                ExpiresAt = item["expiresAt"].S,
+                Ttl = long.Parse(item["ttl"].N),
+            };
+        }
+        catch (ConditionalCheckFailedException)
+        {
+            return null;
+        }
+    }
+
+    public async Task<bool> PutEmailCodeAsync(string email, string codeHash, DateTimeOffset expiresAt)
+    {
+        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var windowFloor = DateTimeOffset.UtcNow.Subtract(PasskeyEmailCodeLimits.Window).ToUnixTimeSeconds();
+        var key = new Dictionary<string, AttributeValue> { ["email"] = new() { S = email } };
+
+        // Within the window and under the limit: replace the code and count the send.
+        try
+        {
+            await db.RawClient.UpdateItemAsync(new UpdateItemRequest
+            {
+                TableName = CodesTable,
+                Key = key,
+                UpdateExpression = "SET codeHash = :hash, attempts = :zero, expiresAt = :exp, #ttl = :ttl ADD sends :one",
+                ConditionExpression = "attribute_exists(email) AND windowStartsAt > :floor AND sends < :max",
+                ExpressionAttributeNames = new Dictionary<string, string> { ["#ttl"] = "ttl" },
+                ExpressionAttributeValues = new Dictionary<string, AttributeValue>
+                {
+                    [":hash"]  = new() { S = codeHash },
+                    [":zero"]  = new() { N = "0" },
+                    [":one"]   = new() { N = "1" },
+                    [":exp"]   = new() { S = expiresAt.ToString("O") },
+                    [":ttl"]   = new() { N = expiresAt.ToUnixTimeSeconds().ToString() },
+                    [":floor"] = new() { N = windowFloor.ToString() },
+                    [":max"]   = new() { N = PasskeyEmailCodeLimits.MaxSends.ToString() },
+                },
+            });
+            return true;
+        }
+        catch (ConditionalCheckFailedException)
+        {
+            // No code yet, a window that has run out, or a window at its limit — told apart below.
+        }
+
+        // No code, or a window that has run out: start a new window with this code.
+        try
+        {
+            await db.RawClient.PutItemAsync(new PutItemRequest
+            {
+                TableName = CodesTable,
+                Item = new Dictionary<string, AttributeValue>
+                {
+                    ["email"]          = new() { S = email },
+                    ["codeHash"]       = new() { S = codeHash },
+                    ["attempts"]       = new() { N = "0" },
+                    ["sends"]          = new() { N = "1" },
+                    ["windowStartsAt"] = new() { N = now.ToString() },
+                    ["expiresAt"]      = new() { S = expiresAt.ToString("O") },
+                    ["ttl"]            = new() { N = expiresAt.ToUnixTimeSeconds().ToString() },
+                },
+                ConditionExpression = "attribute_not_exists(email) OR windowStartsAt <= :floor",
+                ExpressionAttributeValues = new Dictionary<string, AttributeValue>
+                {
+                    [":floor"] = new() { N = windowFloor.ToString() },
+                },
+            });
+            return true;
+        }
+        catch (ConditionalCheckFailedException)
+        {
+            return false;
+        }
+    }
+
+    public async Task<bool> ConsumeEmailCodeAsync(string email, string codeHash)
+    {
+        var key = new Dictionary<string, AttributeValue> { ["email"] = new() { S = email } };
+
+        try
+        {
+            await db.RawClient.DeleteItemAsync(new DeleteItemRequest
+            {
+                TableName = CodesTable,
+                Key = key,
+                ConditionExpression = "codeHash = :hash AND attempts < :max AND #ttl >= :now",
+                ExpressionAttributeNames = new Dictionary<string, string> { ["#ttl"] = "ttl" },
+                ExpressionAttributeValues = new Dictionary<string, AttributeValue>
+                {
+                    [":hash"] = new() { S = codeHash },
+                    [":max"]  = new() { N = PasskeyEmailCodeLimits.MaxAttempts.ToString() },
+                    [":now"]  = new() { N = DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString() },
+                },
+            });
+            return true;
+        }
+        catch (ConditionalCheckFailedException)
+        {
+            // Wrong, void or expired — count the try against whatever code is there.
+        }
+
+        try
+        {
+            await db.RawClient.UpdateItemAsync(new UpdateItemRequest
+            {
+                TableName = CodesTable,
+                Key = key,
+                UpdateExpression = "ADD attempts :one",
+                ConditionExpression = "attribute_exists(email)",
+                ExpressionAttributeValues = new Dictionary<string, AttributeValue>
+                {
+                    [":one"] = new() { N = "1" },
+                },
+            });
+        }
+        catch (ConditionalCheckFailedException)
+        {
+            // No code for this email at all.
+        }
+        return false;
+    }
+}
