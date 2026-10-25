@@ -58,7 +58,8 @@ public class TestWebApp : IAsyncDisposable
         bool includeMagicLink = false,
         bool includePasskeys = false,
         IReadOnlyDictionary<string, string?>? extraConfig = null,
-        Action<IServiceCollection>? services = null)
+        Action<IServiceCollection>? services = null,
+        string prefix = "authstack")
     {
         var hooks = new TestAuthHooks();
         var provider = new TestOAuthProvider();
@@ -126,7 +127,7 @@ public class TestWebApp : IAsyncDisposable
         services?.Invoke(builder.Services);
 
         var app = builder.Build();
-        app.MapOAuthRoutes();
+        app.MapOAuthRoutes(prefix);
         await app.StartAsync();
 
         var cookieHandler = new CookieHandler(app.GetTestServer().CreateHandler());

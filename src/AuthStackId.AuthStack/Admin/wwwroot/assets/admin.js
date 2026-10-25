@@ -105,14 +105,21 @@ var AuthStackAdmin = (function (exports) {
     // and each page it renders share one in-memory token instead of each re-deriving it.
     class AdminApi {
         constructor() {
+            this._root = '';
             this._apiBase = '';
             this._token = null;
         }
-        /** Deep links land here as {apiBase}/admin/whatever — everything before /admin is the
-         *  AuthStack route prefix this page's own API lives under. */
+        /** The area's root comes from the page's <base href>, which the server fills in with
+         *  /{prefix}/admin/ — not from searching the address for "/admin", which a prefix could itself
+         *  contain. Everything before that last /admin is the AuthStack route prefix this page's own API
+         *  lives under. */
         init() {
-            const adminIndex = location.pathname.indexOf('/admin');
-            this._apiBase = adminIndex === -1 ? '' : location.pathname.slice(0, adminIndex);
+            this._root = new URL(document.baseURI).pathname.replace(/\/+$/, '');
+            this._apiBase = this._root.replace(/\/admin$/, '');
+        }
+        /** /{prefix}/admin, with no trailing slash. */
+        get root() {
+            return this._root;
         }
         get apiBase() {
             return this._apiBase;
@@ -189,13 +196,13 @@ var AuthStackAdmin = (function (exports) {
     }
     const adminApi = new AdminApi();
 
-    /** Parses the path below {apiBase}/admin into a route. Unknown paths — including /admin itself —
+    /** Parses the path below the area's root into a route. Unknown paths — including the root itself —
      *  fall back to the Dashboard rather than a dead end, matching the page being "the same HTML for
      *  every path so deep links work" one level up at the server. */
     function parseRoute() {
-        const adminPrefix = `${adminApi.apiBase}/admin`;
-        const rest = location.pathname.startsWith(adminPrefix)
-            ? location.pathname.slice(adminPrefix.length)
+        const root = adminApi.root;
+        const rest = location.pathname.startsWith(root)
+            ? location.pathname.slice(root.length)
             : '';
         const parts = rest.replace(/^\/+|\/+$/g, '').split('/').filter(Boolean);
         if (parts[0] === 'users' && parts[1])
@@ -206,11 +213,23 @@ var AuthStackAdmin = (function (exports) {
             return { page: 'config' };
         return { page: 'dashboard' };
     }
-    /** Pushes a path below {apiBase}/admin and fires a popstate so admin-app re-renders — the same
+    /** The real address of a path below the area's root, for a link's href. */
+    function adminHref(path) {
+        return `${adminApi.root}${path}`;
+    }
+    /** Pushes a path below the area's root and fires a popstate so admin-app re-renders — the same
      *  pattern the portal admin's adminNavigate uses. */
     function adminNavigate(path) {
-        history.pushState({}, '', `${adminApi.apiBase}/admin${path}`);
+        history.pushState({}, '', adminHref(path));
         window.dispatchEvent(new PopStateEvent('popstate'));
+    }
+    /** A link's click handler. A plain click moves within the page; a modified one (new tab, new
+     *  window) is left to the browser, which opens the link's real address. */
+    function adminLinkClick(e, path) {
+        if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey)
+            return;
+        e.preventDefault();
+        adminNavigate(path);
     }
 
     // Same technique as the host app's own toggle (an explicit data-theme attribute overrides the
@@ -714,12 +733,11 @@ var AuthStackAdmin = (function (exports) {
             return Number.isNaN(d.getTime()) ? iso : d.toLocaleString();
         }
         _backToUsers(e) {
-            e.preventDefault();
-            adminNavigate('/users');
+            adminLinkClick(e, '/users');
         }
         render() {
             return b `
-            <a href="#" @click=${this._backToUsers}>&larr; Users</a>
+            <a href=${adminHref('/users')} @click=${this._backToUsers}>&larr; Users</a>
 
             ${this._loading ? b `<p>Loading…</p>` : A}
             ${this._notFound ? b `<p>No such user.</p>` : A}
@@ -1131,9 +1149,9 @@ var AuthStackAdmin = (function (exports) {
         }
         _link(href, label, icon, active) {
             return b `
-            <a href="#"
+            <a href=${adminHref(href)}
                class=${e({ 'admin-nav-link': true, 'admin-nav-link--active': active })}
-               @click=${(e) => { e.preventDefault(); adminNavigate(href); }}>
+               @click=${(e) => adminLinkClick(e, href)}>
                 <span class="admin-nav-link__icon">${icon}</span>
                 <span class="admin-nav-link__label">${label}</span>
             </a>
