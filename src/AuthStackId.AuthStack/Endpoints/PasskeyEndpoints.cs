@@ -186,7 +186,7 @@ internal static class PasskeyEndpoints
 
             var challenge = await CreateChallengeAsync(challenges, passkeyOptions.Value, userId, email);
             var name = existing?.Email ?? email!;
-            var registrationOptions = RegistrationOptions(fido2Config, challenge, name, existing?.Name ?? name, exclude);
+            var registrationOptions = RegistrationOptions(fido2Config, passkeyOptions.Value, challenge, name, existing?.Name ?? name, exclude);
 
             return Results.Ok(new { challengeId = challenge.ChallengeId, options = ToJsonElement(registrationOptions.ToJson()) });
         });
@@ -206,6 +206,7 @@ internal static class PasskeyEndpoints
             IAuthStackStatsStore stats,
             IAuthService auth,
             IOptions<AuthStackOptions> options,
+            IOptions<PasskeyOptions> passkeyOptions,
             HttpContext context,
             ILogger<AuthService> logger) =>
         {
@@ -222,7 +223,7 @@ internal static class PasskeyEndpoints
                 registered = await fido2.MakeNewCredentialAsync(new MakeNewCredentialParams
                 {
                     AttestationResponse = body.Credential,
-                    OriginalOptions = RegistrationOptions(fido2Config, challenge, challenge.Email ?? "", challenge.Email ?? "", []),
+                    OriginalOptions = RegistrationOptions(fido2Config, passkeyOptions.Value, challenge, challenge.Email ?? "", challenge.Email ?? "", []),
                     IsCredentialIdUniqueToUserCallback = async (args, _) =>
                         await credentials.GetAsync(Base64Url.EncodeToString(args.CredentialId)) is null,
                 }, context.RequestAborted);
@@ -313,7 +314,7 @@ internal static class PasskeyEndpoints
             IOptions<PasskeyOptions> passkeyOptions) =>
         {
             var challenge = await CreateChallengeAsync(challenges, passkeyOptions.Value, userId: null, email: null);
-            var signInOptions = SignInOptions(fido2Config, challenge);
+            var signInOptions = SignInOptions(fido2Config, passkeyOptions.Value, challenge);
             return Results.Ok(new { challengeId = challenge.ChallengeId, options = ToJsonElement(signInOptions.ToJson()) });
         });
 
@@ -332,6 +333,7 @@ internal static class PasskeyEndpoints
             IAuthStackAuditStore audit,
             IAuthService auth,
             IOptions<AuthStackOptions> options,
+            IOptions<PasskeyOptions> passkeyOptions,
             HttpContext context,
             ILogger<AuthService> logger) =>
         {
@@ -356,7 +358,7 @@ internal static class PasskeyEndpoints
                 result = await fido2.MakeAssertionAsync(new MakeAssertionParams
                 {
                     AssertionResponse = body.Credential,
-                    OriginalOptions = SignInOptions(fido2Config, challenge),
+                    OriginalOptions = SignInOptions(fido2Config, passkeyOptions.Value, challenge),
                     StoredPublicKey = Base64Url.DecodeFromChars(credential.PublicKey),
                     StoredSignatureCounter = (uint)credential.SignCount,
                     // The user handle is the user ID the passkey was registered with: it must name
@@ -502,10 +504,11 @@ internal static class PasskeyEndpoints
     }
 
     // Built the same way at begin and at complete: complete verifies against these options, so the
-    // challenge, the algorithms and the user-verification requirement must be the ones the browser got.
+    // challenge, the algorithms, the user-verification requirement and the extensions must be the
+    // ones the browser got.
     private static CredentialCreateOptions RegistrationOptions(
-        Fido2Configuration config, PasskeyChallenge challenge, string name, string displayName,
-        IReadOnlyList<PublicKeyCredentialDescriptor> exclude) =>
+        Fido2Configuration config, PasskeyOptions passkeyOptions, PasskeyChallenge challenge, string name,
+        string displayName, IReadOnlyList<PublicKeyCredentialDescriptor> exclude) =>
         CredentialCreateOptions.Create(
             config,
             Base64Url.DecodeFromChars(challenge.Challenge),
@@ -515,16 +518,34 @@ internal static class PasskeyEndpoints
             // consent prompt. Checking authenticator models is not something AuthStack does yet.
             AttestationConveyancePreference.None,
             exclude,
-            extensions: null,
+            PrfExtension(passkeyOptions),
             Algorithms);
 
-    private static AssertionOptions SignInOptions(Fido2Configuration config, PasskeyChallenge challenge) =>
+    private static AssertionOptions SignInOptions(
+        Fido2Configuration config, PasskeyOptions passkeyOptions, PasskeyChallenge challenge) =>
         AssertionOptions.Create(
             config,
             Base64Url.DecodeFromChars(challenge.Challenge),
             allowedCredentials: [],
             UserVerificationRequirement.Required,
-            extensions: null);
+            PrfExtension(passkeyOptions));
+
+    // One salt for the whole app, so a passkey gives the same output at every sign-in. A salt per
+    // credential can't work with conditional UI: at login/begin nobody knows which passkey answers.
+    private static AuthenticationExtensionsClientInputs? PrfExtension(PasskeyOptions options) =>
+        options.EnablePrf
+            ? new AuthenticationExtensionsClientInputs
+            {
+                PRF = new AuthenticationExtensionsPRFInputs
+                {
+                    Eval = new AuthenticationExtensionsPRFValues { First = PrfSalt(options.RelyingPartyId) },
+                },
+            }
+            : null;
+
+    /// <summary>The app's PRF salt: SHA-256 of "authstack-prf-v1:" and the RP ID. Not a secret.</summary>
+    internal static byte[] PrfSalt(string relyingPartyId) =>
+        SHA256.HashData(Encoding.UTF8.GetBytes("authstack-prf-v1:" + relyingPartyId));
 
     /// <summary>A counter that didn't rise means the key may have been copied off its authenticator.
     /// The sign-in fails, and the user's audit history records it for an admin to see.</summary>

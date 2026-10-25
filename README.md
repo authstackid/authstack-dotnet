@@ -130,8 +130,11 @@ Passkeys (WebAuthn) are a sign-in method next to the OAuth providers and magic l
 | `RelyingPartyName` | _(required)_ | The name the browser shows in its passkey prompt |
 | `Origins` | `FrontendUrl`, else `BackendUrl` | The origins (`scheme://host[:port]`) the ceremonies may run on. Each must be on `RelyingPartyId` |
 | `ChallengeTtlMinutes` | `5` | How long a register or sign-in challenge stays valid |
+| `EnablePrf` | `false` | Asks the passkey for its WebAuthn PRF output at sign-up and sign-in, for an app that opens a key it keeps on the device with it. The output stays in the browser |
 
 Passkeys are discoverable and always ask for user verification (a biometric or PIN). Keys are ES256 or RS256, and AuthStack asks for attestation `none`.
+
+**PRF output.** With `EnablePrf`, register/begin and login/begin carry the WebAuthn PRF extension with one salt for the whole app, the SHA-256 of `authstack-prf-v1:` followed by the `RelyingPartyId`, so a passkey gives the same output at every sign-in. `@authstackid/authstack-ui` hands the output to the app's `onPrfOutput` and sends none of it back: the backend never sees it, stores nothing of it, and verifies the ceremony as before. A browser or authenticator without PRF signs in as usual. With `EnablePrf` off, no extension is asked for.
 
 **Sign-up proves the email.** A new user types their email and gets a 6-digit code: single-use, valid for 10 minutes, void after 5 wrong tries, and at most 3 codes per address per 10 minutes. The code proves the address the way a magic link does, so if the address already has an account the passkey is added to it. The code is sent through the magic-link email settings (`Providers:magic-link`), and its email can be replaced by registering your own `IPasskeyCodeEmailTemplate`. Without magic-link settings there is no sign-up by email: passkeys can only be added by a user who is already signed in.
 

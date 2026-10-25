@@ -19,6 +19,12 @@ public class PasskeyOptions
     /// <summary>How long a register or sign-in challenge stays valid.</summary>
     public int ChallengeTtlMinutes { get; set; } = 5;
 
+    /// <summary>Asks the authenticator for its WebAuthn PRF output at registration and sign-in, for
+    /// an app that opens a key it keeps on the device with it. The salt is fixed per app, derived
+    /// from <see cref="RelyingPartyId"/>. The output stays in the browser: authstack-ui hands it to
+    /// the app and never sends it here.</summary>
+    public bool EnablePrf { get; set; }
+
     public bool IsConfigured => !string.IsNullOrWhiteSpace(RelyingPartyId);
 
     /// <summary>The origins in effect: <see cref="Origins"/>, or the frontend's or backend's
