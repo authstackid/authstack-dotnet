@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using AuthStackId.AuthStack.Configuration;
 using AuthStackId.AuthStack.Models;
 
 namespace AuthStackId.AuthStack.Storage.InMemory;
@@ -37,15 +38,15 @@ internal class InMemoryChallengeStore : IAuthStackChallengeStore
         return Task.FromResult<PasskeyChallenge?>(challenge);
     }
 
-    public Task<bool> PutEmailCodeAsync(string email, string codeHash, DateTimeOffset expiresAt)
+    public Task<bool> PutEmailCodeAsync(string email, string codeHash, DateTimeOffset expiresAt, SendLimitOptions limit)
     {
         var now = DateTimeOffset.UtcNow;
         lock (_codesLock)
         {
             var inWindow = _codes.TryGetValue(email, out var existing)
-                && existing.WindowStartsAt + PasskeyEmailCodeLimits.Window > now;
+                && existing.WindowStartsAt + limit.Window > now;
 
-            if (inWindow && existing!.Sends >= PasskeyEmailCodeLimits.MaxSends)
+            if (inWindow && existing!.Sends >= limit.MaxSends)
                 return Task.FromResult(false);
 
             _codes[email] = new EmailCode

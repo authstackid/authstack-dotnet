@@ -2,10 +2,12 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using AuthStackId.AuthStack.Configuration;
 using AuthStackId.AuthStack.Models;
 using AuthStackId.AuthStack.Storage;
 using AuthStackId.AuthStack.Tests.TestSupport;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 
 namespace AuthStackId.AuthStack.Tests.Endpoints;
 
@@ -160,6 +162,51 @@ public class PasskeyEndpointsTests
     }
 
     [Fact]
+    public async Task RequestCode_ConfiguredLimit_IsUsed()
+    {
+        await using var web = await TestWebApp.CreateAsync(
+            includeMagicLink: true,
+            includePasskeys: true,
+            extraConfig: new Dictionary<string, string?>
+            {
+                ["AuthStack:Providers:passkey:CodeSendLimit:MaxSends"] = "1",
+            });
+
+        (await web.Client.PostAsJsonAsync("/authstack/passkey/register/code", new { email = "a@example.com" })).EnsureSuccessStatusCode();
+        var second = await web.Client.PostAsJsonAsync("/authstack/passkey/register/code", new { email = "a@example.com" });
+
+        Assert.Equal(HttpStatusCode.TooManyRequests, second.StatusCode);
+    }
+
+    [Fact]
+    public async Task CodeSendLimit_DefaultsToThreePerHour()
+    {
+        await using var web = await CreateAppAsync();
+        using var scope = web.GetServiceScope();
+
+        var limit = scope.ServiceProvider.GetRequiredService<IOptions<PasskeyOptions>>().Value.CodeSendLimit;
+
+        Assert.Equal(3, limit.MaxSends);
+        Assert.Equal(TimeSpan.FromHours(1), limit.Window);
+    }
+
+    [Theory]
+    [InlineData("MaxSends")]
+    [InlineData("WindowMinutes")]
+    public async Task CodeSendLimit_BelowOne_IsRefusedAtStartup(string setting)
+    {
+        var error = await Assert.ThrowsAsync<OptionsValidationException>(() => TestWebApp.CreateAsync(
+            includeMagicLink: true,
+            includePasskeys: true,
+            extraConfig: new Dictionary<string, string?>
+            {
+                [$"AuthStack:Providers:passkey:CodeSendLimit:{setting}"] = "0",
+            }));
+
+        Assert.Contains($"CodeSendLimit {setting} must be greater than zero", error.Message);
+    }
+
+    [Fact]
     public async Task RegisterBegin_WrongCode_IsRefused()
     {
         await using var web = await CreateAppAsync();
@@ -220,7 +267,7 @@ public class PasskeyEndpointsTests
         var hash = Convert.ToHexString(System.Security.Cryptography.HMACSHA256.HashData(
             System.Text.Encoding.UTF8.GetBytes("test-secret-must-be-at-least-32-chars!!"),
             System.Text.Encoding.UTF8.GetBytes($"passkey-email-code:{email}:{code}"))).ToLowerInvariant();
-        await store.PutEmailCodeAsync(email, hash, DateTimeOffset.UtcNow.AddMinutes(10));
+        await store.PutEmailCodeAsync(email, hash, DateTimeOffset.UtcNow.AddMinutes(10), new PasskeyOptions().CodeSendLimit);
     }
 
     // ── Adding a passkey while signed in ─────────────────────────────────────

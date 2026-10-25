@@ -1,4 +1,5 @@
 using Amazon.DynamoDBv2.Model;
+using AuthStackId.AuthStack.Configuration;
 using AuthStackId.AuthStack.Models;
 using AuthStackId.AuthStack.Storage.Dynamo.Entities;
 
@@ -59,10 +60,10 @@ internal class DynamoChallengeStore(DynamoAuthDb db) : IAuthStackChallengeStore
         }
     }
 
-    public async Task<bool> PutEmailCodeAsync(string email, string codeHash, DateTimeOffset expiresAt)
+    public async Task<bool> PutEmailCodeAsync(string email, string codeHash, DateTimeOffset expiresAt, SendLimitOptions limit)
     {
         var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-        var windowFloor = DateTimeOffset.UtcNow.Subtract(PasskeyEmailCodeLimits.Window).ToUnixTimeSeconds();
+        var windowFloor = DateTimeOffset.UtcNow.Subtract(limit.Window).ToUnixTimeSeconds();
         var key = new Dictionary<string, AttributeValue> { ["email"] = new() { S = email } };
 
         // Within the window and under the limit: replace the code and count the send.
@@ -83,7 +84,7 @@ internal class DynamoChallengeStore(DynamoAuthDb db) : IAuthStackChallengeStore
                     [":exp"]   = new() { S = expiresAt.ToString("O") },
                     [":ttl"]   = new() { N = expiresAt.ToUnixTimeSeconds().ToString() },
                     [":floor"] = new() { N = windowFloor.ToString() },
-                    [":max"]   = new() { N = PasskeyEmailCodeLimits.MaxSends.ToString() },
+                    [":max"]   = new() { N = limit.MaxSends.ToString() },
                 },
             });
             return true;

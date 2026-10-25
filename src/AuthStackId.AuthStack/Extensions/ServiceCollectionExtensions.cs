@@ -117,6 +117,8 @@ public static class ServiceCollectionExtensions
         if (magicLinkOpts.IsConfigured)
         {
             services.Configure<MagicLinkOptions>(magicLinkSection);
+            services.AddSingleton<IValidateOptions<MagicLinkOptions>, MagicLinkOptionsValidator>();
+            services.AddOptions<MagicLinkOptions>().ValidateOnStart();
 
             // Built-in default templates — replaced when the app calls UseMagicLinkTemplate() or
             // registers its own IPasskeyCodeEmailTemplate. The passkey code goes out through the

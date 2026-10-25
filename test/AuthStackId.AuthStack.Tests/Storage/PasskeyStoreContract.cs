@@ -1,3 +1,4 @@
+using AuthStackId.AuthStack.Configuration;
 using AuthStackId.AuthStack.Models;
 using AuthStackId.AuthStack.Storage;
 
@@ -36,6 +37,8 @@ public abstract class PasskeyStoreContract
     };
 
     private static DateTimeOffset InTenMinutes => DateTimeOffset.UtcNow.AddMinutes(10);
+
+    private static SendLimitOptions Limit { get; } = new() { MaxSends = 3, WindowMinutes = 10 };
 
     [Fact]
     public async Task Challenge_ConsumedOnce()
@@ -78,7 +81,7 @@ public abstract class PasskeyStoreContract
     [Fact]
     public async Task EmailCode_RightHashConsumesOnce()
     {
-        await Challenges.PutEmailCodeAsync("a@example.com", "hash-1", InTenMinutes);
+        await Challenges.PutEmailCodeAsync("a@example.com", "hash-1", InTenMinutes, Limit);
 
         Assert.True(await Challenges.ConsumeEmailCodeAsync("a@example.com", "hash-1"));
         Assert.False(await Challenges.ConsumeEmailCodeAsync("a@example.com", "hash-1"));
@@ -87,7 +90,7 @@ public abstract class PasskeyStoreContract
     [Fact]
     public async Task EmailCode_VoidAfterMaxWrongTries()
     {
-        await Challenges.PutEmailCodeAsync("a@example.com", "hash-1", InTenMinutes);
+        await Challenges.PutEmailCodeAsync("a@example.com", "hash-1", InTenMinutes, Limit);
 
         for (var i = 0; i < PasskeyEmailCodeLimits.MaxAttempts; i++)
             Assert.False(await Challenges.ConsumeEmailCodeAsync("a@example.com", "wrong"));
@@ -98,11 +101,11 @@ public abstract class PasskeyStoreContract
     [Fact]
     public async Task EmailCode_NewCodeReplacesOldAndResetsTries()
     {
-        await Challenges.PutEmailCodeAsync("a@example.com", "hash-1", InTenMinutes);
+        await Challenges.PutEmailCodeAsync("a@example.com", "hash-1", InTenMinutes, Limit);
         for (var i = 0; i < PasskeyEmailCodeLimits.MaxAttempts - 1; i++)
             await Challenges.ConsumeEmailCodeAsync("a@example.com", "wrong");
 
-        await Challenges.PutEmailCodeAsync("a@example.com", "hash-2", InTenMinutes);
+        await Challenges.PutEmailCodeAsync("a@example.com", "hash-2", InTenMinutes, Limit);
 
         Assert.False(await Challenges.ConsumeEmailCodeAsync("a@example.com", "hash-1"));
         Assert.True(await Challenges.ConsumeEmailCodeAsync("a@example.com", "hash-2"));
@@ -111,27 +114,36 @@ public abstract class PasskeyStoreContract
     [Fact]
     public async Task EmailCode_RefusedPastMaxSendsInWindow()
     {
-        for (var i = 0; i < PasskeyEmailCodeLimits.MaxSends; i++)
-            Assert.True(await Challenges.PutEmailCodeAsync("a@example.com", $"hash-{i}", InTenMinutes));
+        for (var i = 0; i < Limit.MaxSends; i++)
+            Assert.True(await Challenges.PutEmailCodeAsync("a@example.com", $"hash-{i}", InTenMinutes, Limit));
 
-        Assert.False(await Challenges.PutEmailCodeAsync("a@example.com", "hash-x", InTenMinutes));
+        Assert.False(await Challenges.PutEmailCodeAsync("a@example.com", "hash-x", InTenMinutes, Limit));
         // The refused send stored nothing: the last accepted code still works.
-        Assert.True(await Challenges.ConsumeEmailCodeAsync("a@example.com", $"hash-{PasskeyEmailCodeLimits.MaxSends - 1}"));
+        Assert.True(await Challenges.ConsumeEmailCodeAsync("a@example.com", $"hash-{Limit.MaxSends - 1}"));
+    }
+
+    [Fact]
+    public async Task EmailCode_RefusedPastTheConfiguredMaxSends()
+    {
+        var one = new SendLimitOptions { MaxSends = 1, WindowMinutes = 10 };
+
+        Assert.True(await Challenges.PutEmailCodeAsync("a@example.com", "hash-1", InTenMinutes, one));
+        Assert.False(await Challenges.PutEmailCodeAsync("a@example.com", "hash-2", InTenMinutes, one));
     }
 
     [Fact]
     public async Task EmailCode_LimitIsPerEmail()
     {
-        for (var i = 0; i < PasskeyEmailCodeLimits.MaxSends; i++)
-            await Challenges.PutEmailCodeAsync("a@example.com", $"hash-{i}", InTenMinutes);
+        for (var i = 0; i < Limit.MaxSends; i++)
+            await Challenges.PutEmailCodeAsync("a@example.com", $"hash-{i}", InTenMinutes, Limit);
 
-        Assert.True(await Challenges.PutEmailCodeAsync("b@example.com", "hash-b", InTenMinutes));
+        Assert.True(await Challenges.PutEmailCodeAsync("b@example.com", "hash-b", InTenMinutes, Limit));
     }
 
     [Fact]
     public async Task EmailCode_Expired_IsRefused()
     {
-        await Challenges.PutEmailCodeAsync("a@example.com", "hash-1", DateTimeOffset.UtcNow.AddSeconds(-1));
+        await Challenges.PutEmailCodeAsync("a@example.com", "hash-1", DateTimeOffset.UtcNow.AddSeconds(-1), Limit);
 
         Assert.False(await Challenges.ConsumeEmailCodeAsync("a@example.com", "hash-1"));
     }
