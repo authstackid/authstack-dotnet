@@ -1,12 +1,23 @@
+using System.Globalization;
 using Amazon.DynamoDBv2.Model;
+using AuthStackId.AuthStack.Statistics;
 
 namespace AuthStackId.AuthStack.Storage.Dynamo;
 
 /// <summary>Table <c>{prefix}authstack-stats</c>, hash-keyed on <c>period</c> — one item per bucket,
 /// with a dynamic attribute per counter name. Reads the raw item rather than a fixed entity, since the
-/// counter set (SignUps, SignIns, SignIns:{provider}, ActiveUsers) is open-ended.</summary>
+/// counter set (SignUps, SignIns, SignIns:{provider}, ActiveUsers) is open-ended.
+///
+/// The same table also holds one membership item per user and bucket, keyed
+/// <c>au#{period}#{userId}</c>: it records that the user was counted into that bucket's ActiveUsers.
+/// A bucket item never grows with its user count, so a bucket never hits the 400 KB item limit. The
+/// day and week membership items carry a <c>ttl</c>, so they expire with the bucket once TTL is
+/// switched on for the table; the month, year and all-time ones have none and stay.</summary>
 internal class DynamoStatsStore(DynamoAuthDb db) : IAuthStackStatsStore
 {
+    private const string MembershipKeyPrefix = "au#";
+    private const int MaxTransactionAttempts = 3;
+
     private string TableName => db.TablePrefix + "authstack-stats";
 
     public Task IncrementAsync(IReadOnlyList<StatsCounterUpdate> updates, CancellationToken ct = default) =>
@@ -17,20 +28,13 @@ internal class DynamoStatsStore(DynamoAuthDb db) : IAuthStackStatsStore
         // SET's clause syntax is an assignment: "SET #f0 = :v0, #f1 = :v1".
         ApplyAsync(values, "SET", "{0} = {1}", ct);
 
-    /// <summary>ADD onto a String Set attribute — DynamoDB's native union, so re-adding a userId
-    /// already in the set is a no-op with no read-before-write needed. One UpdateItemRequest per
-    /// period, run in parallel, the same shape ApplyAsync uses for the plain counters.</summary>
+    /// <summary>One transaction per period, run in parallel: put the user's membership item only if it
+    /// is absent, and add 1 to the bucket's ActiveUsers counter. Both happen or neither does, so a
+    /// failure between them can't leave a user recorded but not counted, or counted twice. A user
+    /// already recorded in the bucket fails the put's condition, which cancels the transaction and
+    /// changes nothing — the expected outcome of every repeat sign-in, not an error.</summary>
     public Task RecordActiveUserAsync(IReadOnlyList<string> periods, string userId, CancellationToken ct = default) =>
-        Task.WhenAll(periods.Select(period => db.RawClient.UpdateItemAsync(new UpdateItemRequest
-        {
-            TableName = TableName,
-            Key = new Dictionary<string, AttributeValue> { ["period"] = new() { S = period } },
-            UpdateExpression = "ADD ActiveUserIds :userId",
-            ExpressionAttributeValues = new Dictionary<string, AttributeValue>
-            {
-                [":userId"] = new AttributeValue { SS = [userId] },
-            },
-        }, ct)));
+        Task.WhenAll(periods.Select(period => RecordActiveUserInAsync(period, userId, ct)));
 
     public async Task<StatsSnapshot> GetAsync(string period, CancellationToken ct = default)
     {
@@ -44,17 +48,75 @@ internal class DynamoStatsStore(DynamoAuthDb db) : IAuthStackStatsStore
             return new StatsSnapshot(period, new Dictionary<string, long>());
 
         var counters = response.Item
-            .Where(kv => kv.Key != "period" && kv.Key != "ActiveUserIds" && kv.Value.N is not null)
+            .Where(kv => kv.Key != "period" && kv.Value.N is not null)
             .ToDictionary(kv => kv.Key, kv => long.Parse(kv.Value.N));
-
-        // ActiveUsers is never itself a stored number — it is the size of the ActiveUserIds set
-        // RecordActiveUserAsync builds. DynamoDB never stores an empty set, so its absence here
-        // means zero, same as any other counter that was never written.
-        if (response.Item.TryGetValue("ActiveUserIds", out var activeUserIds) && activeUserIds.SS is { Count: > 0 })
-            counters["ActiveUsers"] = activeUserIds.SS.Count;
 
         return new StatsSnapshot(period, counters);
     }
+
+    private async Task RecordActiveUserInAsync(string period, string userId, CancellationToken ct)
+    {
+        var membership = new Dictionary<string, AttributeValue>
+        {
+            ["period"] = new() { S = $"{MembershipKeyPrefix}{period}#{userId}" },
+        };
+        if (StatsPeriods.MembershipExpiryFor(period) is { } expiry)
+            membership["ttl"] = new AttributeValue { N = expiry.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture) };
+
+        var request = new TransactWriteItemsRequest
+        {
+            TransactItems =
+            [
+                new TransactWriteItem
+                {
+                    Put = new Put
+                    {
+                        TableName = TableName,
+                        Item = membership,
+                        // "period" is a DynamoDB reserved word, so the condition names it by alias.
+                        ConditionExpression = "attribute_not_exists(#period)",
+                        ExpressionAttributeNames = new Dictionary<string, string> { ["#period"] = "period" },
+                    },
+                },
+                new TransactWriteItem
+                {
+                    Update = new Update
+                    {
+                        TableName = TableName,
+                        Key = new Dictionary<string, AttributeValue> { ["period"] = new() { S = period } },
+                        UpdateExpression = "ADD ActiveUsers :one",
+                        ExpressionAttributeValues = new Dictionary<string, AttributeValue> { [":one"] = new() { N = "1" } },
+                    },
+                },
+            ],
+        };
+
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                await db.RawClient.TransactWriteItemsAsync(request, ct);
+                return;
+            }
+            catch (TransactionCanceledException ex) when (IsAlreadyRecorded(ex))
+            {
+                return;
+            }
+            catch (TransactionCanceledException ex) when (IsConflict(ex) && attempt < MaxTransactionAttempts)
+            {
+                // Two first sign-ins in the same bucket overlapped, and DynamoDB runs only one
+                // transaction at a time on an item. The jitter keeps the two from colliding again.
+                await Task.Delay(Random.Shared.Next(10, 50) * attempt, ct);
+            }
+        }
+    }
+
+    // The transaction's items are reported in request order: the put's condition is the first.
+    private static bool IsAlreadyRecorded(TransactionCanceledException ex) =>
+        ex.CancellationReasons?.FirstOrDefault()?.Code == "ConditionalCheckFailed";
+
+    private static bool IsConflict(TransactionCanceledException ex) =>
+        ex.CancellationReasons?.Any(reason => reason.Code == "TransactionConflict") == true;
 
     /// <summary>One UpdateItemRequest per period bucket — every counter destined for that bucket
     /// combines into a single ADD or SET expression — run in parallel across buckets.</summary>
