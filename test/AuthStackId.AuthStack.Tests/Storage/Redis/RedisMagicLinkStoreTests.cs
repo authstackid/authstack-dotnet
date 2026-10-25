@@ -1,4 +1,5 @@
 using System.Text.Json;
+using AuthStackId.AuthStack.Configuration;
 using AuthStackId.AuthStack.Models;
 using AuthStackId.AuthStack.Storage.Redis;
 using AuthStackId.AuthStack.Storage.Redis.Stores;
@@ -90,5 +91,35 @@ public class RedisMagicLinkStoreTests
 
         var result = await _sut.ConsumeAsync("hash-expired");
         Assert.Null(result);
+    }
+
+    [Theory]
+    [InlineData(1, true)]
+    [InlineData(0, false)]
+    public async Task TryCountSendAsync_ReturnsWhatTheScriptSays(int scriptResult, bool expected)
+    {
+        _mockDb.Setup(d => d.ScriptEvaluateAsync(
+            It.IsAny<string>(), It.IsAny<RedisKey[]>(), It.IsAny<RedisValue[]>(), It.IsAny<CommandFlags>()))
+            .ReturnsAsync(RedisResult.Create((RedisValue)scriptResult, ResultType.Integer));
+
+        var counted = await _sut.TryCountSendAsync("user@example.com", new SendLimitOptions { MaxSends = 3, WindowMinutes = 10 });
+
+        Assert.Equal(expected, counted);
+    }
+
+    [Fact]
+    public async Task TryCountSendAsync_PassesTheEmailsKeyAndTheLimit()
+    {
+        RedisKey[]? keys = null;
+        RedisValue[]? values = null;
+        _mockDb.Setup(d => d.ScriptEvaluateAsync(
+            It.IsAny<string>(), It.IsAny<RedisKey[]>(), It.IsAny<RedisValue[]>(), It.IsAny<CommandFlags>()))
+            .Callback<string, RedisKey[], RedisValue[], CommandFlags>((_, k, v, _) => (keys, values) = (k, v))
+            .ReturnsAsync(RedisResult.Create((RedisValue)1, ResultType.Integer));
+
+        await _sut.TryCountSendAsync("user@example.com", new SendLimitOptions { MaxSends = 3, WindowMinutes = 10 });
+
+        Assert.Equal("authstack:magiclink_sends:user@example.com", (string?)Assert.Single(keys!));
+        Assert.Equal([3, 600], values!.Select(v => (long)v));
     }
 }

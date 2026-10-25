@@ -1,4 +1,7 @@
+using System.Security.Cryptography;
+using System.Text;
 using Amazon.DynamoDBv2.Model;
+using AuthStackId.AuthStack.Configuration;
 using AuthStackId.AuthStack.Models;
 using AuthStackId.AuthStack.Storage.Dynamo.Entities;
 
@@ -6,6 +9,8 @@ namespace AuthStackId.AuthStack.Storage.Dynamo;
 
 internal class DynamoMagicLinkStore(DynamoAuthDb db) : IAuthStackMagicLinkStore
 {
+    private string TokensTable => $"{db.TablePrefix}authstack-magic-tokens";
+
     public Task StoreAsync(MagicLinkToken token) =>
         db.SaveAsync(new MagicLinkTokenEntity
         {
@@ -26,7 +31,7 @@ internal class DynamoMagicLinkStore(DynamoAuthDb db) : IAuthStackMagicLinkStore
         {
             var response = await db.RawClient.DeleteItemAsync(new DeleteItemRequest
             {
-                TableName        = $"{db.TablePrefix}authstack-magic-tokens",
+                TableName        = TokensTable,
                 Key              = new Dictionary<string, AttributeValue>
                 {
                     ["tokenHash"] = new() { S = tokenHash }
@@ -54,6 +59,69 @@ internal class DynamoMagicLinkStore(DynamoAuthDb db) : IAuthStackMagicLinkStore
         catch (ConditionalCheckFailedException)
         {
             return null;
+        }
+    }
+
+    public async Task<bool> TryCountSendAsync(string email, SendLimitOptions limit)
+    {
+        // The counter is an item of the tokens table, so no table is added to the ones apps create.
+        // Its key starts "send#" and carries a hash of the email, like the users table's "uhash#"
+        // sentinel: a token hash is plain hex, so the two never meet, and the address stays out of
+        // CloudTrail and DynamoDB Streams.
+        var now = DateTimeOffset.UtcNow;
+        var windowFloor = now.Subtract(limit.Window).ToUnixTimeSeconds();
+        var key = new Dictionary<string, AttributeValue>
+        {
+            ["tokenHash"] = new() { S = "send#" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(email))).ToLowerInvariant() }
+        };
+
+        // Within the window and under the limit: count the send.
+        try
+        {
+            await db.RawClient.UpdateItemAsync(new UpdateItemRequest
+            {
+                TableName = TokensTable,
+                Key = key,
+                UpdateExpression = "ADD sends :one",
+                ConditionExpression = "attribute_exists(tokenHash) AND windowStartsAt > :floor AND sends < :max",
+                ExpressionAttributeValues = new Dictionary<string, AttributeValue>
+                {
+                    [":one"]   = new() { N = "1" },
+                    [":floor"] = new() { N = windowFloor.ToString() },
+                    [":max"]   = new() { N = limit.MaxSends.ToString() },
+                },
+            });
+            return true;
+        }
+        catch (ConditionalCheckFailedException)
+        {
+            // No counter, a window that has run out, or a window at its limit — told apart below.
+        }
+
+        // No counter, or a window that has run out: start a new window with this send. The item
+        // expires with its window; the condition does not rely on that, since TTL eviction can lag.
+        try
+        {
+            await db.RawClient.PutItemAsync(new PutItemRequest
+            {
+                TableName = TokensTable,
+                Item = new Dictionary<string, AttributeValue>(key)
+                {
+                    ["sends"]          = new() { N = "1" },
+                    ["windowStartsAt"] = new() { N = now.ToUnixTimeSeconds().ToString() },
+                    ["ttl"]            = new() { N = now.Add(limit.Window).ToUnixTimeSeconds().ToString() },
+                },
+                ConditionExpression = "attribute_not_exists(tokenHash) OR windowStartsAt <= :floor",
+                ExpressionAttributeValues = new Dictionary<string, AttributeValue>
+                {
+                    [":floor"] = new() { N = windowFloor.ToString() },
+                },
+            });
+            return true;
+        }
+        catch (ConditionalCheckFailedException)
+        {
+            return false;
         }
     }
 }

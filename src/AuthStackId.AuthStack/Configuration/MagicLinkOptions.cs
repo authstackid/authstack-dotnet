@@ -4,6 +4,11 @@ public class MagicLinkOptions
 {
     public int    TokenTtlMinutes { get; set; } = 15;
     public string FromAddress     { get; set; } = string.Empty;
+
+    /// <summary>How many sign-in links one address is sent in a window: 3 per 10 minutes. A link
+    /// token cannot be guessed, so this only stops an address being flooded with email.</summary>
+    public SendLimitOptions SendLimit { get; set; } = new() { MaxSends = 3, WindowMinutes = 10 };
+
     public SenderOptions Sender   { get; set; } = new();
 
     public bool IsConfigured => !string.IsNullOrWhiteSpace(FromAddress);

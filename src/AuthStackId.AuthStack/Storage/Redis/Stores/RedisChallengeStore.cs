@@ -1,4 +1,5 @@
 using System.Text.Json;
+using AuthStackId.AuthStack.Configuration;
 using AuthStackId.AuthStack.Models;
 using Microsoft.Extensions.Options;
 using StackExchange.Redis;
@@ -73,7 +74,7 @@ return 0";
         return DateTimeOffset.Parse(challenge.ExpiresAt) > DateTimeOffset.UtcNow ? challenge : null;
     }
 
-    public async Task<bool> PutEmailCodeAsync(string email, string codeHash, DateTimeOffset expiresAt)
+    public async Task<bool> PutEmailCodeAsync(string email, string codeHash, DateTimeOffset expiresAt, SendLimitOptions limit)
     {
         var now = DateTimeOffset.UtcNow;
         var ttlSeconds = (long)Math.Ceiling((expiresAt - now).TotalSeconds);
@@ -85,8 +86,8 @@ return 0";
             [
                 codeHash,
                 now.ToUnixTimeSeconds(),
-                now.Subtract(PasskeyEmailCodeLimits.Window).ToUnixTimeSeconds(),
-                PasskeyEmailCodeLimits.MaxSends,
+                now.Subtract(limit.Window).ToUnixTimeSeconds(),
+                limit.MaxSends,
                 ttlSeconds,
             ]);
         return (int)result == 1;

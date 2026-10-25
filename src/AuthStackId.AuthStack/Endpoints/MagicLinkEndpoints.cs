@@ -25,7 +25,8 @@ internal static class MagicLinkEndpoints
 
         // POST /magic-link/send — accepts an email and sends a signed one-time link.
         // Always returns the same 200 response regardless of whether the email is known,
-        // preventing email enumeration. Apps should add rate limiting via middleware.
+        // preventing email enumeration. Sends are limited per address (MagicLinkOptions.SendLimit);
+        // limiting per client is the app's to add in middleware or a gateway.
         ml.MapPost("send", async (
             MagicLinkRequestBody body,
             IAuthStackMagicLinkStore tokenStore,
@@ -42,6 +43,13 @@ internal static class MagicLinkEndpoints
 
             var email = body.Email.Trim().ToLowerInvariant();
             var opts  = mlOptions.Value;
+
+            // Every address counts, known or not, so the 429 says nothing about an account. It comes
+            // before the locked check so a locked address answers exactly like any other.
+            if (!await tokenStore.TryCountSendAsync(email, opts.SendLimit))
+                return Results.Json(
+                    new { error = AuthStackErrorCodes.RateLimited, message = "Too many sign-in links for this address. Try again later." },
+                    statusCode: StatusCodes.Status429TooManyRequests);
 
             // Same response either way — a locked address must read exactly like an unknown one.
             var existingUser = await userQuery.FindByEmailAsync(email);

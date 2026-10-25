@@ -74,6 +74,7 @@ internal static class PasskeyEndpoints
                 IPasskeyCodeEmailTemplate template,
                 IEmailSender emailSender,
                 IOptions<MagicLinkOptions> mlOptions,
+                IOptions<PasskeyOptions> passkeyOptions,
                 IOptions<AuthStackOptions> options,
                 ILogger<AuthService> logger) =>
             {
@@ -82,9 +83,10 @@ internal static class PasskeyEndpoints
 
                 var code      = RandomNumberGenerator.GetInt32(0, 1_000_000).ToString("D6");
                 var expiresAt = DateTimeOffset.UtcNow.AddMinutes(EmailCodeTtlMinutes);
-                if (!await challenges.PutEmailCodeAsync(email, HashCode(options.Value, email, code), expiresAt))
+                if (!await challenges.PutEmailCodeAsync(
+                        email, HashCode(options.Value, email, code), expiresAt, passkeyOptions.Value.CodeSendLimit))
                     return Error(StatusCodes.Status429TooManyRequests, AuthStackErrorCodes.RateLimited,
-                        "Too many codes for this address. Try again in a few minutes.");
+                        "Too many codes for this address. Try again later.");
 
                 // Checked after the rate limit so a locked address answers exactly like any other.
                 if ((await users.GetByEmailAsync(email))?.LockedAt is not null)

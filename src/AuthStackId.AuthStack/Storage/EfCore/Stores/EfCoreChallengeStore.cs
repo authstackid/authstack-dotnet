@@ -1,4 +1,5 @@
 using System.Data;
+using AuthStackId.AuthStack.Configuration;
 using AuthStackId.AuthStack.Models;
 using AuthStackId.AuthStack.Storage.EfCore.Entities;
 using Microsoft.EntityFrameworkCore;
@@ -45,10 +46,10 @@ internal class EfCoreChallengeStore(IDbContextFactory<AuthStackDbContext> factor
         };
     }
 
-    public async Task<bool> PutEmailCodeAsync(string email, string codeHash, DateTimeOffset expiresAt)
+    public async Task<bool> PutEmailCodeAsync(string email, string codeHash, DateTimeOffset expiresAt, SendLimitOptions limit)
     {
         var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-        var windowFloor = DateTimeOffset.UtcNow.Subtract(PasskeyEmailCodeLimits.Window).ToUnixTimeSeconds();
+        var windowFloor = DateTimeOffset.UtcNow.Subtract(limit.Window).ToUnixTimeSeconds();
 
         await using var ctx = factory.CreateDbContext();
         using var tx = await ctx.Database.BeginTransactionAsync(IsolationLevel.Serializable);
@@ -56,7 +57,7 @@ internal class EfCoreChallengeStore(IDbContextFactory<AuthStackDbContext> factor
 
         if (row is not null && row.WindowStartsAt > windowFloor)
         {
-            if (row.Sends >= PasskeyEmailCodeLimits.MaxSends)
+            if (row.Sends >= limit.MaxSends)
                 return false;
             row.Sends++;
         }

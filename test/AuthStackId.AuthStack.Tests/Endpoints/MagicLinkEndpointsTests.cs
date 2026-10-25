@@ -1,16 +1,19 @@
+using System.Net;
 using System.Net.Http.Json;
 using System.Text.RegularExpressions;
+using AuthStackId.AuthStack.Configuration;
 using AuthStackId.AuthStack.Models;
 using AuthStackId.AuthStack.Storage;
 using AuthStackId.AuthStack.Tests.TestSupport;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 
 namespace AuthStackId.AuthStack.Tests.Endpoints;
 
 /// <summary>Covers the locked-account behavior phase 5 adds to magic-link — send silently skips a
 /// locked address (same 200 either way, preserving the enumeration defense) and verify redirects
-/// with user_locked for a locked existing user. General magic-link send/verify coverage predates
-/// this file and does not otherwise exist yet.</summary>
+/// with user_locked for a locked existing user — and the per-address send limit. General magic-link
+/// send/verify coverage predates this file and does not otherwise exist yet.</summary>
 public class MagicLinkEndpointsTests
 {
     private static async Task SeedUserAsync(TestWebApp web, string userId, string email, string? lockedAt = null)
@@ -103,5 +106,98 @@ public class MagicLinkEndpointsTests
         Assert.Contains("nonce=", response.Headers.Location!.ToString());
         Assert.Single(web.Hooks.SignInCalls);
         Assert.True(web.Hooks.SignInCalls[0].IsNew);
+    }
+
+    private static Task<HttpResponseMessage> SendAsync(TestWebApp web, string email) =>
+        web.Client.PostAsJsonAsync("/authstack/magic-link/send", new { email });
+
+    [Fact]
+    public async Task Send_FourthRequestWithinTenMinutes_IsRateLimited()
+    {
+        await using var web = await TestWebApp.CreateAsync(includeMagicLink: true);
+
+        for (var i = 0; i < 3; i++)
+            (await SendAsync(web, "a@example.com")).EnsureSuccessStatusCode();
+        var fourth = await SendAsync(web, "a@example.com");
+
+        Assert.Equal(HttpStatusCode.TooManyRequests, fourth.StatusCode);
+        var body = await fourth.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
+        Assert.Equal("rate_limited", body.GetProperty("error").GetString());
+        Assert.Equal(3, web.EmailSender!.Sent.Count);
+    }
+
+    [Fact]
+    public async Task Send_LimitIsPerAddress()
+    {
+        await using var web = await TestWebApp.CreateAsync(includeMagicLink: true);
+
+        for (var i = 0; i < 3; i++)
+            await SendAsync(web, "a@example.com");
+
+        (await SendAsync(web, "b@example.com")).EnsureSuccessStatusCode();
+    }
+
+    [Fact]
+    public async Task Send_RefusalReadsTheSameForKnownLockedAndUnknownAddresses()
+    {
+        await using var web = await TestWebApp.CreateAsync(includeMagicLink: true);
+        await SeedUserAsync(web, "u1", "known@example.com");
+        await SeedUserAsync(web, "u2", "locked@example.com", lockedAt: DateTimeOffset.UtcNow.ToString("O"));
+
+        var bodies = new List<string>();
+        foreach (var email in new[] { "known@example.com", "locked@example.com", "nobody@example.com" })
+        {
+            for (var i = 0; i < 3; i++)
+                (await SendAsync(web, email)).EnsureSuccessStatusCode();
+
+            var refused = await SendAsync(web, email);
+            Assert.Equal(HttpStatusCode.TooManyRequests, refused.StatusCode);
+            bodies.Add(await refused.Content.ReadAsStringAsync());
+        }
+
+        Assert.Single(bodies.Distinct());
+    }
+
+    [Fact]
+    public async Task Send_ConfiguredLimit_IsUsed()
+    {
+        await using var web = await TestWebApp.CreateAsync(
+            includeMagicLink: true,
+            extraConfig: new Dictionary<string, string?>
+            {
+                ["AuthStack:Providers:magic-link:SendLimit:MaxSends"] = "1",
+            });
+
+        (await SendAsync(web, "a@example.com")).EnsureSuccessStatusCode();
+        var second = await SendAsync(web, "a@example.com");
+
+        Assert.Equal(HttpStatusCode.TooManyRequests, second.StatusCode);
+    }
+
+    [Fact]
+    public async Task SendLimit_DefaultsToThreePerTenMinutes()
+    {
+        await using var web = await TestWebApp.CreateAsync(includeMagicLink: true);
+        using var scope = web.GetServiceScope();
+
+        var limit = scope.ServiceProvider.GetRequiredService<IOptions<MagicLinkOptions>>().Value.SendLimit;
+
+        Assert.Equal(3, limit.MaxSends);
+        Assert.Equal(TimeSpan.FromMinutes(10), limit.Window);
+    }
+
+    [Theory]
+    [InlineData("MaxSends")]
+    [InlineData("WindowMinutes")]
+    public async Task SendLimit_BelowOne_IsRefusedAtStartup(string setting)
+    {
+        var error = await Assert.ThrowsAsync<OptionsValidationException>(() => TestWebApp.CreateAsync(
+            includeMagicLink: true,
+            extraConfig: new Dictionary<string, string?>
+            {
+                [$"AuthStack:Providers:magic-link:SendLimit:{setting}"] = "0",
+            }));
+
+        Assert.Contains($"SendLimit {setting} must be greater than zero", error.Message);
     }
 }

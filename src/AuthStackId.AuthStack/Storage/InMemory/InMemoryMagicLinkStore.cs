@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using AuthStackId.AuthStack.Configuration;
 using AuthStackId.AuthStack.Models;
 
 namespace AuthStackId.AuthStack.Storage.InMemory;
@@ -6,6 +7,8 @@ namespace AuthStackId.AuthStack.Storage.InMemory;
 internal class InMemoryMagicLinkStore : IAuthStackMagicLinkStore
 {
     private readonly ConcurrentDictionary<string, MagicLinkToken> _tokens = new();
+    private readonly Dictionary<string, SendWindow> _sends = new();
+    private readonly object _sendsLock = new();
 
     public Task StoreAsync(MagicLinkToken token)
     {
@@ -25,4 +28,24 @@ internal class InMemoryMagicLinkStore : IAuthStackMagicLinkStore
 
         return Task.FromResult<MagicLinkToken?>(token);
     }
+
+    public Task<bool> TryCountSendAsync(string email, SendLimitOptions limit)
+    {
+        var now = DateTimeOffset.UtcNow;
+        lock (_sendsLock)
+        {
+            var inWindow = _sends.TryGetValue(email, out var existing)
+                && existing.StartsAt + limit.Window > now;
+
+            if (inWindow && existing!.Sends >= limit.MaxSends)
+                return Task.FromResult(false);
+
+            _sends[email] = inWindow
+                ? existing! with { Sends = existing.Sends + 1 }
+                : new SendWindow(now, 1);
+            return Task.FromResult(true);
+        }
+    }
+
+    private sealed record SendWindow(DateTimeOffset StartsAt, int Sends);
 }

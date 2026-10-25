@@ -19,6 +19,11 @@ public class PasskeyOptions
     /// <summary>How long a register or sign-in challenge stays valid.</summary>
     public int ChallengeTtlMinutes { get; set; } = 5;
 
+    /// <summary>How many sign-up codes one address is sent in a window: 3 per hour. A code has six
+    /// digits and every send brings a fresh one with its own tries, so this is also what bounds
+    /// guessing; loosen it only knowing that.</summary>
+    public SendLimitOptions CodeSendLimit { get; set; } = new() { MaxSends = 3, WindowMinutes = 60 };
+
     /// <summary>Asks the authenticator for its WebAuthn PRF output at registration and sign-in, for
     /// an app that opens a key it keeps on the device with it. The salt is fixed per app, derived
     /// from <see cref="RelyingPartyId"/>. The output stays in the browser: authstack-ui hands it to

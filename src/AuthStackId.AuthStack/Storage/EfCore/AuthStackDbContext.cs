@@ -14,6 +14,7 @@ public class AuthStackDbContext(
     internal DbSet<SessionRow> Sessions => Set<SessionRow>();
     internal DbSet<StateRow> States => Set<StateRow>();
     internal DbSet<MagicLinkTokenRow> MagicLinkTokens => Set<MagicLinkTokenRow>();
+    internal DbSet<MagicLinkSendRow> MagicLinkSends => Set<MagicLinkSendRow>();
     internal DbSet<JtiNonceRow> JtiNonces => Set<JtiNonceRow>();
     internal DbSet<StatsCounterRow> StatsCounters => Set<StatsCounterRow>();
     internal DbSet<StatsActiveUserRow> StatsActiveUsers => Set<StatsActiveUserRow>();
@@ -79,6 +80,14 @@ public class AuthStackDbContext(
             e.ToTable($"{_prefix}magic_link_tokens");
             e.HasKey(m => m.TokenHash);
             e.Property(m => m.TokenHash).HasMaxLength(128);
+            e.Property(m => m.Email).HasMaxLength(320);
+            e.HasIndex(m => m.ExpiresAt);
+        });
+
+        modelBuilder.Entity<MagicLinkSendRow>(e =>
+        {
+            e.ToTable($"{_prefix}magic_link_sends");
+            e.HasKey(m => m.Email);
             e.Property(m => m.Email).HasMaxLength(320);
             e.HasIndex(m => m.ExpiresAt);
         });
