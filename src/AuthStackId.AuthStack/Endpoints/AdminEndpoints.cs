@@ -1,6 +1,7 @@
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using AuthStackId.AuthStack.Configuration;
 using AuthStackId.AuthStack.Models;
 using AuthStackId.AuthStack.Providers;
@@ -25,6 +26,10 @@ internal static class AdminEndpoints
     // forward-slash, not the dot-mangled default MSBuild would otherwise produce from the folder path.
     private const string ResourceRoot = "authstack-admin/";
     private static readonly Assembly ResourceAssembly = typeof(AdminEndpoints).Assembly;
+
+    // The page's own contract, not the app's: an app that set PascalCase names or string enums for
+    // its own API must not change what this page reads.
+    private static readonly JsonSerializerOptions AdminJson = new(JsonSerializerDefaults.Web);
 
     // AdminEndpoints is static, and a static type cannot be an ILogger<T> type argument — this
     // otherwise-unused type only exists to give injected loggers here a stable category name.
@@ -129,8 +134,11 @@ internal static class AdminEndpoints
             return Results.NotFound();
 
         using var reader = new StreamReader(stream);
+        var trimmed = prefix.Trim('/');
         var html = reader.ReadToEnd()
-            .Replace("%ADMIN_BASE%", $"/{prefix.Trim('/')}/admin/")
+            // An empty prefix must not give "//admin/": a protocol-relative URL that would send every
+            // asset request to a host named "admin".
+            .Replace("%ADMIN_BASE%", trimmed.Length == 0 ? "/admin/" : $"/{trimmed}/admin/")
             // URL-escaped for the asset path segment; %ADMIN_VERSION_PLAIN% carries the same string
             // unescaped for the <admin-app version="..."> attribute — a plain HTML attribute is not
             // a URL, and reusing the escaped form there turned "+" into a literal "%2B" on screen.
@@ -159,11 +167,13 @@ internal static class AdminEndpoints
     // ── Admin API ─────────────────────────────────────────────────────────────────
 
     private static IResult GetSelf(HttpContext context) =>
-        Results.Ok(new
-        {
-            email = context.User.FindFirst("email")?.Value,
-            name = context.User.FindFirst("name")?.Value,
-        });
+        Results.Json(
+            new
+            {
+                email = context.User.FindFirst("email")?.Value,
+                name = context.User.FindFirst("name")?.Value,
+            },
+            AdminJson);
 
     /// <summary>The OAuth provider roster as configured for this deployment — never the client
     /// secret itself, only whether one is set and a fingerprint (see Fingerprint) an admin can
@@ -186,7 +196,7 @@ internal static class AdminEndpoints
         var registeredIds = providers.Select(p => p.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var opts = options.Value;
 
-        return Results.Ok(new
+        return Results.Json(new
         {
             providers = opts.Providers
                 .Where(kv => !kv.Key.Equals("magic-link", StringComparison.OrdinalIgnoreCase))
@@ -218,7 +228,7 @@ internal static class AdminEndpoints
                 useAccessTokenCookie = opts.UseAccessTokenCookie,
                 accessTokenCookieName = opts.AccessTokenCookieName,
             },
-        });
+        }, AdminJson);
     }
 
     /// <summary>Newest-first, 25 a page (fixed — no client-supplied page size), or an exact match
@@ -228,13 +238,13 @@ internal static class AdminEndpoints
         IAuthStackUserQuery userQuery, string? email, string? userId, string? cursor)
     {
         if (!string.IsNullOrWhiteSpace(email))
-            return Results.Ok(await SingleResultAsync(userQuery.FindByEmailAsync(email)));
+            return Results.Json(await SingleResultAsync(userQuery.FindByEmailAsync(email)), AdminJson);
 
         if (!string.IsNullOrWhiteSpace(userId))
-            return Results.Ok(await SingleResultAsync(userQuery.FindByIdAsync(userId)));
+            return Results.Json(await SingleResultAsync(userQuery.FindByIdAsync(userId)), AdminJson);
 
         var page = await userQuery.ListNewestFirstAsync(cursor);
-        return Results.Ok(new { users = page.Users.Select(ToUserSummary), nextCursor = page.NextCursor });
+        return Results.Json(new { users = page.Users.Select(ToUserSummary), nextCursor = page.NextCursor }, AdminJson);
 
         async Task<object> SingleResultAsync(Task<AuthStackUser?> lookup)
         {
@@ -256,7 +266,7 @@ internal static class AdminEndpoints
 
         var sessions = await sessionQuery.GetActiveSessionsAsync(userId);
         var auditHistory = await audit.GetForUserAsync(userId);
-        return Results.Ok(new
+        return Results.Json(new
         {
             userId = user.UserId,
             email = user.Email,
@@ -286,7 +296,7 @@ internal static class AdminEndpoints
                 detail = a.Detail,
                 createdAt = a.CreatedAt,
             }),
-        });
+        }, AdminJson);
     }
 
     /// <summary>Body for the lock endpoint — reason is optional and admin-entered, never shown to
@@ -307,6 +317,7 @@ internal static class AdminEndpoints
             UserAdminResult.NotFound => Results.NotFound(),
             UserAdminResult.CannotLockSelf => Results.Json(
                 new { error = "cannot_lock_self", message = "You cannot lock your own account." },
+                AdminJson,
                 statusCode: StatusCodes.Status400BadRequest),
             _ => Results.Problem(statusCode: StatusCodes.Status500InternalServerError),
         };
@@ -404,7 +415,7 @@ internal static class AdminEndpoints
             }
         }
 
-        return Results.Ok(new
+        return Results.Json(new
         {
             period = currentPeriod,
             current = ToStatsSummary(current),
@@ -413,7 +424,7 @@ internal static class AdminEndpoints
             // across current/allTime like the flow counters above.
             lockedUsers = GetCounter(allTime, "Locked"),
             needsSetup,
-        });
+        }, AdminJson);
     }
 
     private static object ToStatsSummary(StatsSnapshot snapshot) => new
@@ -476,7 +487,7 @@ internal static class AdminEndpoints
             .ToList();
         await stats.SetAsync(updates);
 
-        return Results.Ok(new { reindexed, usersScanned = scanned });
+        return Results.Json(new { reindexed, usersScanned = scanned }, AdminJson);
     }
 
     private static object ToUserSummary(AuthStackUser user) => new
@@ -517,13 +528,14 @@ internal static class AdminEndpoints
             var frontendUrl = http.RequestServices.GetRequiredService<IOptions<AuthStackOptions>>().Value.FrontendUrl;
             return Results.Json(
                 new { status = "sign_in_required", signInUrl = frontendUrl },
+                AdminJson,
                 statusCode: StatusCodes.Status401Unauthorized);
         }
 
         http.User = principal;
 
         if (!await admin.AccessCheck!(http))
-            return Results.Json(new { status = "forbidden" }, statusCode: StatusCodes.Status403Forbidden);
+            return Results.Json(new { status = "forbidden" }, AdminJson, statusCode: StatusCodes.Status403Forbidden);
 
         return await next(context);
     }
@@ -558,17 +570,20 @@ internal static class AdminEndpoints
         return await next(context);
     }
 
-    /// <summary>Applied only to the versioned asset route: safe to cache for a year, at the browser
-    /// and at CloudFront (see the /authstack/admin/assets/* behavior in the portal's ui-stack.ts),
-    /// because the {version} path segment guarantees the URL itself changes whenever the content
-    /// does — see AdminVersion.</summary>
+    /// <summary>Applied only to the versioned asset route: a file that was found is safe to cache for
+    /// a year, at the browser and at CloudFront (see the /authstack/admin/assets/* behavior in the
+    /// portal's ui-stack.ts), because the {version} path segment guarantees the URL itself changes
+    /// whenever the content does — see AdminVersion. A miss is not cached at all: kept for a year at a
+    /// CDN, a 404 from a deploy still rolling out would outlive the file arriving.</summary>
     private static async ValueTask<object?> LongLivedCacheFilterAsync(
         EndpointFilterInvocationContext context, EndpointFilterDelegate next)
     {
         var response = context.HttpContext.Response;
         response.OnStarting(() =>
         {
-            response.Headers.CacheControl = "public, max-age=31536000, immutable";
+            response.Headers.CacheControl = response.StatusCode == StatusCodes.Status200OK
+                ? "public, max-age=31536000, immutable"
+                : "no-store";
             return Task.CompletedTask;
         });
         return await next(context);

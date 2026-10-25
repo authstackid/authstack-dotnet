@@ -2,6 +2,8 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using AuthStackId.AuthStack.Tests.TestSupport;
+using Microsoft.AspNetCore.Http.Json;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace AuthStackId.AuthStack.Tests.Endpoints;
 
@@ -113,6 +115,27 @@ public class AdminEndpointsTests
     }
 
     [Fact]
+    public async Task AdminPage_EmptyPrefix_BaseIsNotProtocolRelative()
+    {
+        await using var web = await TestWebApp.CreateAsync(admin: a => a.AllowAccess(_ => ValueTask.FromResult(true)), prefix: "");
+
+        var html = await web.Client.GetStringAsync("/admin");
+
+        // "//admin/" would send every asset request to a host named "admin".
+        Assert.Contains("<base href=\"/admin/\">", html);
+    }
+
+    [Fact]
+    public async Task AdminPage_NestedPrefix_BaseFollowsIt()
+    {
+        await using var web = await TestWebApp.CreateAsync(admin: a => a.AllowAccess(_ => ValueTask.FromResult(true)), prefix: "/api/auth/");
+
+        var html = await web.Client.GetStringAsync("/api/auth/admin");
+
+        Assert.Contains("<base href=\"/api/auth/admin/\">", html);
+    }
+
+    [Fact]
     public async Task AdminPage_IsNeverCached()
     {
         await using var web = await TestWebApp.CreateAsync(admin: a => a.AllowAccess(_ => ValueTask.FromResult(true)));
@@ -178,6 +201,20 @@ public class AdminEndpointsTests
     }
 
     [Fact]
+    public async Task AdminAssets_UnknownFile_IsNotCached()
+    {
+        await using var web = await TestWebApp.CreateAsync(admin: a => a.AllowAccess(_ => ValueTask.FromResult(true)));
+
+        var response = await web.Client.GetAsync("/authstack/admin/assets/0.5.6/does-not-exist.js");
+
+        // Cached for a year at a CDN, a 404 from a deploy still rolling out would outlive the
+        // file arriving.
+        var cacheControl = response.Headers.CacheControl?.ToString() ?? string.Empty;
+        Assert.Contains("no-store", cacheControl);
+        Assert.DoesNotContain("immutable", cacheControl);
+    }
+
+    [Fact]
     public async Task AdminAssets_AreCacheableForAYear()
     {
         await using var web = await TestWebApp.CreateAsync(admin: a => a.AllowAccess(_ => ValueTask.FromResult(true)));
@@ -202,6 +239,22 @@ public class AdminEndpointsTests
     }
 
     [Fact]
+    public async Task AdminApi_AppsOwnJsonSettings_DoNotChangeWhatThePageReads()
+    {
+        await using var web = await TestWebApp.CreateAsync(
+            admin: a => a.AllowAccess(_ => ValueTask.FromResult(true)),
+            services: services => services.Configure<JsonOptions>(options =>
+                options.SerializerOptions.PropertyNamingPolicy = new PascalCasePolicy()));
+        web.UseBearerToken(await web.IssueAdminTokenAsync());
+
+        var self = await web.Client.GetFromJsonAsync<JsonElement>("/authstack/admin/api/self");
+        var stats = await web.Client.GetFromJsonAsync<JsonElement>("/authstack/admin/api/stats");
+
+        Assert.Equal("admin@example.com", self.GetProperty("email").GetString());
+        Assert.Equal(0, stats.GetProperty("current").GetProperty("signUps").GetInt64());
+    }
+
+    [Fact]
     public async Task AdminApi_HasSecurityHeadersAndNoStore()
     {
         await using var web = await TestWebApp.CreateAsync(admin: a => a.AllowAccess(_ => ValueTask.FromResult(true)));
@@ -211,5 +264,11 @@ public class AdminEndpointsTests
 
         Assert.Equal("default-src 'self'; frame-ancestors 'none'", response.Headers.GetValues("Content-Security-Policy").Single());
         Assert.Contains("no-store", response.Headers.CacheControl?.ToString() ?? string.Empty);
+    }
+
+    /// <summary>What an app that writes PascalCase JSON would configure.</summary>
+    private sealed class PascalCasePolicy : JsonNamingPolicy
+    {
+        public override string ConvertName(string name) => char.ToUpperInvariant(name[0]) + name[1..];
     }
 }
