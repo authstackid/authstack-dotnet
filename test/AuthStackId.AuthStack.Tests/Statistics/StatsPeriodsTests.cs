@@ -64,4 +64,63 @@ public class StatsPeriodsTests
         var buckets = StatsPeriods.BucketsFor(moment);
         Assert.Equal("2026-W53", buckets.Single(b => b.Start.Year == 2026 && b.Start.Month == 12 && b.Start.Day == 28).Key);
     }
+
+    [Fact]
+    public void MembershipExpiryFor_Day_IsADayAfterTheBucketEnds()
+    {
+        Assert.Equal(
+            new DateTimeOffset(2026, 9, 29, 0, 0, 0, TimeSpan.Zero),
+            StatsPeriods.MembershipExpiryFor("2026-09-27"));
+    }
+
+    [Fact]
+    public void MembershipExpiryFor_Week_IsADayAfterTheWeekEnds()
+    {
+        // W39 of 2026 runs Monday 2026-09-21 to Sunday 2026-09-27.
+        Assert.Equal(
+            new DateTimeOffset(2026, 9, 29, 0, 0, 0, TimeSpan.Zero),
+            StatsPeriods.MembershipExpiryFor("2026-W39"));
+    }
+
+    [Fact]
+    public void MembershipExpiryFor_WeekThatSpansTheNewYear_EndsInTheNextYear()
+    {
+        // 2026-W53 runs Monday 2026-12-28 to Sunday 2027-01-03.
+        Assert.Equal(
+            new DateTimeOffset(2027, 1, 5, 0, 0, 0, TimeSpan.Zero),
+            StatsPeriods.MembershipExpiryFor("2026-W53"));
+    }
+
+    [Theory]
+    [InlineData("all-time")]
+    [InlineData("2026")]
+    [InlineData("2026-09")]
+    public void MembershipExpiryFor_MonthYearAndAllTime_IsNull(string periodKey)
+    {
+        Assert.Null(StatsPeriods.MembershipExpiryFor(periodKey));
+    }
+
+    [Theory]
+    [InlineData("2026-W00")]
+    [InlineData("2026-W54")]
+    [InlineData("2025-W53")]
+    [InlineData("0000-W01")]
+    [InlineData("2026-Wxx")]
+    [InlineData("2026-09-99")]
+    public void MembershipExpiryFor_KeyThatIsNotARealDayOrWeek_IsNull(string periodKey)
+    {
+        Assert.Null(StatsPeriods.MembershipExpiryFor(periodKey));
+    }
+
+    [Fact]
+    public void MembershipExpiryFor_EveryBucketKeyBucketsForProduces_ExpiresOnlyDayAndWeek()
+    {
+        var moment = new DateTimeOffset(2026, 9, 27, 14, 30, 0, TimeSpan.Zero);
+
+        var expiring = StatsPeriods.BucketsFor(moment)
+            .Where(b => StatsPeriods.MembershipExpiryFor(b.Key) is not null)
+            .Select(b => b.Key);
+
+        Assert.Equal(["2026-09-27", "2026-W39"], expiring);
+    }
 }

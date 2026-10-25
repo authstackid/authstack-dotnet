@@ -439,13 +439,10 @@ internal static class AdminEndpoints
     /// <summary>The one-time setup job: reindexes any DynamoDB user rows saved before the created-
     /// index GSI existed (a no-op on backends without that gap), then rebuilds every period's
     /// SignUps count from each user's CreatedAt, the current Locked count from each user's LockedAt
-    /// (both a SET, not an ADD, so running it again changes nothing), and each user's ActiveUsers
-    /// membership in whichever buckets their current LastLoginAt falls into (an idempotent ADD, so a
-    /// second run adds nothing new either). Only the latest sign-in is ever stored, so this cannot
-    /// recover a period the user was active in before their most recent one — but it does turn a
-    /// stale LastLoginAt (set outside a real sign-in, or recorded before this counter existed) into a
-    /// correct ActiveUsers count for whatever periods are current as of that moment, self-healing the
-    /// same way Locked does for a failed IncrementAsync call in LockAsync/UnlockAsync.</summary>
+    /// (both a SET, not an ADD, so running it again changes nothing). ActiveUsers is not rebuilt: only
+    /// a user's latest sign-in is ever stored, so no scan can recover a period they were active in
+    /// before it, and a store that expires its day and week membership rows could not take a re-run
+    /// without counting those users again.</summary>
     private static async Task<IResult> RunBackfill(
         IAuthStackUserQuery userQuery, IAuthStackStatsStore stats, IServiceProvider services)
     {
@@ -459,17 +456,10 @@ internal static class AdminEndpoints
         do
         {
             var page = await userQuery.ListNewestFirstAsync(cursor, pageSize: 200);
-            var activeUserWrites = new List<Task>();
             foreach (var user in page.Users)
             {
                 if (user.LockedAt is not null)
                     lockedCount++;
-
-                if (DateTimeOffset.TryParse(user.LastLoginAt, out var lastLoginAt))
-                {
-                    var activePeriods = StatsPeriods.BucketsFor(lastLoginAt).Select(b => b.Key).ToList();
-                    activeUserWrites.Add(stats.RecordActiveUserAsync(activePeriods, user.UserId));
-                }
 
                 if (!DateTimeOffset.TryParse(user.CreatedAt, out var createdAt))
                     continue;
@@ -477,7 +467,6 @@ internal static class AdminEndpoints
                     signUpsByPeriod[bucket.Key] = signUpsByPeriod.GetValueOrDefault(bucket.Key) + 1;
                 scanned++;
             }
-            await Task.WhenAll(activeUserWrites);
             cursor = page.NextCursor;
         } while (cursor is not null);
 

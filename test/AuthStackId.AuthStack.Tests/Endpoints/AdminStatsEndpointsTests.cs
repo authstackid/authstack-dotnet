@@ -195,38 +195,20 @@ public class AdminStatsEndpointsTests
     }
 
     [Fact]
-    public async Task RunBackfill_SeedsActiveUsersFromCurrentLastLoginAt()
+    public async Task RunBackfill_DoesNotRecordActiveUsers()
     {
         await using var web = await CreateAllowedAsync();
         web.UseBearerToken(await web.IssueAdminTokenAsync());
-        var now = DateTimeOffset.UtcNow;
-        // A LastLoginAt that never went through SignInStatsRecorder — e.g. seeded directly, or
-        // recorded before this counter existed — is exactly the gap backfill now closes.
-        await SeedUserAsync(web, "u1", "a@example.com", now);
-
-        await web.Client.PostAsync("/authstack/admin/api/setup/backfill", content: null);
-
-        var response = await web.Client.GetAsync("/authstack/admin/api/stats");
-        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
-        // Backfill must reach every granularity the user's LastLoginAt falls into, not just the
-        // narrowest — the same guarantee a real sign-in gives.
-        Assert.Equal(1, body.GetProperty("current").GetProperty("activeUsers").GetInt64());
-        Assert.Equal(1, body.GetProperty("allTime").GetProperty("activeUsers").GetInt64());
-    }
-
-    [Fact]
-    public async Task RunBackfill_RunTwice_DoesNotDoubleCountActiveUsers()
-    {
-        await using var web = await CreateAllowedAsync();
-        web.UseBearerToken(await web.IssueAdminTokenAsync());
+        // A LastLoginAt that never went through SignInStatsRecorder. Only a real sign-in counts a
+        // user as active: a store may expire its day and week rows, so a scan can't replay them.
         await SeedUserAsync(web, "u1", "a@example.com", DateTimeOffset.UtcNow);
 
         await web.Client.PostAsync("/authstack/admin/api/setup/backfill", content: null);
-        await web.Client.PostAsync("/authstack/admin/api/setup/backfill", content: null);
 
         var response = await web.Client.GetAsync("/authstack/admin/api/stats");
         var body = await response.Content.ReadFromJsonAsync<JsonElement>();
-        Assert.Equal(1, body.GetProperty("allTime").GetProperty("activeUsers").GetInt64());
+        Assert.Equal(0, body.GetProperty("current").GetProperty("activeUsers").GetInt64());
+        Assert.Equal(0, body.GetProperty("allTime").GetProperty("activeUsers").GetInt64());
     }
 
     [Fact]
