@@ -304,11 +304,16 @@ public static class AuthEndpoints
             var opts = options.Value;
             var incomingSessionId = context.Request.Cookies[opts.RefreshCookieName];
 
-            // Debug: inspect cookie config and whether the browser sent the refresh cookie.
-            logger.LogInformation(
-                "[refresh] RefreshCookieName={CookieName} IncomingSessionId={SessionId} SessionIdleMinutes={IdleMinutes} AbsoluteMinutes={AbsoluteMinutes}",
+            // The session id is the refresh cookie itself — a bearer secret for as long as the session
+            // lives — so no log line carries it. A line that has to say which session it means gives
+            // the fingerprint, the same eight characters the admin area shows for that session.
+            // These two are for working out why a browser's refresh failed, so they sit at Debug:
+            // Information is the default in production, and a refresh happens every few minutes for
+            // every signed-in person.
+            logger.LogDebug(
+                "[refresh] RefreshCookieName={CookieName} Session={Session} SessionIdleMinutes={IdleMinutes} AbsoluteMinutes={AbsoluteMinutes}",
                 opts.RefreshCookieName,
-                incomingSessionId ?? "<null>",
+                string.IsNullOrEmpty(incomingSessionId) ? "<null>" : SecretFingerprint.Of(incomingSessionId),
                 (object)opts.SessionIdleMinutes,
                 (object?)opts.SessionAbsoluteMinutes);
 
@@ -316,7 +321,7 @@ public static class AuthEndpoints
                 return Results.Unauthorized();
 
             var AuthStackSession = await sessions.GetAsync(incomingSessionId);
-            logger.LogInformation(
+            logger.LogDebug(
                 "[refresh] Session lookup: Found={Found} UserId={UserId} Provider={Provider} IsRotated={IsRotated} ExpiresAt={ExpiresAt} LoginAt={LoginAt}",
                 AuthStackSession is not null,
                 AuthStackSession?.UserId ?? "<null>",

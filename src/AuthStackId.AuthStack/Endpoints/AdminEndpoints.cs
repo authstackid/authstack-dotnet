@@ -1,6 +1,4 @@
 using System.Reflection;
-using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
 using AuthStackId.AuthStack.Configuration;
 using AuthStackId.AuthStack.Models;
@@ -176,7 +174,7 @@ internal static class AdminEndpoints
             AdminJson);
 
     /// <summary>The OAuth provider roster as configured for this deployment — never the client
-    /// secret itself, only whether one is set and a fingerprint (see Fingerprint) an admin can
+    /// secret itself, only whether one is set and a fingerprint (see SecretFingerprint) an admin can
     /// compare across environments to confirm two deployments load the same value, without either
     /// ever showing any of its actual characters. The client id is not similarly withheld: it
     /// already travels to the browser in every authorization-code redirect this app sends, so
@@ -209,7 +207,7 @@ internal static class AdminEndpoints
                     clientId = kv.Value.ClientId,
                     clientSecretFingerprint = string.IsNullOrEmpty(kv.Value.ClientSecret)
                         ? null
-                        : Fingerprint(kv.Value.ClientSecret),
+                        : SecretFingerprint.Of(kv.Value.ClientSecret),
                     tenant = kv.Value.Type == "oidc" ? kv.Value.Tenant : null,
                 }),
             settings = new
@@ -255,7 +253,7 @@ internal static class AdminEndpoints
     }
 
     /// <summary>Profile, provider identities with first/last seen, active sessions (never the
-    /// session id itself, only a short fingerprint — see Fingerprint), and recent admin activity
+    /// session id itself, only a short fingerprint — see SecretFingerprint), and recent admin activity
     /// against this user.</summary>
     private static async Task<IResult> GetUser(
         string userId, IAuthStackUserQuery userQuery, IAuthStackSessionQuery sessionQuery, IAuthStackAuditStore audit)
@@ -284,7 +282,7 @@ internal static class AdminEndpoints
             }),
             sessions = sessions.Select(s => new
             {
-                fingerprint = Fingerprint(s.SessionId),
+                fingerprint = SecretFingerprint.Of(s.SessionId),
                 provider = s.Provider,
                 loginAt = s.LoginAt,
                 expiresAt = s.ExpiresAt,
@@ -356,7 +354,7 @@ internal static class AdminEndpoints
     }
 
     /// <summary>Revokes one session, named by the fingerprint the User page showed — never the
-    /// session id, which the admin API never returns (see Fingerprint).</summary>
+    /// session id, which the admin API never returns (see SecretFingerprint).</summary>
     private static async Task<IResult> RevokeSession(
         string userId, string fingerprint, HttpContext context, IAuthStackSessionQuery sessionQuery,
         IAuthStackSessionStore sessions, IAuthStackAuditStore audit, ILogger<LogCategory> logger)
@@ -366,7 +364,7 @@ internal static class AdminEndpoints
             return Results.Unauthorized();
 
         var active = await sessionQuery.GetActiveSessionsAsync(userId);
-        var match = active.FirstOrDefault(s => Fingerprint(s.SessionId) == fingerprint);
+        var match = active.FirstOrDefault(s => SecretFingerprint.Of(s.SessionId) == fingerprint);
         if (match is null)
             return Results.NotFound();
 
@@ -489,12 +487,6 @@ internal static class AdminEndpoints
         lockedAt = user.LockedAt,
         providers = user.Identities.Keys,
     };
-
-    /// <summary>First 8 hex characters of a value's SHA-256 — tells two secrets apart, or confirms
-    /// they match, without ever putting either one on screen. Used both for a session id (User
-    /// page's active sessions) and a provider's client secret (GetConfig).</summary>
-    private static string Fingerprint(string value) =>
-        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)))[..8].ToLowerInvariant();
 
     /// <summary>AuthStack authenticates its own admin API: it issued the bearer token, so it
     /// validates it with its own key and sets HttpContext.User before calling AllowAccess, without

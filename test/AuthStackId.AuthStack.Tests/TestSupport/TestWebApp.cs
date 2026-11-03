@@ -59,7 +59,8 @@ public class TestWebApp : IAsyncDisposable
         bool includePasskeys = false,
         IReadOnlyDictionary<string, string?>? extraConfig = null,
         Action<IServiceCollection>? services = null,
-        string prefix = "authstack")
+        string prefix = "authstack",
+        CapturingLoggerProvider? logs = null)
     {
         var hooks = new TestAuthHooks();
         var provider = new TestOAuthProvider();
@@ -74,7 +75,9 @@ public class TestWebApp : IAsyncDisposable
             ["AuthStack:Flows"] = flows.ToString(),
             ["AuthStack:FrontendUrl"] = "http://localhost:5173",
             ["AuthStack:UseHashCallback"] = useHashCallback ? "true" : "false",
-            ["Logging:LogLevel:Default"] = "None",
+            // Silent unless a test asked to capture the logs, and then everything, Trace included:
+            // the lines that matter most for what they leak are the Debug ones.
+            ["Logging:LogLevel:Default"] = logs is null ? "None" : "Trace",
         };
         if (sessionAbsoluteMinutes.HasValue)
             configValues["AuthStack:SessionAbsoluteMinutes"] = sessionAbsoluteMinutes.Value.ToString();
@@ -107,7 +110,9 @@ public class TestWebApp : IAsyncDisposable
         builder.WebHost.UseTestServer();
         builder.Configuration.AddConfiguration(config);
         builder.Logging.ClearProviders();
-        builder.Logging.SetMinimumLevel(LogLevel.None);
+        builder.Logging.SetMinimumLevel(logs is null ? LogLevel.None : LogLevel.Trace);
+        if (logs is not null)
+            builder.Logging.AddProvider(logs);
 
         var authStackBuilder = builder.Services
             .AddAuthStack(builder.Configuration)
@@ -146,6 +151,9 @@ public class TestWebApp : IAsyncDisposable
     /// <summary>Seeds the CSRF binding cookie — mirrors what /login sets so tests that bypass /login
     /// can still call /callback with a valid CSRF-bound state.</summary>
     public void SetCsrfCookie(string value) => _cookieHandler.SetCookieValue("auth_state_csrf", value);
+
+    /// <summary>The CSRF binding cookie currently in the jar, or null — /callback deletes it.</summary>
+    public string? GetCsrfCookie() => _cookieHandler.GetCookieValue("auth_state_csrf");
 
     /// <summary>Removes the CSRF binding cookie — use to simulate a missing-cookie scenario.</summary>
     public void ClearCsrfCookie() => _cookieHandler.ClearCookie("auth_state_csrf");
