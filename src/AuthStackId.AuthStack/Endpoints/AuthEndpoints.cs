@@ -95,8 +95,9 @@ public static class AuthEndpoints
             try { payload = auth.ValidateStateToken(state); }
             catch (InvalidOperationException ex)
             {
-                // The one failure with nothing to mark and no provider to name: the state token is
-                // what would have told us both. Its message names the validation that failed, so it
+                // The one failure with no provider to name and no extension redirect URI to send it
+                // to: the state token is what would have told us both. So it goes to the frontend even
+                // for an extension's sign-in. Its message names the validation that failed, so it
                 // stays in the log.
                 logger.LogWarning("Callback state token rejected: {Reason}", ex.Message);
                 return Results.Redirect(BuildFailureUri(
