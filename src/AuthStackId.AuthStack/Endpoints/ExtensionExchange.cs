@@ -24,7 +24,8 @@ internal static class ExtensionExchange
     /// <summary>The length of an S256 challenge: a SHA-256 hash in base64url without padding.</summary>
     private const int ChallengeLength = 43;
 
-    /// <summary>Marks the derived keys apart from server nonces, which are base64url and hold no colon.</summary>
+    /// <summary>Marks the derived keys apart from server nonces, which are base64 or base64url and hold no
+    /// colon.</summary>
     private const string KeyPrefix = "ext:";
 
     /// <summary>Whether a value has the shape of an S256 challenge: 43 base64url characters.</summary>
@@ -40,7 +41,8 @@ internal static class ExtensionExchange
     /// <param name="challenge">The extension's S256 challenge, from ext-connect or recomputed from
     /// the verifier at /exchange.</param>
     public static string StoreKey(string nonce, string challenge) =>
-        // Neither part can hold a '.', so the joined string is unambiguous.
+        // The challenge is always the last 43 characters and holds no '.', so the joined string is
+        // unambiguous whatever the nonce holds, the caller's own state at /exchange included.
         KeyPrefix + Base64Url(SHA256.HashData(Encoding.UTF8.GetBytes($"{nonce}.{challenge}")));
 
     private static bool IsBase64UrlChar(char c) =>

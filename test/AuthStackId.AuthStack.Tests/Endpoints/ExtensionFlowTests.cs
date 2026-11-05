@@ -244,10 +244,10 @@ public class ExtensionFlowTests
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
     }
 
-    // ── The review's attack ───────────────────────────────────────────────────
+    // ── A sign-in started in someone else's browser ───────────────────────────
 
     [Fact]
-    public async Task TheReviewsAttack_StartingTheFlowInSomeoneElsesBrowser_GetsTheAttackerNothing()
+    public async Task SignInStartedInSomeoneElsesBrowser_GetsWhoeverStartedItNothing()
     {
         // The attacker makes a verifier and sends a signed-in person a link to ext-connect with its
         // challenge. The provider signs a returning user in without a prompt, so one click runs the
