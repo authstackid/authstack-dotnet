@@ -61,8 +61,7 @@ public static class AuthEndpoints
             IAuthService auth,
             IAuthStackStateStore authStates,
             IOptions<AuthStackOptions> options,
-            HttpContext context,
-            HttpRequest request) =>
+            HttpContext context) =>
         {
             if (string.IsNullOrWhiteSpace(provider))
                 return Results.BadRequest(new { message = "provider is required." });
@@ -87,7 +86,7 @@ public static class AuthEndpoints
             var (codeVerifier, codeChallenge) = PkceHelper.Generate();
             await authStates.CreateAsync(stateNonce, codeVerifier);
 
-            var callbackUri = BuildCallbackUri(options.Value, request, prefix);
+            var callbackUri = BuildCallbackUri(options.Value, prefix);
             return Results.Redirect(oauthProvider.BuildAuthorizationUrl(callbackUri, state, oidcNonce, codeChallenge));
         });
 
@@ -104,7 +103,6 @@ public static class AuthEndpoints
             IAuthStackStatsStore stats,
             IOptions<AuthStackOptions> options,
             HttpContext context,
-            HttpRequest request,
             ILogger<AuthService> logger) =>
         {
             StateTokenPayload payload;
@@ -116,7 +114,7 @@ public static class AuthEndpoints
                 // stays in the log.
                 logger.LogWarning("Callback state token rejected: {Reason}", ex.Message);
                 return Results.Redirect(BuildFailureUri(
-                    options.Value, request, AuthStackErrorCodes.TokenInvalid, provider: null));
+                    options.Value, AuthStackErrorCodes.TokenInvalid, provider: null));
             }
 
             // Every failure below redirects rather than answering a body, because this endpoint is
@@ -127,7 +125,7 @@ public static class AuthEndpoints
             {
                 if (payload.ExtState is not null)
                     await authStates.FailAsync(payload.ExtState, code);
-                return Results.Redirect(BuildFailureUri(options.Value, request, code, providerName));
+                return Results.Redirect(BuildFailureUri(options.Value, code, providerName));
             }
 
             // Enforce single-use before any external calls: a valid JWT signature is not enough —
@@ -181,7 +179,7 @@ public static class AuthEndpoints
             AuthStackUserInfo userInfo;
             try
             {
-                userInfo = await oauthProvider.ExchangeCodeAsync(code, BuildCallbackUri(options.Value, request, prefix), payload.OidcNonce, codeVerifier);
+                userInfo = await oauthProvider.ExchangeCodeAsync(code, BuildCallbackUri(options.Value, prefix), payload.OidcNonce, codeVerifier);
                 // The provider proved the address; the configuration decides whether that proof is
                 // one this deployment accepts. Inside the try so both refusals leave the same way.
                 EmailTrustPolicy.Enforce(providerId, options.Value, userInfo.VerifiedBy);
@@ -215,7 +213,7 @@ public static class AuthEndpoints
 
             var existingUser = await users.GetByEmailAsync(userInfo.Email);
 
-            var frontendBase = BuildFrontendBase(options.Value, request);
+            var frontendBase = BuildFrontendBase(options.Value);
             var useHash = options.Value.UseHashCallback;
 
             // Extension flow: auto-create new users (extensions need tokens immediately)
@@ -484,8 +482,7 @@ public static class AuthEndpoints
                 IAuthService auth,
                 IAuthStackStateStore authStates,
                 IOptions<AuthStackOptions> options,
-                HttpContext context,
-                HttpRequest request) =>
+                HttpContext context) =>
             {
                 if (string.IsNullOrWhiteSpace(state))
                     return Results.BadRequest(new { message = "state is required." });
@@ -506,7 +503,7 @@ public static class AuthEndpoints
                 // Store verifier in the ext state entry so /callback can retrieve it by ext state token.
                 await authStates.CreateAsync(state, extCodeVerifier);
                 var (internalState, _) = auth.CreateStateToken(provider, extState: state, csrfHash: HashCsrfToken(csrfToken), oidcNonce: extOidcNonce);
-                var callbackUri = BuildCallbackUri(options.Value, request, prefix);
+                var callbackUri = BuildCallbackUri(options.Value, prefix);
                 return Results.Redirect(oauthProvider.BuildAuthorizationUrl(callbackUri, internalState, extOidcNonce, extCodeChallenge));
         // Note: /exchange is always registered (not flow-conditional) because it's used by both flows:
         // - Web flow: one-time nonce exchange for tokens at callback
@@ -673,21 +670,16 @@ public static class AuthEndpoints
     private static IAuthStackOAuthProvider? GetProvider(IEnumerable<IAuthStackOAuthProvider> providers, string name) =>
         providers.FirstOrDefault(p => p.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
 
-    private static string BuildCallbackUri(AuthStackOptions options, HttpRequest request, string prefix)
-    {
-        var baseUrl = string.IsNullOrEmpty(options.BackendUrl)
-            ? $"{request.Scheme}://{request.Host}"
-            : options.BackendUrl;
-        // Must match the actual route: /{prefix}/oauth/callback (the oauth sub-group sits between prefix and callback)
-        return $"{baseUrl}/{prefix.Trim('/')}/oauth/callback";
-    }
+    // Outbound URLs come from configuration only, never the request's Host header, which whoever
+    // sends the request controls. Startup refuses a setup that leaves either base empty where it is
+    // needed (AuthStackOptionsValidator, BackendUrlValidator).
 
-    private static string BuildFrontendBase(AuthStackOptions options, HttpRequest request)
-    {
-        if (!string.IsNullOrEmpty(options.FrontendUrl)) return options.FrontendUrl;
-        if (!string.IsNullOrEmpty(options.BackendUrl)) return options.BackendUrl;
-        return $"{request.Scheme}://{request.Host}";
-    }
+    // Must match the actual route: /{prefix}/oauth/callback (the oauth sub-group sits between prefix and callback)
+    private static string BuildCallbackUri(AuthStackOptions options, string prefix) =>
+        $"{options.BackendUrl}/{prefix.Trim('/')}/oauth/callback";
+
+    private static string BuildFrontendBase(AuthStackOptions options) =>
+        string.IsNullOrEmpty(options.FrontendUrl) ? options.BackendUrl : options.FrontendUrl;
 
     /// <summary>Builds the frontend URL that reports a failed sign-in, on the same callback route
     /// the successful path redirects to.</summary>
@@ -705,8 +697,7 @@ public static class AuthEndpoints
     /// </remarks>
     /// <param name="provider">The provider to name, or null when there is none to name or the id
     /// came from the request rather than from a resolved provider.</param>
-    private static string BuildFailureUri(
-        AuthStackOptions options, HttpRequest request, string code, string? provider)
+    private static string BuildFailureUri(AuthStackOptions options, string code, string? provider)
     {
         var pairs = new List<KeyValuePair<string, string?>>
         {
@@ -716,7 +707,7 @@ public static class AuthEndpoints
             pairs.Add(KeyValuePair.Create<string, string?>("provider", provider));
 
         var callbackPath = options.UseHashCallback ? "/#/auth/callback" : "/auth/callback";
-        return $"{BuildFrontendBase(options, request)}{callbackPath}{QueryString.Create(pairs)}";
+        return $"{BuildFrontendBase(options)}{callbackPath}{QueryString.Create(pairs)}";
     }
 
     private const int MaxRotationHops = 5;

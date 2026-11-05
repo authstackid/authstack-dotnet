@@ -19,6 +19,19 @@ public class LoginEndpointTests
     }
 
     [Fact]
+    public async Task Login_with_a_spoofed_host_sends_a_redirect_uri_on_backend_url()
+    {
+        await using var web = await TestWebApp.CreateAsync(
+            extraConfig: new Dictionary<string, string?> { ["AuthStack:BackendUrl"] = "https://api.example.com" });
+
+        var response = await web.Client.GetAsync("http://evil.example/authstack/oauth/login?provider=test",
+            HttpCompletionOption.ResponseHeadersRead);
+
+        var query = System.Web.HttpUtility.ParseQueryString(response.Headers.Location!.Query);
+        Assert.Equal("https://api.example.com/authstack/oauth/callback", query["redirect_uri"]);
+    }
+
+    [Fact]
     public async Task Login_UnknownProvider_ReturnsBadRequest()
     {
         await using var web = await TestWebApp.CreateAsync();

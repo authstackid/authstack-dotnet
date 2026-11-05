@@ -35,7 +35,6 @@ internal static class MagicLinkEndpoints
             IEmailSender emailSender,
             IOptions<MagicLinkOptions> mlOptions,
             IOptions<AuthStackOptions> options,
-            HttpRequest request,
             ILogger<AuthService> logger) =>
         {
             if (string.IsNullOrWhiteSpace(body.Email) || !IsValidEmail(body.Email))
@@ -68,7 +67,7 @@ internal static class MagicLinkEndpoints
                 Ttl       = expiresAt.ToUnixTimeSeconds(),
             });
 
-            var link = BuildCallbackUrl(options.Value, request, prefix, rawToken);
+            var link = BuildCallbackUrl(options.Value, prefix, rawToken);
             var ctx  = new MagicLinkTemplateContext
             {
                 Link             = link,
@@ -122,10 +121,9 @@ internal static class MagicLinkEndpoints
             IAuthStackStatsStore stats,
             IAuthService auth,
             IOptions<AuthStackOptions> options,
-            HttpRequest request,
             ILogger<AuthService> logger) =>
         {
-            var frontendBase = BuildFrontendBase(options.Value, request);
+            var frontendBase = BuildFrontendBase(options.Value);
             var useHash      = options.Value.UseHashCallback;
             var errorPath    = useHash ? "/#/auth/callback?error=" : "/auth/callback?error=";
 
@@ -215,20 +213,14 @@ internal static class MagicLinkEndpoints
     private static string HashToken(string rawToken) =>
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(rawToken))).ToLowerInvariant();
 
-    private static string BuildCallbackUrl(AuthStackOptions options, HttpRequest request, string prefix, string rawToken)
-    {
-        var baseUrl = string.IsNullOrEmpty(options.BackendUrl)
-            ? $"{request.Scheme}://{request.Host}"
-            : options.BackendUrl;
-        return $"{baseUrl}/{prefix.Trim('/')}/magic-link/verify?token={Uri.EscapeDataString(rawToken)}";
-    }
+    // The link carries a live token, so its base comes from BackendUrl only: taken from the Host
+    // header, anyone could have a genuine email deliver a victim's token to a host of their own.
+    // Startup refuses magic links without BackendUrl (BackendUrlValidator).
+    private static string BuildCallbackUrl(AuthStackOptions options, string prefix, string rawToken) =>
+        $"{options.BackendUrl}/{prefix.Trim('/')}/magic-link/verify?token={Uri.EscapeDataString(rawToken)}";
 
-    private static string BuildFrontendBase(AuthStackOptions options, HttpRequest request)
-    {
-        if (!string.IsNullOrEmpty(options.FrontendUrl)) return options.FrontendUrl;
-        if (!string.IsNullOrEmpty(options.BackendUrl))  return options.BackendUrl;
-        return $"{request.Scheme}://{request.Host}";
-    }
+    private static string BuildFrontendBase(AuthStackOptions options) =>
+        string.IsNullOrEmpty(options.FrontendUrl) ? options.BackendUrl : options.FrontendUrl;
 
     private static bool IsValidEmail(string email)
     {

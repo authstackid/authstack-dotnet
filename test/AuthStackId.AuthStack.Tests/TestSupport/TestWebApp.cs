@@ -73,6 +73,9 @@ public class TestWebApp : IAsyncDisposable
             ["AuthStack:AccessTokenMinutes"] = "15",
             ["AuthStack:SessionIdleMinutes"] = sessionIdleMinutes.ToString(),
             ["AuthStack:Flows"] = flows.ToString(),
+            // The test server's own address, as Client sees it. Required with magic links or an
+            // OAuth provider, the test provider included.
+            ["AuthStack:BackendUrl"] = "http://localhost",
             ["AuthStack:FrontendUrl"] = "http://localhost:5173",
             ["AuthStack:UseHashCallback"] = useHashCallback ? "true" : "false",
             // Silent unless a test asked to capture the logs, and then everything, Trace included:

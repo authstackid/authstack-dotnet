@@ -47,6 +47,26 @@ public class MagicLinkEndpointsTests
     }
 
     [Fact]
+    public async Task Send_with_a_spoofed_host_puts_the_link_on_backend_url()
+    {
+        // The Host header is the sender's to choose. A link built from it would carry a live token
+        // to whatever host they named, in a genuine email from the app's own sender.
+        await using var web = await TestWebApp.CreateAsync(
+            includeMagicLink: true,
+            extraConfig: new Dictionary<string, string?> { ["AuthStack:BackendUrl"] = "https://api.example.com" });
+        using var request = new HttpRequestMessage(HttpMethod.Post, "http://evil.example/authstack/magic-link/send")
+        {
+            Content = JsonContent.Create(new { email = "victim@example.com" }),
+        };
+
+        (await web.Client.SendAsync(request)).EnsureSuccessStatusCode();
+
+        var html = Assert.Single(web.EmailSender!.Sent).Html;
+        Assert.Contains("https://api.example.com/authstack/magic-link/verify?token=", html);
+        Assert.DoesNotContain("evil.example", html);
+    }
+
+    [Fact]
     public async Task Send_LockedUser_Returns200ButSendsNoEmail()
     {
         await using var web = await TestWebApp.CreateAsync(includeMagicLink: true);
