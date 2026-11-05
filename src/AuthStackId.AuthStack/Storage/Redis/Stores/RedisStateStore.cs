@@ -90,14 +90,6 @@ internal class RedisStateStore(
         await _db.StringSetAsync(StateKey(stateToken), JsonSerializer.Serialize(state, JsonOptions), ttl);
     }
 
-    public async Task FailAsync(string stateToken, string error)
-    {
-        var (state, ttl) = await ReadWithTtl(stateToken);
-        if (state is null || ttl <= TimeSpan.Zero) return;
-        state.Error = error;
-        await _db.StringSetAsync(StateKey(stateToken), JsonSerializer.Serialize(state, JsonOptions), ttl);
-    }
-
     public async Task<bool> TryMarkStateJtiConsumedAsync(string jti)
     {
         return await _db.StringSetAsync(

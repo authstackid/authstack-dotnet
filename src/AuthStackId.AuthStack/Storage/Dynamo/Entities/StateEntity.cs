@@ -34,10 +34,6 @@ internal class StateEntity
     [DynamoDBProperty("redirectUrl")]
     public string? RedirectUrl { get; set; }
 
-    /// <summary>The reported error code when the sign-in this state was waiting for failed.</summary>
-    [DynamoDBProperty("error")]
-    public string? Error { get; set; }
-
     [DynamoDBProperty("isEmailRevealed")]
     public bool IsEmailRevealed { get; set; }
 

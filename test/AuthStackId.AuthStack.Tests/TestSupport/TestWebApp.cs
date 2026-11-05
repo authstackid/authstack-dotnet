@@ -145,6 +145,10 @@ public class TestWebApp : IAsyncDisposable
 
     public IServiceScope GetServiceScope() => _app.Services.CreateScope();
 
+    /// <summary>A client of the same server with no cookie jar: someone else's machine, holding
+    /// none of the cookies the browser behind <see cref="Client"/> collected.</summary>
+    public HttpClient CreateBareClient() => _app.GetTestServer().CreateClient();
+
     /// <summary>Returns the current refresh token value stored in the cookie jar.</summary>
     public string? GetRefreshToken() => _cookieHandler.GetCookieValue("auth_rt");
 

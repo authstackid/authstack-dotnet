@@ -3,8 +3,9 @@ using AuthStackId.AuthStack.Providers;
 
 namespace AuthStackId.AuthStack.Storage;
 
-/// <summary>Persistence for transient OAuth flow state.
-/// Used by the web nonce-exchange flow (always required) and the extension polling flow.</summary>
+/// <summary>Persistence for transient OAuth flow state: the PKCE verifier between the provider
+/// redirect and the callback, and the one-time nonce /exchange redeems, for the web flow and the
+/// extension flow alike. Every key is one the server made.</summary>
 public interface IAuthStackStateStore
 {
     /// <param name="codeVerifier">PKCE code_verifier to persist alongside the state token; retrieved at /callback.</param>
@@ -27,16 +28,6 @@ public interface IAuthStackStateStore
     /// <summary>Marks the registration_required state as having had its email+name revealed.
     /// Subsequent /exchange calls for this state should omit PII — the client already received it.</summary>
     Task MarkEmailRevealedAsync(string stateToken);
-    /// <summary>Records that the sign-in this state was waiting for failed, so a polling client
-    /// learns why instead of waiting out the TTL.</summary>
-    /// <remarks>
-    /// Used by the extension flow, whose client holds a state token from before the provider
-    /// redirect. A state that does not exist is not an error: the web flow reaches the same failure
-    /// paths with nothing to mark.
-    /// </remarks>
-    /// <param name="error">An <see cref="Endpoints.AuthStackErrorCodes"/> value. Safe to return to
-    /// the client — never an exception message.</param>
-    Task FailAsync(string stateToken, string error);
     /// <summary>Atomically marks a state JWT nonce as consumed. Returns true on first use, false if already seen
     /// (indicating a replay attempt). TTL matches the state JWT lifetime (5 minutes).</summary>
     Task<bool> TryMarkStateJtiConsumedAsync(string jti);

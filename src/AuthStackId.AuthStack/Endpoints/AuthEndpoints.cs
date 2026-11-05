@@ -12,7 +12,9 @@ using AuthStackId.AuthStack.Statistics;
 using AuthStackId.AuthStack.Storage;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -70,24 +72,8 @@ public static class AuthEndpoints
             if (oauthProvider is null)
                 return Results.BadRequest(new { message = $"Unknown provider '{provider}'." });
 
-            // Bind state JWT to a per-login CSRF token: raw token in HttpOnly cookie, its SHA-256
-            // hash in the signed JWT. /callback verifies they match, preventing login-CSRF where an
-            // attacker injects their own state into the victim's browser.
-            var csrfToken = GenerateCsrfToken();
-            AppendCsrfCookie(context, options.Value, csrfToken, prefix);
-
-            // Generate a per-login OIDC nonce and carry it in the signed state JWT so /callback
-            // can verify the id_token nonce claim. Non-OIDC providers (GitHub) ignore it.
-            var oidcNonce = GenerateOidcNonce();
-            var (state, stateNonce) = auth.CreateStateToken(provider, csrfHash: HashCsrfToken(csrfToken), oidcNonce: oidcNonce);
-
-            // Generate PKCE and persist the verifier keyed by the state JWT nonce so /callback
-            // can retrieve it. The challenge is sent to the provider; the verifier stays server-side.
-            var (codeVerifier, codeChallenge) = PkceHelper.Generate();
-            await authStates.CreateAsync(stateNonce, codeVerifier);
-
-            var callbackUri = BuildCallbackUri(options.Value, prefix);
-            return Results.Redirect(oauthProvider.BuildAuthorizationUrl(callbackUri, state, oidcNonce, codeChallenge));
+            return await RedirectToProviderAsync(
+                oauthProvider, provider, extension: null, auth, authStates, options.Value, context, prefix);
         });
 
         // GET /oauth/callback?code=...&state=...
@@ -109,8 +95,9 @@ public static class AuthEndpoints
             try { payload = auth.ValidateStateToken(state); }
             catch (InvalidOperationException ex)
             {
-                // The one failure with nothing to mark and no provider to name: the state token is
-                // what would have told us both. Its message names the validation that failed, so it
+                // The one failure with no provider to name and no extension redirect URI to send it
+                // to: the state token is what would have told us both. So it goes to the frontend even
+                // for an extension's sign-in. Its message names the validation that failed, so it
                 // stays in the log.
                 logger.LogWarning("Callback state token rejected: {Reason}", ex.Message);
                 return Results.Redirect(BuildFailureUri(
@@ -119,28 +106,26 @@ public static class AuthEndpoints
 
             // Every failure below redirects rather than answering a body, because this endpoint is
             // reached by a top-level browser navigation and a body renders as raw text on the API
-            // origin. A failure also has to reach a polling extension, which is holding a state
-            // token from before the redirect and would otherwise wait out the TTL learning nothing.
-            async Task<IResult> Fail(string code, string? providerName = null)
-            {
-                if (payload.ExtState is not null)
-                    await authStates.FailAsync(payload.ExtState, code);
-                return Results.Redirect(BuildFailureUri(options.Value, code, providerName));
-            }
+            // origin. An extension's sign-in fails to the extension's own redirect URI, where it is
+            // waiting for the result, rather than to the app's frontend.
+            IResult Fail(string code, string? providerName = null) =>
+                Results.Redirect(payload.Extension is { } extension
+                    ? BuildExtensionFailureUri(extension, code, providerName)
+                    : BuildFailureUri(options.Value, code, providerName));
 
             // Enforce single-use before any external calls: a valid JWT signature is not enough —
             // the same signed token could be replayed within its 5-min window if not consumed here.
             if (!await authStates.TryMarkStateJtiConsumedAsync(payload.Nonce))
-                return await Fail(AuthStackErrorCodes.StateReplayed);
+                return Fail(AuthStackErrorCodes.StateReplayed);
 
             // Verify the CSRF binding: the raw cookie value must hash to the value embedded in the JWT.
             // This prevents login-CSRF — an attacker who injects their own state into the victim's
             // browser cannot produce a cookie that matches the hash in the signed JWT.
             var csrfCookieValue = context.Request.Cookies[options.Value.StateCsrfCookieName];
             if (string.IsNullOrEmpty(csrfCookieValue) || string.IsNullOrEmpty(payload.CsrfHash))
-                return await Fail(AuthStackErrorCodes.CsrfMissing);
+                return Fail(AuthStackErrorCodes.CsrfMissing);
             if (!string.Equals(HashCsrfToken(csrfCookieValue), payload.CsrfHash, StringComparison.Ordinal))
-                return await Fail(AuthStackErrorCodes.CsrfInvalid);
+                return Fail(AuthStackErrorCodes.CsrfInvalid);
             // Delete the CSRF cookie — it's single-use and bound to this state JWT only.
             DeleteCsrfCookie(context, options.Value, prefix);
 
@@ -151,7 +136,7 @@ public static class AuthEndpoints
                     "Callback named provider {Provider}, which is not registered", payload.Provider);
                 // The name is not passed on: it came from the request, and an unregistered provider
                 // is not one the frontend could offer as an alternative anyway.
-                return await Fail(AuthStackErrorCodes.ProviderUnknown);
+                return Fail(AuthStackErrorCodes.ProviderUnknown);
             }
 
             // The id as the provider itself spells it. payload.Provider carries whatever casing the
@@ -160,21 +145,11 @@ public static class AuthEndpoints
             // the request's casing would silently miss.
             var providerId = oauthProvider.Name;
 
-            // Retrieve PKCE verifier from the pre-login state entry (web flow, keyed by the state
-            // JWT nonce) or the ext-connect state entry (ext flow, keyed by the ext state token).
-            // The ext entry is kept alive through CompleteAsync; the web login entry is deleted here.
-            string? codeVerifier;
-            if (payload.ExtState is not null)
-            {
-                var extEntry = await authStates.GetAsync(payload.ExtState);
-                codeVerifier = extEntry?.CodeVerifier;
-            }
-            else
-            {
-                var loginEntry = await authStates.GetAsync(payload.Nonce);
-                codeVerifier = loginEntry?.CodeVerifier;
-                await authStates.DeleteAsync(payload.Nonce);
-            }
+            // Retrieve the PKCE verifier that /login or /ext-connect stored under the state JWT
+            // nonce. Single-use, like the nonce itself.
+            var loginEntry = await authStates.GetAsync(payload.Nonce);
+            var codeVerifier = loginEntry?.CodeVerifier;
+            await authStates.DeleteAsync(payload.Nonce);
 
             AuthStackUserInfo userInfo;
             try
@@ -192,7 +167,7 @@ public static class AuthEndpoints
                     "Refused sign-in for provider {Provider}: {Reason}", ex.Provider, ex.Reason);
                 // A message means the provider named something the person can act on, so the two
                 // cases are different screens: one offers a retry, the other only the alternatives.
-                return await Fail(
+                return Fail(
                     ex.UserMessage is null
                         ? AuthStackErrorCodes.EmailUnverified
                         : AuthStackErrorCodes.EmailUnverifiedActionRequired,
@@ -203,28 +178,25 @@ public static class AuthEndpoints
                 // Covers a rejected id_token, a missing claim, and the provider's own error
                 // responses. The message names our internals, so it stays in the log.
                 logger.LogWarning(ex, "Code exchange failed for provider {Provider}", providerId);
-                return await Fail(AuthStackErrorCodes.ProviderError, providerId);
+                return Fail(AuthStackErrorCodes.ProviderError, providerId);
             }
             catch (Exception ex)
             {
                 logger.LogError(ex, "OAuth provider error during code exchange for provider {Provider}", providerId);
-                return await Fail(AuthStackErrorCodes.ProviderError, providerId);
+                return Fail(AuthStackErrorCodes.ProviderError, providerId);
             }
 
             var existingUser = await users.GetByEmailAsync(userInfo.Email);
 
-            var frontendBase = BuildFrontendBase(options.Value);
-            var useHash = options.Value.UseHashCallback;
-
             // Extension flow: auto-create new users (extensions need tokens immediately)
-            if (payload.ExtState is not null)
+            if (payload.Extension is { } extension)
             {
                 AuthStackUser extUser;
                 bool extIsNew;
                 if (existingUser is not null)
                 {
                     if (existingUser.LockedAt is not null)
-                        return await Fail(AuthStackErrorCodes.UserLocked, providerId);
+                        return Fail(AuthStackErrorCodes.UserLocked, providerId);
 
                     extUser = existingUser;
                     extIsNew = false;
@@ -242,7 +214,7 @@ public static class AuthEndpoints
                         // verified address, so record against the row that won.
                         extUser = (await users.GetByEmailAsync(userInfo.Email))!;
                         if (extUser.LockedAt is not null)
-                            return await Fail(AuthStackErrorCodes.UserLocked, providerId);
+                            return Fail(AuthStackErrorCodes.UserLocked, providerId);
                         extIsNew = false;
                         RecordIdentity(logger, extUser, providerId, userInfo.Subject);
                         await users.SaveAsync(extUser);
@@ -253,10 +225,19 @@ public static class AuthEndpoints
                 await SignInStatsRecorder.RecordAsync(stats, extUser.UserId, extIsNew, logger);
                 var extSessionId = auth.CreateRefreshToken();
                 await sessions.CreateAsync(extUser.UserId, extSessionId, providerId, DateTimeOffset.UtcNow.ToString("O"));
-                await authStates.CompleteAsync(payload.ExtState, extUser.UserId, extSessionId, extResult.RedirectUrl);
-                var extPath = useHash ? "/#/ext-connected?state=" : "/ext-connected?state=";
-                return Results.Redirect($"{frontendBase}{extPath}{Uri.EscapeDataString(payload.ExtState)}");
+
+                // The nonce goes only to the extension's redirect URI, and the sign-in is stored under
+                // a key only the holder of the extension's verifier can derive from it. Whoever started
+                // this sign-in in someone else's browser holds a verifier, but never sees the nonce.
+                var extNonce = auth.CreateRefreshToken();
+                var exchangeKey = ExtensionExchange.StoreKey(extNonce, extension.Challenge);
+                await authStates.CreateAsync(exchangeKey);
+                await authStates.CompleteAsync(exchangeKey, extUser.UserId, extSessionId, extResult.RedirectUrl);
+                return Results.Redirect(QueryHelpers.AddQueryString(extension.RedirectUri, "nonce", extNonce));
             }
+
+            var frontendBase = BuildFrontendBase(options.Value);
+            var useHash = options.Value.UseHashCallback;
 
             // Web flow: one-time nonce exchange — tokens are never placed in the browser URL.
             var nonce = auth.CreateRefreshToken();
@@ -265,7 +246,7 @@ public static class AuthEndpoints
             if (existingUser is not null)
             {
                 if (existingUser.LockedAt is not null)
-                    return await Fail(AuthStackErrorCodes.UserLocked, providerId);
+                    return Fail(AuthStackErrorCodes.UserLocked, providerId);
 
                 // Returning user — sign in directly.
                 existingUser.LastLoginAt = DateTimeOffset.UtcNow.ToString("O");
@@ -475,65 +456,73 @@ public static class AuthEndpoints
         var flows = app.ServiceProvider.GetRequiredService<IOptions<AuthStackOptions>>().Value.Flows;
         if (flows.HasFlag(AuthFlows.Extension))
         {
+            // GET /oauth/ext-connect?provider=&state=<S256 challenge>&redirect_uri=
+            // A browser extension opens this with chrome.identity.launchWebAuthFlow (browser.identity
+            // in Firefox). The state is the extension's PKCE challenge, never a store key, and the
+            // result goes only to a configured redirect URI: someone who sends a person here with a
+            // challenge of their own still never receives that person's sign-in.
             oauth.MapGet("ext-connect", async (
-                string provider,
-                string state,
+                string? provider,
+                string? state,
+                [FromQuery(Name = "redirect_uri")] string? redirectUri,
                 IEnumerable<IAuthStackOAuthProvider> providers,
                 IAuthService auth,
                 IAuthStackStateStore authStates,
                 IOptions<AuthStackOptions> options,
                 HttpContext context) =>
             {
-                if (string.IsNullOrWhiteSpace(state))
-                    return Results.BadRequest(new { message = "state is required." });
+                if (string.IsNullOrEmpty(state) || !ExtensionExchange.IsChallenge(state))
+                    return Results.BadRequest(new
+                    {
+                        error = AuthStackErrorCodes.ValidationError,
+                        message = "state must be the S256 challenge of a PKCE code verifier: 43 base64url characters."
+                    });
 
-                if (state.Length > 512)
-                    return Results.BadRequest(new { message = "state parameter exceeds maximum allowed length." });
+                // Exact match only. A URI that isn't listed is refused, never redirected to: it is
+                // whatever the link's author wrote.
+                if (string.IsNullOrEmpty(redirectUri)
+                    || !options.Value.ExtensionRedirectUris.Contains(redirectUri, StringComparer.Ordinal))
+                    return Results.BadRequest(new
+                    {
+                        error = AuthStackErrorCodes.ValidationError,
+                        message = "redirect_uri must be one of the configured ExtensionRedirectUris, exactly."
+                    });
 
-                var oauthProvider = GetProvider(providers, provider);
+                var oauthProvider = string.IsNullOrEmpty(provider) ? null : GetProvider(providers, provider);
                 if (oauthProvider is null)
-                    return Results.BadRequest(new { message = $"Unknown provider '{provider}'." });
+                    return Results.BadRequest(new
+                    {
+                        error = AuthStackErrorCodes.ProviderUnknown,
+                        message = $"Unknown provider '{provider}'."
+                    });
 
-                // Same CSRF binding as /login — the extension flow also lands at /callback.
-                var csrfToken = GenerateCsrfToken();
-                AppendCsrfCookie(context, options.Value, csrfToken, prefix);
-
-                var extOidcNonce = GenerateOidcNonce();
-                var (extCodeVerifier, extCodeChallenge) = PkceHelper.Generate();
-                // Store verifier in the ext state entry so /callback can retrieve it by ext state token.
-                await authStates.CreateAsync(state, extCodeVerifier);
-                var (internalState, _) = auth.CreateStateToken(provider, extState: state, csrfHash: HashCsrfToken(csrfToken), oidcNonce: extOidcNonce);
-                var callbackUri = BuildCallbackUri(options.Value, prefix);
-                return Results.Redirect(oauthProvider.BuildAuthorizationUrl(callbackUri, internalState, extOidcNonce, extCodeChallenge));
-        // Note: /exchange is always registered (not flow-conditional) because it's used by both flows:
-        // - Web flow: one-time nonce exchange for tokens at callback
-        // - Extension flow: extension polls for pending auth state
+                return await RedirectToProviderAsync(
+                    oauthProvider, oauthProvider.Name, new ExtensionRequest(state, redirectUri),
+                    auth, authStates, options.Value, context, prefix);
             });
         }
 
+        // GET /exchange?state=<nonce>[&verifier=]
+        // Always registered: the web flow redeems its nonce here, and an extension redeems its own
+        // with the PKCE verifier it started the sign-in with.
         group.MapGet("exchange", async (
             string state,
+            string? verifier,
             IAuthStackStateStore authStates,
             IAuthStackUserStore users,
             IAuthService auth,
             IOptions<AuthStackOptions> options,
             HttpContext context) =>
         {
-            // Used by both flows:
-            // - Web flow: client exchanges the nonce for tokens (one-time)
-            // - Extension flow: extension polls continuously until OAuth completes
-            var authState = await authStates.GetAsync(state);
+            // An extension's sign-in is stored under a key derived from its nonce and its challenge
+            // (ExtensionExchange). Without the verifier, or with a wrong one, the key doesn't exist:
+            // the caller gets what an unknown state gets, and the sign-in stays for the extension.
+            var key = string.IsNullOrEmpty(verifier)
+                ? state
+                : ExtensionExchange.StoreKey(state, ExtensionExchange.ChallengeOf(verifier));
+            var authState = await authStates.GetAsync(key);
             if (authState is null)
-                return Results.NotFound(new { error = "token_invalid", message = "State token not found or expired." });
-
-            // The sign-in this state was waiting for failed. Reported before anything else and the
-            // state deleted with it, so a polling extension stops on an answer rather than waiting
-            // out the TTL. The code is one AuthStackErrorCodes produced, never an exception message.
-            if (authState.Error is not null)
-            {
-                await authStates.DeleteAsync(state);
-                return Results.Ok(new { status = "failed", error = authState.Error });
-            }
+                return StateNotFound();
 
             // Pending registration — new user has authenticated but not yet confirmed their account.
             // Email+displayName are only returned once (first call) to limit the exposure window;
@@ -542,13 +531,14 @@ public static class AuthEndpoints
             {
                 if (authState.IsEmailRevealed)
                     return Results.Ok(new { status = "registration_required" });
-                await authStates.MarkEmailRevealedAsync(state);
+                await authStates.MarkEmailRevealedAsync(key);
                 return Results.Ok(new { status = "registration_required", email = authState.Email, name = authState.Name });
             }
 
-            // Extension flow polling — OAuth not yet complete
+            // Not a completed sign-in: a provider redirect still in flight, whose entry holds only
+            // the PKCE verifier, or a nonce whose sign-in was refused. Nothing to hand over.
             if (authState.UserId is null || authState.SessionId is null)
-                return Results.Ok(new { status = "pending" });
+                return StateNotFound();
 
             // Completed — issue tokens
             var user = await users.GetAsync(authState.UserId);
@@ -557,7 +547,7 @@ public static class AuthEndpoints
 
             var accessToken = auth.IssueAccessToken(user);
             var sessionId = authState.SessionId;
-            await authStates.DeleteAsync(state);
+            await authStates.DeleteAsync(key);
 
             // Prevent caching of tokens by browsers and intermediary proxies
             context.Response.Headers.CacheControl = "no-store";
@@ -670,6 +660,51 @@ public static class AuthEndpoints
     private static IAuthStackOAuthProvider? GetProvider(IEnumerable<IAuthStackOAuthProvider> providers, string name) =>
         providers.FirstOrDefault(p => p.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
 
+    /// <summary>Sends the browser to the provider to sign in, for /oauth/login and /oauth/ext-connect.</summary>
+    /// <remarks>
+    /// <para>
+    /// Binds the state JWT to a per-login CSRF token: the raw token in an HttpOnly cookie, its SHA-256
+    /// hash in the signed JWT. /callback verifies they match, preventing login-CSRF where an attacker
+    /// injects their own state into the victim's browser.
+    /// </para>
+    /// <para>
+    /// Carries a per-login OIDC nonce in the signed state JWT so /callback can verify the id_token
+    /// nonce claim; non-OIDC providers (GitHub) ignore it. Keeps the PKCE verifier under the state JWT
+    /// nonce for /callback, and sends the provider only its challenge.
+    /// </para>
+    /// </remarks>
+    /// <param name="provider">The provider id the state JWT names.</param>
+    /// <param name="extension">What the extension sent, for an extension's sign-in; null for the web flow.</param>
+    private static async Task<IResult> RedirectToProviderAsync(
+        IAuthStackOAuthProvider oauthProvider,
+        string provider,
+        ExtensionRequest? extension,
+        IAuthService auth,
+        IAuthStackStateStore authStates,
+        AuthStackOptions options,
+        HttpContext context,
+        string prefix)
+    {
+        var csrfToken = GenerateCsrfToken();
+        AppendCsrfCookie(context, options, csrfToken, prefix);
+
+        var oidcNonce = GenerateOidcNonce();
+        var (state, stateNonce) = auth.CreateStateToken(
+            provider, extension, csrfHash: HashCsrfToken(csrfToken), oidcNonce: oidcNonce);
+
+        var (codeVerifier, codeChallenge) = PkceHelper.Generate();
+        await authStates.CreateAsync(stateNonce, codeVerifier);
+
+        var callbackUri = BuildCallbackUri(options, prefix);
+        return Results.Redirect(oauthProvider.BuildAuthorizationUrl(callbackUri, state, oidcNonce, codeChallenge));
+    }
+
+    /// <summary>The answer to an /exchange that has nothing to hand over: the state is unknown,
+    /// expired, not a completed sign-in, or an extension's without its verifier. One answer for all,
+    /// so a caller learns nothing about which.</summary>
+    private static IResult StateNotFound() =>
+        Results.NotFound(new { error = AuthStackErrorCodes.TokenInvalid, message = "State token not found or expired." });
+
     // Outbound URLs come from configuration only, never the request's Host header, which whoever
     // sends the request controls. Startup refuses a setup that leaves either base empty where it is
     // needed (AuthStackOptionsValidator, BackendUrlValidator).
@@ -699,15 +734,28 @@ public static class AuthEndpoints
     /// came from the request rather than from a resolved provider.</param>
     private static string BuildFailureUri(AuthStackOptions options, string code, string? provider)
     {
+        var callbackPath = options.UseHashCallback ? "/#/auth/callback" : "/auth/callback";
+        return $"{BuildFrontendBase(options)}{callbackPath}{QueryString.Create(FailurePairs(code, provider))}";
+    }
+
+    /// <summary>Builds the URL that reports a failed extension sign-in: the extension's own redirect
+    /// URI, carrying the same <c>error</c> and <c>provider</c> as <see cref="BuildFailureUri"/>.</summary>
+    /// <remarks>
+    /// The redirect URI came from the signed state token, and ext-connect took it only from
+    /// <see cref="AuthStackOptions.ExtensionRedirectUris"/>, so this is no open redirect either.
+    /// </remarks>
+    private static string BuildExtensionFailureUri(ExtensionRequest extension, string code, string? provider) =>
+        QueryHelpers.AddQueryString(extension.RedirectUri, FailurePairs(code, provider));
+
+    private static List<KeyValuePair<string, string?>> FailurePairs(string code, string? provider)
+    {
         var pairs = new List<KeyValuePair<string, string?>>
         {
             KeyValuePair.Create<string, string?>("error", code)
         };
         if (provider is not null)
             pairs.Add(KeyValuePair.Create<string, string?>("provider", provider));
-
-        var callbackPath = options.UseHashCallback ? "/#/auth/callback" : "/auth/callback";
-        return $"{BuildFrontendBase(options)}{callbackPath}{QueryString.Create(pairs)}";
+        return pairs;
     }
 
     private const int MaxRotationHops = 5;

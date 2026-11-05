@@ -1,7 +1,7 @@
 namespace AuthStackId.AuthStack.Models;
 
-/// <summary>Transient record used by the extension OAuth flow to bridge the browser
-/// callback back to the polling extension client.</summary>
+/// <summary>Transient record that bridges a redirect-based sign-in back to the client that redeems
+/// it at /exchange: the frontend in the web flow, the extension in the extension flow.</summary>
 public class AuthStackState
 {
     public string StateToken { get; set; } = string.Empty;
@@ -11,7 +11,7 @@ public class AuthStackState
     public string? SessionId { get; set; }
 
     /// <summary>Set when a new user has verified via OAuth but not yet registered.
-    /// Null for extension-flow polling states and completed sign-in states.</summary>
+    /// Null for a provider redirect still in flight and for completed sign-in states.</summary>
     public string? Email { get; set; }
     public string? Name { get; set; }
     public string? Provider { get; set; }
@@ -19,7 +19,7 @@ public class AuthStackState
     /// <summary>How the provider proved <see cref="Email"/>, carried from the code exchange to the
     /// user record created at registration.</summary>
     /// <remarks>
-    /// Null on extension-flow polling states and completed sign-in states, like <see cref="Email"/>.
+    /// Null on a provider redirect still in flight and on completed sign-in states, like <see cref="Email"/>.
     /// Without this the basis would be lost between the callback and registration, and every
     /// first-time user — the whole population the evidence exists for — would have none recorded.
     /// </remarks>
@@ -32,16 +32,6 @@ public class AuthStackState
     /// <summary>Optional redirect URL returned by <see cref="Hooks.IAuthStackHooks.OnSignedInAsync"/>.
     /// When set, /exchange includes it in the response so authstack-ui can navigate there.</summary>
     public string? RedirectUrl { get; set; }
-
-    /// <summary>Set when the sign-in this state was waiting for failed, to the reported error code.</summary>
-    /// <remarks>
-    /// Only the extension flow needs this. Its client polls /exchange against a state token created
-    /// before the provider redirect, so without somewhere to record the failure the poll answers
-    /// <c>pending</c> until the TTL runs out and the person is told nothing. The web flow needs no
-    /// equivalent: its nonce is only created once the exchange has already succeeded, so a failure
-    /// there has no state to mark and travels on the redirect instead.
-    /// </remarks>
-    public string? Error { get; set; }
 
     /// <summary>True once /exchange has returned email+name for a registration_required state.
     /// Subsequent calls return the status flag only — no PII — to limit the exposure window from

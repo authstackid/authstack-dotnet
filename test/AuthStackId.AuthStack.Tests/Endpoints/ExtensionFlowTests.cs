@@ -1,270 +1,358 @@
+using System.Collections.Specialized;
+using System.Net;
 using System.Net.Http.Json;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using AuthStackId.AuthStack.Configuration;
 using AuthStackId.AuthStack.Exceptions;
+using AuthStackId.AuthStack.Services;
 using AuthStackId.AuthStack.Tests.TestSupport;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 
 namespace AuthStackId.AuthStack.Tests.Endpoints;
 
+/// <summary>The extension flow: ext-connect, the callback's redirect to the extension's own redirect
+/// URI, and the exchange that only the holder of the extension's PKCE verifier can make.</summary>
 public class ExtensionFlowTests
 {
-    [Fact]
-    public async Task ExtConnect_RedirectsToProviderWithState()
+    private const string RedirectUri = "https://abcdefghijklmnopabcdefghijklmnop.chromiumapp.org/";
+
+    private static Task<TestWebApp> CreateAppAsync(string redirectUri = RedirectUri) =>
+        TestWebApp.CreateAsync(
+            flows: AuthFlows.Web | AuthFlows.Extension,
+            extraConfig: new Dictionary<string, string?> { ["AuthStack:ExtensionRedirectUris:0"] = redirectUri });
+
+    /// <summary>A PKCE code verifier, made the way an extension makes one: 32 random bytes, base64url.</summary>
+    private static string NewVerifier() => Base64Url(RandomNumberGenerator.GetBytes(32));
+
+    /// <summary>The S256 challenge of a verifier, worked out here rather than by the code under test.</summary>
+    private static string ChallengeOf(string verifier) =>
+        Base64Url(SHA256.HashData(Encoding.ASCII.GetBytes(verifier)));
+
+    private static string Base64Url(byte[] bytes) =>
+        Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+
+    private static string ConnectUrl(string state, string? redirectUri = RedirectUri, string provider = "test")
     {
-        await using var web = await TestWebApp.CreateAsync(flows: AuthFlows.Web | AuthFlows.Extension);
-        var extState = "ext-state-token-123";
-
-        var response = await web.Client.GetAsync(
-            $"/authstack/oauth/ext-connect?provider=test&state={Uri.EscapeDataString(extState)}",
-            HttpCompletionOption.ResponseHeadersRead);
-
-        Assert.Equal(System.Net.HttpStatusCode.Redirect, response.StatusCode);
-        var location = response.Headers.Location?.ToString();
-        Assert.NotNull(location);
-        Assert.StartsWith("https://test.provider/authorize", location);
+        var url = $"/authstack/oauth/ext-connect?provider={provider}&state={Uri.EscapeDataString(state)}";
+        return redirectUri is null ? url : $"{url}&redirect_uri={Uri.EscapeDataString(redirectUri)}";
     }
 
-    [Fact]
-    public async Task ExtConnect_MissingState_ReturnsBadRequest()
+    private static NameValueCollection Query(Uri uri) => System.Web.HttpUtility.ParseQueryString(uri.Query);
+
+    /// <summary>Runs ext-connect, then the provider's return to the callback, in the browser behind
+    /// <see cref="TestWebApp.Client"/>, and returns where the callback sent that browser.</summary>
+    private static async Task<Uri> SignInAsync(TestWebApp web, string challenge, string redirectUri = RedirectUri)
     {
-        await using var web = await TestWebApp.CreateAsync(flows: AuthFlows.Web | AuthFlows.Extension);
+        var connect = await web.Client.GetAsync(
+            ConnectUrl(challenge, redirectUri), HttpCompletionOption.ResponseHeadersRead);
+        Assert.Equal(HttpStatusCode.Redirect, connect.StatusCode);
+        var internalState = Query(connect.Headers.Location!)["state"]!;
 
-        var response = await web.Client.GetAsync(
-            "/authstack/oauth/ext-connect?provider=test&state=");
-
-        Assert.Equal(System.Net.HttpStatusCode.BadRequest, response.StatusCode);
-    }
-
-    [Fact]
-    public async Task Exchange_BeforeCallback_ReturnsPending()
-    {
-        await using var web = await TestWebApp.CreateAsync(flows: AuthFlows.Web | AuthFlows.Extension);
-        var extState = "ext-state-pending";
-
-        // Create the auth state by calling ext-connect
-        await web.Client.GetAsync(
-            $"/authstack/oauth/ext-connect?provider=test&state={Uri.EscapeDataString(extState)}",
-            HttpCompletionOption.ResponseHeadersRead);
-
-        var response = await web.Client.GetAsync(
-            $"/authstack/exchange?state={Uri.EscapeDataString(extState)}");
-
-        Assert.Equal(System.Net.HttpStatusCode.OK, response.StatusCode);
-        var json = await response.Content.ReadFromJsonAsync<JsonElement>();
-        Assert.Equal("pending", json.GetProperty("status").GetString());
-    }
-
-    [Fact]
-    public async Task Exchange_NonExistentState_ReturnsNotFound()
-    {
-        await using var web = await TestWebApp.CreateAsync(flows: AuthFlows.Web | AuthFlows.Extension);
-
-        var response = await web.Client.GetAsync(
-            "/authstack/exchange?state=does-not-exist");
-
-        Assert.Equal(System.Net.HttpStatusCode.NotFound, response.StatusCode);
-    }
-
-    [Fact]
-    public async Task FullExtensionFlow_ReturnsTokens()
-    {
-        await using var web = await TestWebApp.CreateAsync(flows: AuthFlows.Web | AuthFlows.Extension);
-        var extState = "ext-state-full";
-
-        // Step 1: ext-connect — registers auth state and redirects to provider
-        var connectResponse = await web.Client.GetAsync(
-            $"/authstack/oauth/ext-connect?provider=test&state={Uri.EscapeDataString(extState)}",
-            HttpCompletionOption.ResponseHeadersRead);
-
-        // Step 2: extract the internal state from the redirect URL
-        var providerUrl = connectResponse.Headers.Location!.ToString();
-        var qs = System.Web.HttpUtility.ParseQueryString(new Uri(providerUrl).Query);
-        var internalState = qs["state"]!;
-
-        // Step 3: callback — completes the OAuth flow and writes tokens to auth state
-        await web.Client.GetAsync(
+        var callback = await web.Client.GetAsync(
             $"/authstack/oauth/callback?code=any&state={Uri.EscapeDataString(internalState)}",
             HttpCompletionOption.ResponseHeadersRead);
+        Assert.Equal(HttpStatusCode.Redirect, callback.StatusCode);
+        return callback.Headers.Location!;
+    }
 
-        // Step 4: exchange — extension polls and gets tokens
-        var exchangeResponse = await web.Client.GetAsync(
-            $"/authstack/exchange?state={Uri.EscapeDataString(extState)}");
+    private static Task<HttpResponseMessage> ExchangeAsync(HttpClient client, string state, string? verifier = null) =>
+        client.GetAsync(verifier is null
+            ? $"/authstack/exchange?state={Uri.EscapeDataString(state)}"
+            : $"/authstack/exchange?state={Uri.EscapeDataString(state)}&verifier={Uri.EscapeDataString(verifier)}");
 
-        Assert.Equal(System.Net.HttpStatusCode.OK, exchangeResponse.StatusCode);
-        var json = await exchangeResponse.Content.ReadFromJsonAsync<JsonElement>();
+    private static async Task<string?> ErrorCodeAsync(HttpResponseMessage response) =>
+        (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("error").GetString();
+
+    // ── ext-connect ───────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task ExtConnect_RedirectsToTheProvider()
+    {
+        await using var web = await CreateAppAsync();
+
+        var response = await web.Client.GetAsync(
+            ConnectUrl(ChallengeOf(NewVerifier())), HttpCompletionOption.ResponseHeadersRead);
+
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        Assert.StartsWith("https://test.provider/authorize", response.Headers.Location!.ToString());
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("ext-state-token-123")]                          // a caller-chosen state, as before
+    [InlineData("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOP")]   // 42 characters, one short
+    [InlineData("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOP+")]  // 43, but not base64url
+    public async Task ExtConnect_StateThatIsNotAnS256Challenge_IsRefused(string state)
+    {
+        await using var web = await CreateAppAsync();
+
+        var response = await web.Client.GetAsync(ConnectUrl(state));
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal("validation_error", await ErrorCodeAsync(response));
+    }
+
+    [Theory]
+    [InlineData("https://attacker.example/")]
+    [InlineData("https://abcdefghijklmnopabcdefghijklmnop.chromiumapp.org")]    // no trailing slash
+    [InlineData("https://ABCDEFGHIJKLMNOPABCDEFGHIJKLMNOP.chromiumapp.org/")]   // other casing
+    [InlineData("https://abcdefghijklmnopabcdefghijklmnop.chromiumapp.org/x")]  // a path never listed
+    public async Task ExtConnect_RedirectUriNotConfigured_IsRefusedAndNeverRedirectedTo(string redirectUri)
+    {
+        await using var web = await CreateAppAsync();
+
+        var response = await web.Client.GetAsync(ConnectUrl(ChallengeOf(NewVerifier()), redirectUri));
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Null(response.Headers.Location);
+        Assert.Equal("validation_error", await ErrorCodeAsync(response));
+    }
+
+    [Fact]
+    public async Task ExtConnect_WithoutRedirectUri_IsRefused()
+    {
+        await using var web = await CreateAppAsync();
+
+        var response = await web.Client.GetAsync(ConnectUrl(ChallengeOf(NewVerifier()), redirectUri: null));
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task ExtConnect_UnknownProvider_IsRefused()
+    {
+        await using var web = await CreateAppAsync();
+
+        var response = await web.Client.GetAsync(ConnectUrl(ChallengeOf(NewVerifier()), provider: "unknown"));
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal("provider_unknown", await ErrorCodeAsync(response));
+    }
+
+    [Fact]
+    public async Task ExtConnect_WhenExtensionFlowDisabled_IsNotFound()
+    {
+        await using var web = await TestWebApp.CreateAsync(flows: AuthFlows.Web);
+
+        var response = await web.Client.GetAsync(ConnectUrl(ChallengeOf(NewVerifier())));
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Startup_ExtensionFlowWithoutRedirectUris_Fails()
+    {
+        var ex = await Assert.ThrowsAsync<OptionsValidationException>(
+            () => TestWebApp.CreateAsync(flows: AuthFlows.Web | AuthFlows.Extension));
+
+        Assert.Contains(ex.Failures, f => f.Contains("ExtensionRedirectUris"));
+    }
+
+    // ── The callback sends the result to the extension ────────────────────────
+
+    [Fact]
+    public async Task Callback_SendsAOneTimeNonceToTheExtensionsRedirectUri()
+    {
+        await using var web = await CreateAppAsync();
+
+        var location = await SignInAsync(web, ChallengeOf(NewVerifier()));
+
+        Assert.Equal(RedirectUri, location.GetLeftPart(UriPartial.Path));
+        Assert.False(string.IsNullOrEmpty(Query(location)["nonce"]));
+        Assert.Null(Query(location)["error"]);
+    }
+
+    [Fact]
+    public async Task Callback_RedirectUriWithAQuery_KeepsItAndAddsTheNonce()
+    {
+        const string withQuery = "https://abcdefghijklmnopabcdefghijklmnop.chromiumapp.org/callback?app=notes";
+        await using var web = await CreateAppAsync(withQuery);
+
+        var location = await SignInAsync(web, ChallengeOf(NewVerifier()), withQuery);
+
+        Assert.Equal("notes", Query(location)["app"]);
+        Assert.False(string.IsNullOrEmpty(Query(location)["nonce"]));
+    }
+
+    // ── The exchange is bound to the verifier ─────────────────────────────────
+
+    [Fact]
+    public async Task Exchange_WithTheVerifier_HandsOverTheSessionOnce()
+    {
+        await using var web = await CreateAppAsync();
+        var verifier = NewVerifier();
+        var nonce = Query(await SignInAsync(web, ChallengeOf(verifier)))["nonce"]!;
+
+        var response = await ExchangeAsync(web.Client, nonce, verifier);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var json = await response.Content.ReadFromJsonAsync<JsonElement>();
         Assert.Equal("ok", json.GetProperty("status").GetString());
         Assert.NotEmpty(json.GetProperty("accessToken").GetString()!);
+        Assert.Contains(response.Headers.GetValues("Set-Cookie"), c => c.StartsWith("auth_rt="));
 
-        // Step 5: state is cleaned up — second exchange returns 404
-        var exchangeAgain = await web.Client.GetAsync(
-            $"/authstack/exchange?state={Uri.EscapeDataString(extState)}");
-        Assert.Equal(System.Net.HttpStatusCode.NotFound, exchangeAgain.StatusCode);
+        var again = await ExchangeAsync(web.Client, nonce, verifier);
+        Assert.Equal(HttpStatusCode.NotFound, again.StatusCode);
     }
 
     [Fact]
-    public async Task ExtConnect_WhenExtensionFlowDisabled_ReturnsNotFound()
+    public async Task Exchange_WithoutTheVerifier_GetsNothingAndLeavesTheSignInForTheExtension()
     {
-        await using var web = await TestWebApp.CreateAsync(flows: AuthFlows.Web); // Extension flow disabled
-        var extState = "ext-state-disabled";
+        await using var web = await CreateAppAsync();
+        var verifier = NewVerifier();
+        var nonce = Query(await SignInAsync(web, ChallengeOf(verifier)))["nonce"]!;
 
-        var response = await web.Client.GetAsync(
-            $"/authstack/oauth/ext-connect?provider=test&state={Uri.EscapeDataString(extState)}");
+        var without = await ExchangeAsync(web.CreateBareClient(), nonce);
+        Assert.Equal(HttpStatusCode.NotFound, without.StatusCode);
+        Assert.Equal("token_invalid", await ErrorCodeAsync(without));
+        Assert.False(without.Headers.Contains("Set-Cookie"));
 
-        Assert.Equal(System.Net.HttpStatusCode.NotFound, response.StatusCode);
+        var real = await ExchangeAsync(web.Client, nonce, verifier);
+        Assert.Equal(HttpStatusCode.OK, real.StatusCode);
     }
 
     [Fact]
-    public async Task ExtConnect_StateExceeds512Bytes_ReturnsBadRequest()
+    public async Task Exchange_WithAWrongVerifier_GetsNothingAndLeavesTheSignInForTheExtension()
     {
-        await using var web = await TestWebApp.CreateAsync(flows: AuthFlows.Web | AuthFlows.Extension);
-        
-        // Create a state string that exceeds 512 bytes
-        var longState = new string('a', 601);
+        await using var web = await CreateAppAsync();
+        var verifier = NewVerifier();
+        var nonce = Query(await SignInAsync(web, ChallengeOf(verifier)))["nonce"]!;
 
-        var response = await web.Client.GetAsync(
-            $"/authstack/oauth/ext-connect?provider=test&state={Uri.EscapeDataString(longState)}");
+        var wrong = await ExchangeAsync(web.CreateBareClient(), nonce, NewVerifier());
+        Assert.Equal(HttpStatusCode.NotFound, wrong.StatusCode);
+        Assert.Equal("token_invalid", await ErrorCodeAsync(wrong));
+        Assert.False(wrong.Headers.Contains("Set-Cookie"));
 
-        Assert.Equal(System.Net.HttpStatusCode.BadRequest, response.StatusCode);
+        var real = await ExchangeAsync(web.Client, nonce, verifier);
+        Assert.Equal(HttpStatusCode.OK, real.StatusCode);
     }
 
     [Fact]
-
-    public async Task ExtConnect_UnknownProvider_ReturnsBadRequest()
+    public async Task Exchange_WithTheChallengeInPlaceOfTheVerifier_GetsNothing()
     {
-        await using var web = await TestWebApp.CreateAsync(flows: AuthFlows.Web | AuthFlows.Extension);
-        var extState = "ext-state-unknown-provider";
+        // The challenge travels in the ext-connect URL, where others may see it. It must not open
+        // the exchange on its own.
+        await using var web = await CreateAppAsync();
+        var challenge = ChallengeOf(NewVerifier());
+        var nonce = Query(await SignInAsync(web, challenge))["nonce"]!;
 
-        var response = await web.Client.GetAsync(
-            $"/authstack/oauth/ext-connect?provider=unknown&state={Uri.EscapeDataString(extState)}");
+        var response = await ExchangeAsync(web.CreateBareClient(), nonce, challenge);
 
-        Assert.Equal(System.Net.HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+    }
+
+    // ── A sign-in started in someone else's browser ───────────────────────────
+
+    [Fact]
+    public async Task SignInStartedInSomeoneElsesBrowser_GetsWhoeverStartedItNothing()
+    {
+        // The attacker makes a verifier and sends a signed-in person a link to ext-connect with its
+        // challenge. The provider signs a returning user in without a prompt, so one click runs the
+        // whole flow in that person's browser.
+        await using var web = await CreateAppAsync();
+        using var attacker = web.CreateBareClient();
+        var attackerVerifier = NewVerifier();
+        var challenge = ChallengeOf(attackerVerifier);
+
+        // The result can't be sent anywhere the attacker reads: ext-connect refuses any redirect URI
+        // but the configured extension's.
+        var ownRedirect = await attacker.GetAsync(ConnectUrl(challenge, "https://attacker.example/"));
+        Assert.Equal(HttpStatusCode.BadRequest, ownRedirect.StatusCode);
+
+        // So the person's browser runs the flow to the extension's redirect URI, and the nonce stays
+        // there, in their browser.
+        var location = await SignInAsync(web, challenge);
+        Assert.Equal(RedirectUri, location.GetLeftPart(UriPartial.Path));
+
+        // Polling /exchange with everything the attacker holds, from a machine with none of the
+        // person's cookies, gets nothing: the state they chose was never a key, and without the
+        // nonce no verifier helps.
+        foreach (var (state, verifier) in new (string, string?)[] { (challenge, null), (challenge, attackerVerifier) })
+        {
+            var poll = await ExchangeAsync(attacker, state, verifier);
+            Assert.Equal(HttpStatusCode.NotFound, poll.StatusCode);
+            Assert.False(poll.Headers.Contains("Set-Cookie"));
+        }
+    }
+
+    // ── A failed sign-in reaches the extension ────────────────────────────────
+
+    [Fact]
+    public async Task Callback_RefusedSignIn_ReportsTheCodeToTheExtension()
+    {
+        await using var web = await CreateAppAsync();
+        web.Provider.ExchangeException = new EmailVerificationException("test", "email_verified was 'absent'");
+
+        var location = await SignInAsync(web, ChallengeOf(NewVerifier()));
+
+        Assert.Equal(RedirectUri, location.GetLeftPart(UriPartial.Path));
+        Assert.Equal("email_unverified", Query(location)["error"]);
+        Assert.Equal("test", Query(location)["provider"]);
+        Assert.Null(Query(location)["nonce"]);
     }
 
     [Fact]
-    public async Task Exchange_UserLookupFails_ReturnsServerError()
+    public async Task Callback_RefusedSignIn_NeverLeaksTheReasonToTheExtension()
     {
-        await using var web = await TestWebApp.CreateAsync(flows: AuthFlows.Web | AuthFlows.Extension);
-        var extState = "ext-state-user-missing";
+        await using var web = await CreateAppAsync();
+        web.Provider.ExchangeException = new EmailVerificationException(
+            "test", "tid '00000000-0000-0000-0000-000000000000' is not the consumer tenant");
 
-        // Step 1: ext-connect
-        var connectResponse = await web.Client.GetAsync(
-            $"/authstack/oauth/ext-connect?provider=test&state={Uri.EscapeDataString(extState)}",
-            HttpCompletionOption.ResponseHeadersRead);
+        var location = await SignInAsync(web, ChallengeOf(NewVerifier()));
 
-        var providerUrl = connectResponse.Headers.Location!.ToString();
-        var qs = System.Web.HttpUtility.ParseQueryString(new Uri(providerUrl).Query);
-        var internalState = qs["state"]!;
-
-        // Step 2: callback — but we'll manually break the user lookup by deleting the user after
-        // callback but before exchange. This is tricky to test in the current setup, so we'll
-        // verify the code path exists by triggering it differently. For now, just verify
-        // the exchange succeeds if the user exists.
-        await web.Client.GetAsync(
-            $"/authstack/oauth/callback?code=any&state={Uri.EscapeDataString(internalState)}",
-            HttpCompletionOption.ResponseHeadersRead);
-
-        // Step 3: exchange — should succeed since user was created in callback
-        var exchangeResponse = await web.Client.GetAsync(
-            $"/authstack/exchange?state={Uri.EscapeDataString(extState)}");
-
-        Assert.Equal(System.Net.HttpStatusCode.OK, exchangeResponse.StatusCode);
-    }
-
-    // ── A failed sign-in has to reach the extension ───────────────────────────
-
-    /// <summary>Runs ext-connect then a callback that fails, and returns the extension's own
-    /// state token so the test can poll /exchange the way the extension does.</summary>
-    private static async Task<string> FailedExtSignInAsync(TestWebApp web, Exception failure)
-    {
-        const string extState = "ext-state-failing";
-
-        var connectResponse = await web.Client.GetAsync(
-            $"/authstack/oauth/ext-connect?provider=test&state={Uri.EscapeDataString(extState)}",
-            HttpCompletionOption.ResponseHeadersRead);
-
-        var qs = System.Web.HttpUtility.ParseQueryString(
-            new Uri(connectResponse.Headers.Location!.ToString()).Query);
-        var internalState = qs["state"]!;
-
-        web.Provider.ExchangeException = failure;
-        await web.Client.GetAsync(
-            $"/authstack/oauth/callback?code=any&state={Uri.EscapeDataString(internalState)}",
-            HttpCompletionOption.ResponseHeadersRead);
-
-        return extState;
+        Assert.DoesNotContain("tid", location.Query);
+        Assert.DoesNotContain("consumer", location.Query);
     }
 
     [Fact]
-    public async Task Exchange_AfterRefusedSignIn_ReportsTheFailureInsteadOfPending()
+    public async Task Callback_Replayed_ReportsStateReplayedToTheExtension()
     {
-        // The whole point: without this the extension polls a state that will never complete and
-        // waits out the TTL having told the person nothing.
-        await using var web = await TestWebApp.CreateAsync(flows: AuthFlows.Web | AuthFlows.Extension);
-        var extState = await FailedExtSignInAsync(
-            web, new EmailVerificationException("test", "email_verified was 'absent'"));
-
-        var response = await web.Client.GetAsync(
-            $"/authstack/exchange?state={Uri.EscapeDataString(extState)}");
-
-        Assert.Equal(System.Net.HttpStatusCode.OK, response.StatusCode);
-        var json = await response.Content.ReadFromJsonAsync<JsonElement>();
-        Assert.Equal("failed", json.GetProperty("status").GetString());
-        Assert.Equal("email_unverified", json.GetProperty("error").GetString());
-    }
-
-    [Fact]
-    public async Task Exchange_AfterRefusedSignIn_NeverLeaksTheReason()
-    {
-        await using var web = await TestWebApp.CreateAsync(flows: AuthFlows.Web | AuthFlows.Extension);
-        var extState = await FailedExtSignInAsync(web, new EmailVerificationException(
-            "test", "tid '00000000-0000-0000-0000-000000000000' is not the consumer tenant"));
-
-        var response = await web.Client.GetAsync(
-            $"/authstack/exchange?state={Uri.EscapeDataString(extState)}");
-
-        var body = await response.Content.ReadAsStringAsync();
-        Assert.DoesNotContain("tid", body);
-        Assert.DoesNotContain("consumer", body);
-    }
-
-    [Fact]
-    public async Task Exchange_AfterFailedSignIn_ReportsOnceThenTheStateIsGone()
-    {
-        await using var web = await TestWebApp.CreateAsync(flows: AuthFlows.Web | AuthFlows.Extension);
-        var extState = await FailedExtSignInAsync(
-            web, new InvalidOperationException("Invalid authorization code."));
-
-        var first = await web.Client.GetAsync($"/authstack/exchange?state={Uri.EscapeDataString(extState)}");
-        var firstJson = await first.Content.ReadFromJsonAsync<JsonElement>();
-        Assert.Equal("provider_error", firstJson.GetProperty("error").GetString());
-
-        var second = await web.Client.GetAsync($"/authstack/exchange?state={Uri.EscapeDataString(extState)}");
-        Assert.Equal(System.Net.HttpStatusCode.NotFound, second.StatusCode);
-    }
-
-    [Fact]
-    public async Task Exchange_AfterAReplayedCallback_ReportsTheFailure()
-    {
-        // A failure before the code exchange, to prove the whole callback reports and not just the
-        // branch that happens to run last.
-        await using var web = await TestWebApp.CreateAsync(flows: AuthFlows.Web | AuthFlows.Extension);
-        const string extState = "ext-state-replayed";
-
-        var connectResponse = await web.Client.GetAsync(
-            $"/authstack/oauth/ext-connect?provider=test&state={Uri.EscapeDataString(extState)}",
-            HttpCompletionOption.ResponseHeadersRead);
-        var qs = System.Web.HttpUtility.ParseQueryString(
-            new Uri(connectResponse.Headers.Location!.ToString()).Query);
-        var internalState = qs["state"]!;
-
+        // A failure before the code exchange, to prove the whole callback reports to the extension
+        // and not just the branch that happens to run last.
+        await using var web = await CreateAppAsync();
+        var connect = await web.Client.GetAsync(
+            ConnectUrl(ChallengeOf(NewVerifier())), HttpCompletionOption.ResponseHeadersRead);
+        var internalState = Query(connect.Headers.Location!)["state"]!;
         var callbackUrl = $"/authstack/oauth/callback?code=any&state={Uri.EscapeDataString(internalState)}";
-        await web.Client.GetAsync(callbackUrl, HttpCompletionOption.ResponseHeadersRead);
-        await web.Client.GetAsync(callbackUrl, HttpCompletionOption.ResponseHeadersRead);
 
-        var response = await web.Client.GetAsync(
-            $"/authstack/exchange?state={Uri.EscapeDataString(extState)}");
+        await web.Client.GetAsync(callbackUrl, HttpCompletionOption.ResponseHeadersRead);
+        var replay = await web.Client.GetAsync(callbackUrl, HttpCompletionOption.ResponseHeadersRead);
 
-        var json = await response.Content.ReadFromJsonAsync<JsonElement>();
-        Assert.Equal("state_replayed", json.GetProperty("error").GetString());
+        var location = replay.Headers.Location!;
+        Assert.Equal(RedirectUri, location.GetLeftPart(UriPartial.Path));
+        Assert.Equal("state_replayed", Query(location)["error"]);
+    }
+
+    // ── Nothing to poll ───────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task Exchange_OfASignInStillAtTheProvider_IsNotFound()
+    {
+        // Before, this answered "pending". The entry only holds the provider's PKCE verifier, and a
+        // state id anyone can read from the provider URL is no key to a session.
+        await using var web = await CreateAppAsync();
+        var connect = await web.Client.GetAsync(
+            ConnectUrl(ChallengeOf(NewVerifier())), HttpCompletionOption.ResponseHeadersRead);
+        var internalState = Query(connect.Headers.Location!)["state"]!;
+        string stateNonce;
+        using (var scope = web.GetServiceScope())
+            stateNonce = scope.ServiceProvider.GetRequiredService<IAuthService>().ValidateStateToken(internalState).Nonce;
+
+        var response = await ExchangeAsync(web.CreateBareClient(), stateNonce);
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Exchange_UnknownState_IsNotFound()
+    {
+        await using var web = await CreateAppAsync();
+
+        var response = await ExchangeAsync(web.Client, "does-not-exist", NewVerifier());
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
     }
 }
