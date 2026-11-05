@@ -27,8 +27,10 @@ public class AuthStackOptions
     /// <summary>Which OAuth flows to enable. Defaults to Web only.</summary>
     public AuthFlows Flows { get; set; } = AuthFlows.Web;
 
-    /// <summary>Base URL used to build the OAuth callback URI and, when FrontendUrl is empty,
-    /// the post-auth redirect target (e.g. "https://api.example.com").</summary>
+    /// <summary>Base URL of this backend (e.g. "https://api.example.com"), used to build the OAuth
+    /// callback URI, the link in a magic-link email and, when FrontendUrl is empty, the post-auth
+    /// redirect target. Required when magic links or an OAuth provider are enabled: those links are
+    /// never built from the request's Host header.</summary>
     public string BackendUrl { get; set; } = string.Empty;
 
     /// <summary>Base URL of the frontend SPA to redirect to after OAuth sign-in

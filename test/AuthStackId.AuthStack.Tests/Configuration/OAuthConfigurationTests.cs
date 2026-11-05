@@ -79,6 +79,7 @@ public class OAuthConfigurationTests
             {
                 ["AuthStack:JwtSecret"] = "test-secret-must-be-at-least-32-chars!!",
                 ["AuthStack:JwtIssuer"] = "test-issuer",
+                ["AuthStack:BackendUrl"] = "http://localhost",
                 ["AuthStack:FrontendUrl"] = "http://localhost:5173"
             })
             .Build();

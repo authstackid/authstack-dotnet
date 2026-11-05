@@ -34,14 +34,14 @@ public sealed class AuthStackOptionsValidator : IValidateOptions<AuthStackOption
                 "AuthStackOptions.SessionAbsoluteMinutes is shorter than SessionIdleMinutes. " +
                 "The absolute cap will always fire first, making the idle setting have no effect.");
 
-        // At least one explicit base URL is required to prevent open redirect via a
-        // spoofed Host header.  Without this, BuildFrontendBase would fall back to
-        // request.Host which an attacker can control.
+        // The browser is sent back to the frontend after sign-in, and that address comes from
+        // configuration only: taken from the Host header, it would be an open redirect.
+        // BackendUrlValidator adds the flows that need BackendUrl itself.
         if (string.IsNullOrWhiteSpace(options.FrontendUrl) && string.IsNullOrWhiteSpace(options.BackendUrl))
             errors.Add(
                 "Either AuthStackOptions.FrontendUrl or AuthStackOptions.BackendUrl must be configured. " +
-                "Without an explicit base URL the callback redirect falls back to the incoming " +
-                "Host header, which is spoofable and can lead to an open-redirect vulnerability.");
+                "The browser is redirected there after sign-in, and AuthStack never takes that " +
+                "address from the request's Host header, which whoever sends the request controls.");
 
         foreach (var (id, entry) in options.Providers)
             errors.AddRange(ValidateEmailTrust(id, entry));

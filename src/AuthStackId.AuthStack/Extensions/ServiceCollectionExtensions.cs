@@ -33,6 +33,7 @@ public static class ServiceCollectionExtensions
 
         // Fail fast at startup if required options are missing or insecure.
         services.AddSingleton<IValidateOptions<AuthStackOptions>, AuthStackOptionsValidator>();
+        services.AddSingleton<IValidateOptions<AuthStackOptions>, BackendUrlValidator>();
         services.AddOptions<AuthStackOptions>().ValidateOnStart();
 
         services.AddScoped<IAuthService, AuthService>();
