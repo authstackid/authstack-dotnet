@@ -20,18 +20,22 @@ public class AuthService(IOptions<AuthStackOptions> options) : IAuthService
     private readonly SymmetricSecurityKey _key =
         new(Encoding.UTF8.GetBytes(options.Value.JwtSecret));
 
-    public (string Jwt, string Nonce) CreateStateToken(string provider, string? extState = null, string? csrfHash = null, string? oidcNonce = null)
+    public (string Jwt, string Nonce) CreateStateToken(string provider, ExtensionRequest? extension = null, string? csrfHash = null, string? oidcNonce = null)
     {
         // 16 random bytes → 128-bit nonce; serves as both the per-token JTI for replay prevention
-        // and as the state store key for PKCE verifier storage at /login time.
+        // and as the state store key for PKCE verifier storage.
         var nonce = Convert.ToBase64String(RandomNumberGenerator.GetBytes(16));
         var claims = new Dictionary<string, object>
         {
             ["provider"] = provider,
             ["nonce"] = nonce
         };
-        if (extState is not null)
-            claims["extState"] = extState;
+        // Signed with the rest, so the callback can trust where it sends the result.
+        if (extension is not null)
+        {
+            claims["extChallenge"] = extension.Challenge;
+            claims["extRedirectUri"] = extension.RedirectUri;
+        }
         // Embed the hash (not the raw token) so a leaked JWT doesn't expose the cookie value.
         if (csrfHash is not null)
             claims["csrfHash"] = csrfHash;
@@ -69,10 +73,17 @@ public class AuthService(IOptions<AuthStackOptions> options) : IAuthService
                 ?? throw new InvalidOperationException("Missing provider claim in state token.");
             var nonce = principal.FindFirstValue("nonce")
                 ?? throw new InvalidOperationException("Missing nonce claim in state token.");
-            var extState = principal.FindFirstValue("extState");
+            var extChallenge = principal.FindFirstValue("extChallenge");
+            var extRedirectUri = principal.FindFirstValue("extRedirectUri");
+            var extension = (extChallenge, extRedirectUri) switch
+            {
+                (null, null) => null,
+                ({ } challenge, { } redirectUri) => new ExtensionRequest(challenge, redirectUri),
+                _ => throw new InvalidOperationException("State token carries half of an extension request.")
+            };
             var csrfHash = principal.FindFirstValue("csrfHash");
             var oidcNonce = principal.FindFirstValue("oidcNonce");
-            return new StateTokenPayload(provider, extState, nonce, csrfHash, oidcNonce);
+            return new StateTokenPayload(provider, extension, nonce, csrfHash, oidcNonce);
         }
         catch (Exception ex) when (ex is not InvalidOperationException)
         {

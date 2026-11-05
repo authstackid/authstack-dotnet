@@ -74,14 +74,6 @@ internal class EfCoreStateStore(IDbContextFactory<AuthStackDbContext> factory) :
             .ExecuteUpdateAsync(s => s.SetProperty(e => e.IsEmailRevealed, true));
     }
 
-    public async Task FailAsync(string stateToken, string error)
-    {
-        await using var ctx = factory.CreateDbContext();
-        await ctx.States
-            .Where(s => s.StateToken == stateToken)
-            .ExecuteUpdateAsync(s => s.SetProperty(e => e.Error, error));
-    }
-
     public async Task<bool> TryMarkStateJtiConsumedAsync(string jti)
     {
         await using var ctx = factory.CreateDbContext();
@@ -132,7 +124,6 @@ internal class EfCoreStateStore(IDbContextFactory<AuthStackDbContext> factory) :
         Subject = row.Subject,
         VerifiedBy = EmailVerificationText.FromText(row.VerifiedBy),
         RedirectUrl = row.RedirectUrl,
-        Error       = row.Error,
         CodeVerifier = row.CodeVerifier,
         IsEmailRevealed = row.IsEmailRevealed,
         ExpiresAt = DateTimeOffset.FromUnixTimeSeconds(row.ExpiresAt).ToString("O"),

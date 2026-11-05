@@ -85,4 +85,7 @@ public static class AuthStackErrorCodes
     /// <summary>The email gained a different account between the code and the passkey — a
     /// concurrent sign-up. Start again.</summary>
     public const string RegistrationConflict = "registration_conflict";
+
+    /// <summary>A request parameter is missing or malformed. The message names which.</summary>
+    public const string ValidationError = "validation_error";
 }

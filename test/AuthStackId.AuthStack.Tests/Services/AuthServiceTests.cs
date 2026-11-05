@@ -50,16 +50,18 @@ public class AuthServiceTests
         var (jwt, _) = _sut.CreateStateToken("google");
         var payload = _sut.ValidateStateToken(jwt);
         Assert.Equal("google", payload.Provider);
-        Assert.Null(payload.ExtState);
+        Assert.Null(payload.Extension);
     }
 
     [Fact]
-    public void ValidateStateToken_WithExtState_ReturnsExtState()
+    public void ValidateStateToken_WithExtensionRequest_ReturnsIt()
     {
-        var (jwt, _) = _sut.CreateStateToken("github", extState: "ext-abc123");
+        // The callback sends the result where this says, so it has to come back exactly as signed.
+        var request = new ExtensionRequest(new string('c', 43), "https://abcdefghijklmnop.chromiumapp.org/");
+        var (jwt, _) = _sut.CreateStateToken("github", request);
         var payload = _sut.ValidateStateToken(jwt);
         Assert.Equal("github", payload.Provider);
-        Assert.Equal("ext-abc123", payload.ExtState);
+        Assert.Equal(request, payload.Extension);
     }
 
     [Fact]

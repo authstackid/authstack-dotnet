@@ -27,6 +27,17 @@ public class AuthStackOptions
     /// <summary>Which OAuth flows to enable. Defaults to Web only.</summary>
     public AuthFlows Flows { get; set; } = AuthFlows.Web;
 
+    /// <summary>The redirect URIs of the browser extensions allowed to sign in through the extension
+    /// flow, each exactly as the extension sends it, such as Chrome's
+    /// <c>https://&lt;extension-id&gt;.chromiumapp.org/</c>. Required when <see cref="Flows"/>
+    /// includes <see cref="AuthFlows.Extension"/>.</summary>
+    /// <remarks>
+    /// The sign-in result is sent only to one of these, so a sign-in that someone else started in the
+    /// person's browser never reaches whoever started it. Compared exactly, as OAuth compares redirect
+    /// URIs: a prefix or a pattern would let a URI the list never named through.
+    /// </remarks>
+    public List<string> ExtensionRedirectUris { get; set; } = [];
+
     /// <summary>Base URL of this backend (e.g. "https://api.example.com"), used to build the OAuth
     /// callback URI, the link in a magic-link email and, when FrontendUrl is empty, the post-auth
     /// redirect target. Required when magic links or an OAuth provider are enabled: those links are

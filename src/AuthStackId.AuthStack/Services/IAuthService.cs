@@ -8,19 +8,22 @@ namespace AuthStackId.AuthStack.Services;
 // CSRF cookie — /callback verifies it to bind the state to the originating user agent.
 // OidcNonce is a separate random value sent to OIDC providers so the returned id_token
 // can be bound to this specific authorization request (OIDC core §3.1.2.1).
-public record StateTokenPayload(string Provider, string? ExtState, string Nonce, string? CsrfHash, string? OidcNonce);
+// Extension is set only for a sign-in a browser extension started at /oauth/ext-connect.
+public record StateTokenPayload(string Provider, ExtensionRequest? Extension, string Nonce, string? CsrfHash, string? OidcNonce);
 
 public interface IAuthService
 {
     /// <summary>Creates a short-lived signed JWT encoding the OAuth provider name.
     /// Returns the encoded JWT and the nonce embedded in it (used as the JTI for replay prevention
-    /// and as the state store key for PKCE verifier storage at /login time).
-    /// Optionally embeds an extension state token for the ext-connect flow.
+    /// and as the state store key for PKCE verifier storage).
+    /// Pass extension for a sign-in started at /oauth/ext-connect, so /callback sends the result to
+    /// the extension rather than the frontend.
     /// Pass csrfHash (SHA-256 hex of the CSRF binding cookie) to bind the JWT to the user agent.
     /// Pass oidcNonce to carry the OIDC nonce for id_token verification at /callback.</summary>
-    (string Jwt, string Nonce) CreateStateToken(string provider, string? extState = null, string? csrfHash = null, string? oidcNonce = null);
+    (string Jwt, string Nonce) CreateStateToken(string provider, ExtensionRequest? extension = null, string? csrfHash = null, string? oidcNonce = null);
 
-    /// <summary>Validates the state JWT and returns the embedded provider and optional extState.
+    /// <summary>Validates the state JWT and returns the embedded provider and, for an extension
+    /// sign-in, the extension's request.
     /// Throws <see cref="InvalidOperationException"/> if the token is invalid or expired.</summary>
     StateTokenPayload ValidateStateToken(string state);
 

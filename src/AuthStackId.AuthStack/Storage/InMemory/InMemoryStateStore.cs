@@ -102,13 +102,6 @@ public class InMemoryStateStore : IAuthStackStateStore
         return Task.CompletedTask;
     }
 
-    public Task FailAsync(string stateToken, string error)
-    {
-        if (_states.TryGetValue(stateToken, out var state))
-            state.Error = error;
-        return Task.CompletedTask;
-    }
-
     public Task<bool> TryMarkStateJtiConsumedAsync(string jti)
     {
         // TryAdd is lock-free and atomic: only one caller wins the race, all others get false.

@@ -46,9 +46,44 @@ public sealed class AuthStackOptionsValidator : IValidateOptions<AuthStackOption
         foreach (var (id, entry) in options.Providers)
             errors.AddRange(ValidateEmailTrust(id, entry));
 
+        if (options.Flows.HasFlag(AuthFlows.Extension))
+            errors.AddRange(ValidateExtensionRedirectUris(options.ExtensionRedirectUris));
+
         return errors.Count > 0
             ? ValidateOptionsResult.Fail(errors)
             : ValidateOptionsResult.Success;
+    }
+
+    /// <summary>Refuses the extension flow without a redirect URI to send its result to, or with one
+    /// that isn't an absolute https URI without a fragment.</summary>
+    /// <remarks>
+    /// The redirect URI is what keeps the result from whoever started the sign-in: without one, the
+    /// flow has nowhere safe to deliver it. Browsers give extensions https redirect URIs
+    /// (<c>chromiumapp.org</c>, <c>allizom.org</c>), and a fragment would swallow the query the
+    /// result is added to.
+    /// </remarks>
+    /// <param name="uris">The configured <see cref="AuthStackOptions.ExtensionRedirectUris"/>.</param>
+    /// <returns>One message per refusal; empty when the list is usable.</returns>
+    private static IEnumerable<string> ValidateExtensionRedirectUris(IReadOnlyCollection<string> uris)
+    {
+        if (uris.Count == 0)
+        {
+            yield return
+                "AuthStackOptions.ExtensionRedirectUris must list the redirect URI of each browser " +
+                "extension allowed to sign in when Flows includes Extension. The sign-in result is sent " +
+                "only to a listed URI, so a sign-in someone else started never reaches them.";
+            yield break;
+        }
+
+        foreach (var uri in uris)
+        {
+            if (!Uri.TryCreate(uri, UriKind.Absolute, out var parsed)
+                || parsed.Scheme != Uri.UriSchemeHttps
+                || parsed.Fragment.Length > 0)
+                yield return
+                    $"AuthStackOptions.ExtensionRedirectUris entry '{uri}' must be an absolute https URI " +
+                    "without a fragment, such as https://<extension-id>.chromiumapp.org/.";
+        }
     }
 
     /// <summary>Refuses a provider whose email-trust policy is unstated where it must be stated,
