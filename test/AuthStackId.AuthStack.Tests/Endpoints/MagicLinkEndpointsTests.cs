@@ -128,6 +128,34 @@ public class MagicLinkEndpointsTests
         Assert.True(web.Hooks.SignInCalls[0].IsNew);
     }
 
+    [Fact]
+    public async Task Verify_a_link_used_twice_redirects_with_link_expired()
+    {
+        await using var web = await TestWebApp.CreateAsync(includeMagicLink: true);
+        await web.Client.PostAsJsonAsync("/authstack/magic-link/send", new { email = "new@example.com" });
+        var url = $"/authstack/magic-link/verify?token={ExtractToken(web.EmailSender!.Sent[0].Html)}";
+        await web.Client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead);
+
+        var second = await web.Client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead);
+
+        Assert.Equal(System.Net.HttpStatusCode.Redirect, second.StatusCode);
+        Assert.Equal("http://localhost:5173/auth/callback?error=link_expired", second.Headers.Location!.ToString());
+    }
+
+    [Theory]
+    [InlineData("/authstack/magic-link/verify")]
+    [InlineData("/authstack/magic-link/verify?token=")]
+    public async Task Verify_without_a_token_redirects_with_token_invalid(string url)
+    {
+        // Reached from an email by a navigation: a body here would render as raw text on the API origin.
+        await using var web = await TestWebApp.CreateAsync(includeMagicLink: true);
+
+        var response = await web.Client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead);
+
+        Assert.Equal(System.Net.HttpStatusCode.Redirect, response.StatusCode);
+        Assert.Equal("http://localhost:5173/auth/callback?error=token_invalid", response.Headers.Location!.ToString());
+    }
+
     private static Task<HttpResponseMessage> SendAsync(TestWebApp web, string email) =>
         web.Client.PostAsJsonAsync("/authstack/magic-link/send", new { email });
 

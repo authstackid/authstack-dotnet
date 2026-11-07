@@ -43,14 +43,33 @@ public class RefreshEndpointTests
         }
     }
 
+    /// <summary>A refused refresh is a 401 whose body names why, so the frontend can tell a session
+    /// that ran out from one that was ended.</summary>
+    private static async Task AssertRefusedAsync(HttpResponseMessage response, string expectedCode)
+    {
+        Assert.Equal(System.Net.HttpStatusCode.Unauthorized, response.StatusCode);
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(expectedCode, body.GetProperty("error").GetString());
+        Assert.False(string.IsNullOrEmpty(body.GetProperty("message").GetString()));
+    }
+
     [Fact]
     public async Task Refresh_InvalidToken_ReturnsUnauthorized()
     {
         await using var web = await TestWebApp.CreateAsync();
-        // No cookie set — endpoint returns 401
+        web.SetRefreshToken("not-a-session");
         var response = await web.Client.PostAsync("/authstack/refresh", null);
 
-        Assert.Equal(System.Net.HttpStatusCode.Unauthorized, response.StatusCode);
+        await AssertRefusedAsync(response, "sign_in_required");
+    }
+
+    [Fact]
+    public async Task Refresh_without_a_cookie_answers_sign_in_required()
+    {
+        await using var web = await TestWebApp.CreateAsync();
+        var response = await web.Client.PostAsync("/authstack/refresh", null);
+
+        await AssertRefusedAsync(response, "sign_in_required");
     }
 
     [Fact]
@@ -102,7 +121,7 @@ public class RefreshEndpointTests
         web.SetRefreshToken(sessionId);
         var response = await web.Client.PostAsync("/authstack/refresh", null);
 
-        Assert.Equal(System.Net.HttpStatusCode.Unauthorized, response.StatusCode);
+        await AssertRefusedAsync(response, "sign_in_required");
     }
 
     [Fact]
@@ -151,12 +170,12 @@ public class RefreshEndpointTests
         var reuseResponse = await web.Client.PostAsync("/authstack/refresh", null);
 
         // Reuse is detected → cascade-revoke → 401
-        Assert.Equal(System.Net.HttpStatusCode.Unauthorized, reuseResponse.StatusCode);
+        await AssertRefusedAsync(reuseResponse, "session_revoked");
 
         // Legitimate session S2 is also revoked: even the real user must re-authenticate
         web.SetRefreshToken(legitimateToken);
         var legitimateResponse = await web.Client.PostAsync("/authstack/refresh", null);
-        Assert.Equal(System.Net.HttpStatusCode.Unauthorized, legitimateResponse.StatusCode);
+        await AssertRefusedAsync(legitimateResponse, "sign_in_required");
     }
 
     [Fact]
@@ -178,12 +197,12 @@ public class RefreshEndpointTests
 
         web.SetRefreshToken(firstToken);
         var replay = await web.Client.PostAsync("/authstack/refresh", null);
-        Assert.Equal(System.Net.HttpStatusCode.Unauthorized, replay.StatusCode);
+        await AssertRefusedAsync(replay, "session_revoked");
 
         // The cascade revoke takes the live session at the end of the chain too.
         web.SetRefreshToken(latestToken!);
         var latestAfterRevoke = await web.Client.PostAsync("/authstack/refresh", null);
-        Assert.Equal(System.Net.HttpStatusCode.Unauthorized, latestAfterRevoke.StatusCode);
+        await AssertRefusedAsync(latestAfterRevoke, "sign_in_required");
     }
 
     [Fact]
@@ -250,7 +269,7 @@ public class RefreshEndpointTests
         web.SetRefreshToken(sessionId);
         var response = await web.Client.PostAsync("/authstack/refresh", null);
 
-        Assert.Equal(System.Net.HttpStatusCode.Unauthorized, response.StatusCode);
+        await AssertRefusedAsync(response, "sign_in_required");
     }
 
     [Fact]
@@ -275,7 +294,7 @@ public class RefreshEndpointTests
         web.SetRefreshToken(sessionId);
         var response = await web.Client.PostAsync("/authstack/refresh", null);
 
-        Assert.Equal(System.Net.HttpStatusCode.Unauthorized, response.StatusCode);
+        await AssertRefusedAsync(response, "sign_in_required");
     }
 
     [Fact]
@@ -305,7 +324,7 @@ public class RefreshEndpointTests
         web.SetRefreshToken(sessionId);
         var response = await web.Client.PostAsync("/authstack/refresh", null);
 
-        Assert.Equal(System.Net.HttpStatusCode.Unauthorized, response.StatusCode);
+        await AssertRefusedAsync(response, "user_locked");
 
         using var scope2 = web.GetServiceScope();
         var sessionQuery = scope2.ServiceProvider.GetRequiredService<IAuthStackSessionQuery>();

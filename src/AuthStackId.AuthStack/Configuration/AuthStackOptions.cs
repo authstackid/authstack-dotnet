@@ -53,6 +53,12 @@ public class AuthStackOptions
     /// When false (default), uses a path-based URL (/auth/callback?nonce=...) for History API SPAs.</summary>
     public bool UseHashCallback { get; set; } = false;
 
+    /// <summary>The frontend route a sign-in ends on, where <c>&lt;authstack-callback&gt;</c> sits:
+    /// the browser is sent there with <c>?nonce=</c> after a sign-in, or <c>?error=</c> after a
+    /// failed one. <c>/auth/callback</c> by default. A path starting with <c>/</c>, without a query
+    /// or fragment; with <see cref="UseHashCallback"/> it goes after <c>/#</c>.</summary>
+    public string FrontendCallbackPath { get; set; } = "/auth/callback";
+
     /// <summary>Name of the HttpOnly cookie used to carry the refresh token.</summary>
     public string RefreshCookieName { get; set; } = "auth_rt";
 

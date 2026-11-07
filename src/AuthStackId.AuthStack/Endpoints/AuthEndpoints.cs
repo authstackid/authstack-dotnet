@@ -41,11 +41,13 @@ public static class AuthEndpoints
             IOptions<MagicLinkOptions> magicLink,
             IOptions<PasskeyOptions> passkeys) =>
         {
+            // The type in lower case, as the contract lists it: configuration is read without regard
+            // to case, so "OIDC" there is a working provider and must not go out as "OIDC".
             var configured = options.Value.Providers
                 .Where(kvp => !kvp.Key.Equals("magic-link", StringComparison.OrdinalIgnoreCase)
                            && !kvp.Key.Equals(PasskeyEndpoints.ProviderName, StringComparison.OrdinalIgnoreCase)
                            && kvp.Value.IsConfigured)
-                .Select(kvp => new { id = kvp.Key, type = kvp.Value.Type });
+                .Select(kvp => new { id = kvp.Key, type = kvp.Value.Type.ToLowerInvariant() });
 
             if (magicLink.Value.IsConfigured)
                 configured = configured.Append(new { id = "magic-link", type = "magic-link" });
@@ -53,12 +55,15 @@ public static class AuthEndpoints
             if (passkeys.Value.IsConfigured)
                 configured = configured.Append(new { id = PasskeyEndpoints.ProviderName, type = PasskeyEndpoints.ProviderName });
 
-            return Results.Ok(configured);
+            return ContractResults.Ok(configured);
         });
 
         // GET /oauth/login?provider=google|microsoft|github
+        // Reached by a navigation, so a request it can't serve redirects to the frontend with
+        // ?error= rather than answering a body. The parameter is nullable so that this handler, and
+        // not the framework's bodyless 400, decides what a missing one gets.
         oauth.MapGet("login", async (
-            string provider,
+            string? provider,
             IEnumerable<IAuthStackOAuthProvider> providers,
             IAuthService auth,
             IAuthStackStateStore authStates,
@@ -66,20 +71,24 @@ public static class AuthEndpoints
             HttpContext context) =>
         {
             if (string.IsNullOrWhiteSpace(provider))
-                return Results.BadRequest(new { message = "provider is required." });
+                return Results.Redirect(FrontendCallback.Failure(options.Value, AuthStackErrorCodes.ValidationError));
 
+            // The name is not passed on: it came from the request.
             var oauthProvider = GetProvider(providers, provider);
             if (oauthProvider is null)
-                return Results.BadRequest(new { message = $"Unknown provider '{provider}'." });
+                return Results.Redirect(FrontendCallback.Failure(options.Value, AuthStackErrorCodes.ProviderUnknown));
 
             return await RedirectToProviderAsync(
                 oauthProvider, provider, extension: null, auth, authStates, options.Value, context, prefix);
         });
 
-        // GET /oauth/callback?code=...&state=...
+        // GET /oauth/callback?code=...&state=... — or ?error=...&state=... when the sign-in didn't
+        // happen at the provider. All three are nullable so that every request, a cancelled sign-in
+        // included, gets this handler's redirect rather than the framework's bodyless 400.
         oauth.MapGet("callback", async (
-            string code,
-            string state,
+            string? code,
+            string? state,
+            string? error,
             IEnumerable<IAuthStackOAuthProvider> providers,
             IAuthService auth,
             IAuthStackUserStore users,
@@ -91,27 +100,32 @@ public static class AuthEndpoints
             HttpContext context,
             ILogger<AuthService> logger) =>
         {
+            // The one failure with no provider to name and no extension redirect URI to send it to:
+            // the state token is what would have told us both. So it goes to the frontend even for
+            // an extension's sign-in.
+            if (string.IsNullOrEmpty(state))
+            {
+                logger.LogWarning("Callback without a state token");
+                return Results.Redirect(FrontendCallback.Failure(options.Value, AuthStackErrorCodes.TokenInvalid));
+            }
+
             StateTokenPayload payload;
             try { payload = auth.ValidateStateToken(state); }
             catch (InvalidOperationException ex)
             {
-                // The one failure with no provider to name and no extension redirect URI to send it
-                // to: the state token is what would have told us both. So it goes to the frontend even
-                // for an extension's sign-in. Its message names the validation that failed, so it
-                // stays in the log.
+                // Its message names the validation that failed, so it stays in the log.
                 logger.LogWarning("Callback state token rejected: {Reason}", ex.Message);
-                return Results.Redirect(BuildFailureUri(
-                    options.Value, AuthStackErrorCodes.TokenInvalid, provider: null));
+                return Results.Redirect(FrontendCallback.Failure(options.Value, AuthStackErrorCodes.TokenInvalid));
             }
 
             // Every failure below redirects rather than answering a body, because this endpoint is
             // reached by a top-level browser navigation and a body renders as raw text on the API
             // origin. An extension's sign-in fails to the extension's own redirect URI, where it is
             // waiting for the result, rather than to the app's frontend.
-            IResult Fail(string code, string? providerName = null) =>
+            IResult Fail(string failureCode, string? providerName = null) =>
                 Results.Redirect(payload.Extension is { } extension
-                    ? BuildExtensionFailureUri(extension, code, providerName)
-                    : BuildFailureUri(options.Value, code, providerName));
+                    ? BuildExtensionFailureUri(extension, failureCode, providerName)
+                    : FrontendCallback.Failure(options.Value, failureCode, providerName));
 
             // Enforce single-use before any external calls: a valid JWT signature is not enough —
             // the same signed token could be replayed within its 5-min window if not consumed here.
@@ -150,6 +164,23 @@ public static class AuthEndpoints
             var loginEntry = await authStates.GetAsync(payload.Nonce);
             var codeVerifier = loginEntry?.CodeVerifier;
             await authStates.DeleteAsync(payload.Nonce);
+
+            // The provider sends error in place of code when the sign-in didn't happen there
+            // (RFC 6749 §4.1.2.1). access_denied is the person cancelling, or the provider refusing;
+            // anything else is the provider's own trouble.
+            if (!string.IsNullOrEmpty(error))
+            {
+                logger.LogInformation(
+                    "Provider {Provider} returned error {ProviderError} to the callback", providerId, error);
+                return Fail(
+                    error == "access_denied" ? AuthStackErrorCodes.ProviderDenied : AuthStackErrorCodes.ProviderError,
+                    providerId);
+            }
+            if (string.IsNullOrEmpty(code))
+            {
+                logger.LogWarning("Provider {Provider} returned to the callback with no code", providerId);
+                return Fail(AuthStackErrorCodes.ProviderError, providerId);
+            }
 
             AuthStackUserInfo userInfo;
             try
@@ -236,9 +267,6 @@ public static class AuthEndpoints
                 return Results.Redirect(QueryHelpers.AddQueryString(extension.RedirectUri, "nonce", extNonce));
             }
 
-            var frontendBase = BuildFrontendBase(options.Value);
-            var useHash = options.Value.UseHashCallback;
-
             // Web flow: one-time nonce exchange — tokens are never placed in the browser URL.
             var nonce = auth.CreateRefreshToken();
             await authStates.CreateAsync(nonce); // no codeVerifier — PKCE was already used above
@@ -267,8 +295,7 @@ public static class AuthEndpoints
                 await authStates.PendAsync(nonce, providerId, userInfo);
             }
 
-            var callbackPath = useHash ? "/#/auth/callback?nonce=" : "/auth/callback?nonce=";
-            return Results.Redirect($"{frontendBase}{callbackPath}{Uri.EscapeDataString(nonce)}");
+            return Results.Redirect(FrontendCallback.Success(options.Value, nonce));
         });
 
         // POST /refresh
@@ -297,7 +324,7 @@ public static class AuthEndpoints
                 (object?)opts.SessionAbsoluteMinutes);
 
             if (string.IsNullOrEmpty(incomingSessionId))
-                return Results.Unauthorized();
+                return RefreshRefused(AuthStackErrorCodes.SignInRequired);
 
             var AuthStackSession = await sessions.GetAsync(incomingSessionId);
             logger.LogDebug(
@@ -309,7 +336,7 @@ public static class AuthEndpoints
                 AuthStackSession?.ExpiresAt ?? "<null>",
                 AuthStackSession?.LoginAt ?? "<null>");
             if (AuthStackSession is null)
-                return Results.Unauthorized();
+                return RefreshRefused(AuthStackErrorCodes.SignInRequired);
 
             // A rotated tombstone here means the old cookie was replayed after rotation. Within the
             // grace window this is most likely a crossed request (two tabs, or an app tab and a library
@@ -325,14 +352,14 @@ public static class AuthEndpoints
             {
                 logger.LogInformation("[refresh] 401 reason=session_idle_expired UserId={UserId} ExpiresAt={ExpiresAt} Now={Now}", AuthStackSession.UserId, AuthStackSession.ExpiresAt, DateTimeOffset.UtcNow);
                 await sessions.DeleteAsync(incomingSessionId);
-                return Results.Unauthorized();
+                return RefreshRefused(AuthStackErrorCodes.SignInRequired);
             }
 
             var user = await users.GetAsync(AuthStackSession.UserId);
             if (user is null)
             {
                 logger.LogWarning("[refresh] 401 reason=user_not_found UserId={UserId}", AuthStackSession.UserId);
-                return Results.Unauthorized();
+                return RefreshRefused(AuthStackErrorCodes.SignInRequired);
             }
 
             if (user.LockedAt is not null)
@@ -340,7 +367,7 @@ public static class AuthEndpoints
                 logger.LogInformation("[refresh] 401 reason=user_locked UserId={UserId}", user.UserId);
                 await sessions.DeleteAllForUserAsync(user.UserId);
                 DeleteRefreshCookie(context, opts, prefix);
-                return Results.Unauthorized();
+                return RefreshRefused(AuthStackErrorCodes.UserLocked);
             }
 
             // A passkey session lives only as long as its passkey. Removing the passkey deletes the
@@ -353,7 +380,7 @@ public static class AuthEndpoints
                 logger.LogInformation("[refresh] 401 reason=passkey_removed UserId={UserId}", user.UserId);
                 await sessions.DeleteAllForCredentialAsync(user.UserId, credentialId);
                 DeleteRefreshCookie(context, opts, prefix);
-                return Results.Unauthorized();
+                return RefreshRefused(AuthStackErrorCodes.SessionRevoked);
             }
 
             // Enforce absolute session cap: if the original sign-in time plus the absolute limit has
@@ -365,7 +392,7 @@ public static class AuthEndpoints
                 logger.LogInformation("[refresh] 401 reason=absolute_cap_exceeded UserId={UserId} LoginAt={LoginAt} CapMinutes={Cap}", AuthStackSession.UserId, AuthStackSession.LoginAt, opts.SessionAbsoluteMinutes);
                 await sessions.DeleteAsync(incomingSessionId);
                 DeleteRefreshCookie(context, opts, prefix);
-                return Results.Unauthorized();
+                return RefreshRefused(AuthStackErrorCodes.SignInRequired);
             }
 
             // Generate the successor id before the CAS write so the tombstone can record it in the same
@@ -381,7 +408,7 @@ public static class AuthEndpoints
                 var raced = await sessions.GetAsync(incomingSessionId);
                 if (raced is { IsRotated: true })
                     return await ForwardOrRevokeAsync(sessions, users, auth, opts, context, logger, raced, prefix);
-                return Results.Unauthorized();
+                return RefreshRefused(AuthStackErrorCodes.SignInRequired);
             }
 
             // Carry LoginAt forward so the absolute cap anchors to the original sign-in, not the rotation,
@@ -395,9 +422,9 @@ public static class AuthEndpoints
             if (opts.UseAccessTokenCookie)
             {
                 AppendAccessTokenCookie(context, opts, refreshedAccessToken);
-                return Results.Ok(new { accessTokenInCookie = true });
+                return ContractResults.Ok(new { accessTokenInCookie = true });
             }
-            return Results.Ok(new { accessToken = refreshedAccessToken });
+            return ContractResults.Ok(new { accessToken = refreshedAccessToken });
         });
 
         // POST /logout
@@ -471,30 +498,27 @@ public static class AuthEndpoints
                 IOptions<AuthStackOptions> options,
                 HttpContext context) =>
             {
+                // Bodies, not redirects, unlike /oauth/login: until the redirect URI is checked there
+                // is nowhere safe to send the browser, and the extension reads launchWebAuthFlow's
+                // failure either way.
                 if (string.IsNullOrEmpty(state) || !ExtensionExchange.IsChallenge(state))
-                    return Results.BadRequest(new
-                    {
-                        error = AuthStackErrorCodes.ValidationError,
-                        message = "state must be the S256 challenge of a PKCE code verifier: 43 base64url characters."
-                    });
+                    return ContractResults.Error(
+                        StatusCodes.Status400BadRequest, AuthStackErrorCodes.ValidationError,
+                        "state must be the S256 challenge of a PKCE code verifier: 43 base64url characters.");
 
                 // Exact match only. A URI that isn't listed is refused, never redirected to: it is
                 // whatever the link's author wrote.
                 if (string.IsNullOrEmpty(redirectUri)
                     || !options.Value.ExtensionRedirectUris.Contains(redirectUri, StringComparer.Ordinal))
-                    return Results.BadRequest(new
-                    {
-                        error = AuthStackErrorCodes.ValidationError,
-                        message = "redirect_uri must be one of the configured ExtensionRedirectUris, exactly."
-                    });
+                    return ContractResults.Error(
+                        StatusCodes.Status400BadRequest, AuthStackErrorCodes.ValidationError,
+                        "redirect_uri must be one of the configured ExtensionRedirectUris, exactly.");
 
                 var oauthProvider = string.IsNullOrEmpty(provider) ? null : GetProvider(providers, provider);
                 if (oauthProvider is null)
-                    return Results.BadRequest(new
-                    {
-                        error = AuthStackErrorCodes.ProviderUnknown,
-                        message = $"Unknown provider '{provider}'."
-                    });
+                    return ContractResults.Error(
+                        StatusCodes.Status400BadRequest, AuthStackErrorCodes.ProviderUnknown,
+                        $"Unknown provider '{provider}'.");
 
                 return await RedirectToProviderAsync(
                     oauthProvider, oauthProvider.Name, new ExtensionRequest(state, redirectUri),
@@ -506,7 +530,7 @@ public static class AuthEndpoints
         // Always registered: the web flow redeems its nonce here, and an extension redeems its own
         // with the PKCE verifier it started the sign-in with.
         group.MapGet("exchange", async (
-            string state,
+            string? state,
             string? verifier,
             IAuthStackStateStore authStates,
             IAuthStackUserStore users,
@@ -514,6 +538,10 @@ public static class AuthEndpoints
             IOptions<AuthStackOptions> options,
             HttpContext context) =>
         {
+            if (string.IsNullOrEmpty(state))
+                return ContractResults.Error(
+                    StatusCodes.Status400BadRequest, AuthStackErrorCodes.ValidationError, "state is required.");
+
             // An extension's sign-in is stored under a key derived from its nonce and its challenge
             // (ExtensionExchange). Without the verifier, or with a wrong one, the key doesn't exist:
             // the caller gets what an unknown state gets, and the sign-in stays for the extension.
@@ -530,9 +558,9 @@ public static class AuthEndpoints
             if (authState.Email is not null && authState.UserId is null)
             {
                 if (authState.IsEmailRevealed)
-                    return Results.Ok(new { status = "registration_required" });
+                    return ContractResults.Ok(new { status = "registration_required" });
                 await authStates.MarkEmailRevealedAsync(key);
-                return Results.Ok(new { status = "registration_required", email = authState.Email, name = authState.Name });
+                return ContractResults.Ok(new { status = "registration_required", email = authState.Email, name = authState.Name });
             }
 
             // Not a completed sign-in: a provider redirect still in flight, whose entry holds only
@@ -543,7 +571,7 @@ public static class AuthEndpoints
             // Completed — issue tokens
             var user = await users.GetAsync(authState.UserId);
             if (user is null)
-                return Results.Problem(statusCode: 500, title: "User not found after OAuth.");
+                return ContractResults.ServerError("The signed-in user could not be found.");
 
             var accessToken = auth.IssueAccessToken(user);
             var sessionId = authState.SessionId;
@@ -556,9 +584,9 @@ public static class AuthEndpoints
             if (options.Value.UseAccessTokenCookie)
             {
                 AppendAccessTokenCookie(context, options.Value, accessToken);
-                return Results.Ok(new { status = "ok", accessTokenInCookie = true, redirectUrl = authState.RedirectUrl });
+                return ContractResults.Ok(new { status = "ok", accessTokenInCookie = true, redirectUrl = authState.RedirectUrl });
             }
-            return Results.Ok(new { status = "ok", accessToken, redirectUrl = authState.RedirectUrl });
+            return ContractResults.Ok(new { status = "ok", accessToken, redirectUrl = authState.RedirectUrl });
         });
 
         // POST /register — confirm opt-in registration after a new user verifies via OAuth
@@ -575,23 +603,26 @@ public static class AuthEndpoints
             ILogger<AuthService> logger) =>
         {
             if (string.IsNullOrWhiteSpace(body.State))
-                return Results.BadRequest(new { error = "token_invalid", message = "state is required." });
+                return ContractResults.Error(
+                    StatusCodes.Status400BadRequest, AuthStackErrorCodes.TokenInvalid, "state is required.");
 
             if (string.IsNullOrWhiteSpace(body.Name))
-                return Results.BadRequest(new { error = "validation_error", message = "name is required." });
+                return ContractResults.Error(
+                    StatusCodes.Status400BadRequest, AuthStackErrorCodes.ValidationError, "name is required.");
 
             var authState = await authStates.GetAsync(body.State);
             if (authState is null || authState.Email is null || authState.Provider is null)
-                return Results.BadRequest(new { error = "token_invalid", message = "Registration state not found or expired." });
+                return ContractResults.Error(
+                    StatusCodes.Status400BadRequest, AuthStackErrorCodes.TokenInvalid,
+                    "Registration state not found or expired.");
 
             // Race condition: concurrent submission — treat as sign-in if already registered
             var existing = await users.GetByEmailAsync(authState.Email);
             if (existing is not null)
             {
                 if (existing.LockedAt is not null)
-                    return Results.Json(
-                        new { error = AuthStackErrorCodes.UserLocked, message = "This account has been locked." },
-                        statusCode: StatusCodes.Status403Forbidden);
+                    return ContractResults.Error(
+                        StatusCodes.Status403Forbidden, AuthStackErrorCodes.UserLocked, "This account has been locked.");
 
                 existing.LastLoginAt = DateTimeOffset.UtcNow.ToString("O");
                 if (authState.Subject is not null)
@@ -610,9 +641,9 @@ public static class AuthEndpoints
                 if (options.Value.UseAccessTokenCookie)
                 {
                     AppendAccessTokenCookie(context, options.Value, existingAt);
-                    return Results.Ok(new { accessTokenInCookie = true, redirectUrl = existingHookResult.RedirectUrl });
+                    return ContractResults.Ok(new { accessTokenInCookie = true, redirectUrl = existingHookResult.RedirectUrl });
                 }
-                return Results.Ok(new { accessToken = existingAt, redirectUrl = existingHookResult.RedirectUrl });
+                return ContractResults.Ok(new { accessToken = existingAt, redirectUrl = existingHookResult.RedirectUrl });
             }
 
             var newUser = new AuthStackUser
@@ -632,7 +663,9 @@ public static class AuthEndpoints
             try { await users.CreateAsync(newUser); }
             catch (InvalidOperationException)
             {
-                return Results.Conflict(new { error = "registration_conflict", message = "An account with this email already exists." });
+                return ContractResults.Error(
+                    StatusCodes.Status409Conflict, AuthStackErrorCodes.RegistrationConflict,
+                    "An account with this email already exists.");
             }
 
             var newHookResult = await hooks.OnSignedInAsync(newUser, authState.Provider!, isNew: true);
@@ -647,9 +680,9 @@ public static class AuthEndpoints
             if (options.Value.UseAccessTokenCookie)
             {
                 AppendAccessTokenCookie(context, options.Value, newAt);
-                return Results.Ok(new { accessTokenInCookie = true, redirectUrl = newHookResult.RedirectUrl });
+                return ContractResults.Ok(new { accessTokenInCookie = true, redirectUrl = newHookResult.RedirectUrl });
             }
-            return Results.Ok(new { accessToken = newAt, redirectUrl = newHookResult.RedirectUrl });
+            return ContractResults.Ok(new { accessToken = newAt, redirectUrl = newHookResult.RedirectUrl });
         });
 
         return app;
@@ -703,60 +736,37 @@ public static class AuthEndpoints
     /// expired, not a completed sign-in, or an extension's without its verifier. One answer for all,
     /// so a caller learns nothing about which.</summary>
     private static IResult StateNotFound() =>
-        Results.NotFound(new { error = AuthStackErrorCodes.TokenInvalid, message = "State token not found or expired." });
+        ContractResults.Error(
+            StatusCodes.Status404NotFound, AuthStackErrorCodes.TokenInvalid, "State token not found or expired.");
+
+    /// <summary>The answer to a /refresh with no session to refresh, so the person signs in again.
+    /// The code says why: <c>sign_in_required</c> for no session or an expired one,
+    /// <c>session_revoked</c> for one that was ended, <c>user_locked</c> for a locked account.</summary>
+    private static IResult RefreshRefused(string code) =>
+        ContractResults.Error(StatusCodes.Status401Unauthorized, code, code switch
+        {
+            AuthStackErrorCodes.SessionRevoked => "The session was ended. Sign in again.",
+            AuthStackErrorCodes.UserLocked => "This account has been locked.",
+            _ => "There is no session. Sign in again.",
+        });
 
     // Outbound URLs come from configuration only, never the request's Host header, which whoever
     // sends the request controls. Startup refuses a setup that leaves either base empty where it is
-    // needed (AuthStackOptionsValidator, BackendUrlValidator).
+    // needed (AuthStackOptionsValidator, BackendUrlValidator). FrontendCallback builds the
+    // frontend's.
 
     // Must match the actual route: /{prefix}/oauth/callback (the oauth sub-group sits between prefix and callback)
     private static string BuildCallbackUri(AuthStackOptions options, string prefix) =>
         $"{options.BackendUrl}/{prefix.Trim('/')}/oauth/callback";
 
-    private static string BuildFrontendBase(AuthStackOptions options) =>
-        string.IsNullOrEmpty(options.FrontendUrl) ? options.BackendUrl : options.FrontendUrl;
-
-    /// <summary>Builds the frontend URL that reports a failed sign-in, on the same callback route
-    /// the successful path redirects to.</summary>
-    /// <remarks>
-    /// <para>
-    /// Only an error code and, where it is useful, a provider id travel in the URL — never an
-    /// exception message. Free text in a query string that a page then renders is a way for anyone
-    /// to put their own words on the application's own domain, and a sign-in failure screen is
-    /// exactly where someone would want to. The wording for each code lives in authstack-ui.
-    /// </para>
-    /// <para>
-    /// The redirect target comes from configuration rather than the request, so this cannot be
-    /// turned into an open redirector.
-    /// </para>
-    /// </remarks>
-    /// <param name="provider">The provider to name, or null when there is none to name or the id
-    /// came from the request rather than from a resolved provider.</param>
-    private static string BuildFailureUri(AuthStackOptions options, string code, string? provider)
-    {
-        var callbackPath = options.UseHashCallback ? "/#/auth/callback" : "/auth/callback";
-        return $"{BuildFrontendBase(options)}{callbackPath}{QueryString.Create(FailurePairs(code, provider))}";
-    }
-
     /// <summary>Builds the URL that reports a failed extension sign-in: the extension's own redirect
-    /// URI, carrying the same <c>error</c> and <c>provider</c> as <see cref="BuildFailureUri"/>.</summary>
+    /// URI, carrying the same <c>error</c> and <c>provider</c> as the frontend's failure URL.</summary>
     /// <remarks>
     /// The redirect URI came from the signed state token, and ext-connect took it only from
     /// <see cref="AuthStackOptions.ExtensionRedirectUris"/>, so this is no open redirect either.
     /// </remarks>
     private static string BuildExtensionFailureUri(ExtensionRequest extension, string code, string? provider) =>
-        QueryHelpers.AddQueryString(extension.RedirectUri, FailurePairs(code, provider));
-
-    private static List<KeyValuePair<string, string?>> FailurePairs(string code, string? provider)
-    {
-        var pairs = new List<KeyValuePair<string, string?>>
-        {
-            KeyValuePair.Create<string, string?>("error", code)
-        };
-        if (provider is not null)
-            pairs.Add(KeyValuePair.Create<string, string?>("provider", provider));
-        return pairs;
-    }
+        QueryHelpers.AddQueryString(extension.RedirectUri, FrontendCallback.FailureQuery(code, provider));
 
     private const int MaxRotationHops = 5;
 
@@ -779,14 +789,14 @@ public static class AuthEndpoints
             logger.LogWarning("[refresh] 401 reason=session_rotated_replayed UserId={UserId} — cascade-revoking all sessions", tombstone.UserId);
             await sessions.DeleteAllForUserAsync(tombstone.UserId);
             DeleteRefreshCookie(context, opts, prefix);
-            return Results.Unauthorized();
+            return RefreshRefused(AuthStackErrorCodes.SessionRevoked);
         }
 
         var user = await users.GetAsync(successor.UserId);
         if (user is null)
         {
             logger.LogWarning("[refresh] 401 reason=user_not_found UserId={UserId}", successor.UserId);
-            return Results.Unauthorized();
+            return RefreshRefused(AuthStackErrorCodes.SignInRequired);
         }
 
         AppendRefreshCookie(context, opts, successor.SessionId, prefix);
@@ -796,9 +806,9 @@ public static class AuthEndpoints
         if (opts.UseAccessTokenCookie)
         {
             AppendAccessTokenCookie(context, opts, accessToken);
-            return Results.Ok(new { accessTokenInCookie = true });
+            return ContractResults.Ok(new { accessTokenInCookie = true });
         }
-        return Results.Ok(new { accessToken });
+        return ContractResults.Ok(new { accessToken });
     }
 
     /// <summary>Follows a rotation tombstone's SuccessorSessionId chain to the live session it leads to.

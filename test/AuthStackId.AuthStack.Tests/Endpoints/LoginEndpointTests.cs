@@ -31,41 +31,43 @@ public class LoginEndpointTests
         Assert.Equal("https://api.example.com/authstack/oauth/callback", query["redirect_uri"]);
     }
 
-    [Fact]
-    public async Task Login_UnknownProvider_ReturnsBadRequest()
+    // /oauth/login is reached by a navigation, so a request it can't serve is sent to the frontend
+    // with ?error= rather than answered with a body that would render as raw text on the API origin.
+
+    [Theory]
+    [InlineData("/authstack/oauth/login?provider=unknown")]
+    [InlineData("/authstack/oauth/login?provider=UNKNOWN")]
+    public async Task Login_with_an_unknown_provider_redirects_to_the_frontend_with_provider_unknown(string url)
     {
         await using var web = await TestWebApp.CreateAsync();
-        var response = await web.Client.GetAsync("/authstack/oauth/login?provider=unknown");
+        var response = await web.Client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead);
 
-        Assert.Equal(System.Net.HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal(System.Net.HttpStatusCode.Redirect, response.StatusCode);
+        // The id came from the request, so it isn't repeated back.
+        Assert.Equal("http://localhost:5173/auth/callback?error=provider_unknown", response.Headers.Location!.ToString());
     }
 
     [Fact]
-    public async Task Login_NoProviders_ReturnsBadRequest()
+    public async Task Login_with_no_providers_configured_redirects_with_provider_unknown()
     {
         await using var web = await TestWebApp.CreateAsync(includeTestProvider: false);
-        var response = await web.Client.GetAsync("/authstack/oauth/login?provider=google");
+        var response = await web.Client.GetAsync("/authstack/oauth/login?provider=google",
+            HttpCompletionOption.ResponseHeadersRead);
 
-        Assert.Equal(System.Net.HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal(System.Net.HttpStatusCode.Redirect, response.StatusCode);
+        Assert.Equal("http://localhost:5173/auth/callback?error=provider_unknown", response.Headers.Location!.ToString());
     }
 
-    [Fact]
-    public async Task Login_MissingProvider_ReturnsBadRequest()
+    [Theory]
+    [InlineData("/authstack/oauth/login")]
+    [InlineData("/authstack/oauth/login?provider=")]
+    public async Task Login_without_a_provider_redirects_with_validation_error(string url)
     {
         await using var web = await TestWebApp.CreateAsync();
-        var response = await web.Client.GetAsync("/authstack/oauth/login");
+        var response = await web.Client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead);
 
-        // ASP.NET model binding fails when required parameter is missing
-        Assert.Equal(System.Net.HttpStatusCode.BadRequest, response.StatusCode);
-    }
-
-    [Fact]
-    public async Task Login_EmptyProvider_ReturnsBadRequest()
-    {
-        await using var web = await TestWebApp.CreateAsync();
-        var response = await web.Client.GetAsync("/authstack/oauth/login?provider=");
-
-        Assert.Equal(System.Net.HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal(System.Net.HttpStatusCode.Redirect, response.StatusCode);
+        Assert.Equal("http://localhost:5173/auth/callback?error=validation_error", response.Headers.Location!.ToString());
     }
 
     [Fact]

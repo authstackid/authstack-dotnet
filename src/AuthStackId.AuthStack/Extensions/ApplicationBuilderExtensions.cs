@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using AuthStackId.AuthStack.Endpoints;
 using AuthStackId.AuthStack.Storage;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
@@ -48,8 +49,9 @@ public static class ApplicationBuilderExtensions
 
             if (locked)
             {
-                context.Response.StatusCode = StatusCodes.Status401Unauthorized;
-                await context.Response.WriteAsJsonAsync(new { error = "user_locked" });
+                await ContractResults.Error(
+                        StatusCodes.Status401Unauthorized, AuthStackErrorCodes.UserLocked, "This account has been locked.")
+                    .ExecuteAsync(context);
                 return;
             }
 
