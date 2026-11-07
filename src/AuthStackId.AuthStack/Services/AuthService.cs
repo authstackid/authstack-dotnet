@@ -17,8 +17,12 @@ public class AuthService(IOptions<AuthStackOptions> options) : IAuthService
     // principal built from a validated token wouldn't carry the same claim names IssueAccessToken
     // put in — including for AdminOptions.AllowAccess predicates reading ctx.User.
     private readonly JwtSecurityTokenHandler _handler = new() { MapInboundClaims = false };
-    private readonly SymmetricSecurityKey _key =
-        new(Encoding.UTF8.GetBytes(options.Value.JwtSecret));
+    private readonly SymmetricSecurityKey _accessKey = AccessTokenValidation.SigningKey(options.Value);
+    // State tokens are signed with a key of their own, derived from JwtSecret. Anyone can get one
+    // from /oauth/login without signing in, so one signed with JwtSecret itself would pass any
+    // check made with JwtSecret, an app's own JWT bearer setup included, as a signed-in user.
+    private readonly SymmetricSecurityKey _stateKey = new(HMACSHA256.HashData(
+        Encoding.UTF8.GetBytes(options.Value.JwtSecret), "authstack-state-token"u8));
 
     public (string Jwt, string Nonce) CreateStateToken(string provider, ExtensionRequest? extension = null, string? csrfHash = null, string? oidcNonce = null)
     {
@@ -48,7 +52,7 @@ public class AuthService(IOptions<AuthStackOptions> options) : IAuthService
             Claims = claims,
             Expires = DateTime.UtcNow.AddMinutes(5),
             Issuer = _options.JwtIssuer,
-            SigningCredentials = new SigningCredentials(_key, SecurityAlgorithms.HmacSha256)
+            SigningCredentials = new SigningCredentials(_stateKey, SecurityAlgorithms.HmacSha256)
         };
         return (_handler.CreateEncodedJwt(descriptor), nonce);
     }
@@ -61,7 +65,7 @@ public class AuthService(IOptions<AuthStackOptions> options) : IAuthService
             ValidIssuer = _options.JwtIssuer,
             ValidateAudience = false,
             ValidateLifetime = true,
-            IssuerSigningKey = _key,
+            IssuerSigningKey = _stateKey,
             // Zero skew: any tolerance would extend the effective replay window beyond the 5-min JWT lifetime.
             ClockSkew = TimeSpan.Zero
         };
@@ -97,33 +101,25 @@ public class AuthService(IOptions<AuthStackOptions> options) : IAuthService
         {
             Subject = new ClaimsIdentity(
             [
-                new Claim("sub", user.UserId),
+                new Claim(AccessTokenValidation.UserIdClaim, user.UserId),
                 new Claim("email", user.Email),
                 new Claim("name", user.Name)
             ]),
+            TokenType = AccessTokenValidation.TokenType,
             Expires = DateTime.UtcNow.AddMinutes(_options.AccessTokenMinutes),
             Issuer = _options.JwtIssuer,
             Audience = string.IsNullOrEmpty(_options.JwtAudience) ? null : _options.JwtAudience,
-            SigningCredentials = new SigningCredentials(_key, SecurityAlgorithms.HmacSha256)
+            SigningCredentials = new SigningCredentials(_accessKey, SecurityAlgorithms.HmacSha256)
         };
         return _handler.CreateEncodedJwt(descriptor);
     }
 
     public ClaimsPrincipal? ValidateAccessToken(string token)
     {
-        var validationParams = new TokenValidationParameters
-        {
-            ValidateIssuer = true,
-            ValidIssuer = _options.JwtIssuer,
-            ValidateAudience = !string.IsNullOrEmpty(_options.JwtAudience),
-            ValidAudience = _options.JwtAudience,
-            ValidateLifetime = true,
-            IssuerSigningKey = _key,
-        };
-
         try
         {
-            return _handler.ValidateToken(token, validationParams, out _);
+            var principal = _handler.ValidateToken(token, AccessTokenValidation.Parameters(_options), out _);
+            return AccessTokenValidation.NamesUser(principal) ? principal : null;
         }
         // SecurityTokenException covers expiry, signature and issuer/audience mismatches;
         // ArgumentException covers a string that isn't even a well-formed JWT (e.g. a garbage

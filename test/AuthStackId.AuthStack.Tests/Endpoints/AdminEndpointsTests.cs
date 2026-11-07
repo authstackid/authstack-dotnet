@@ -22,6 +22,20 @@ public class AdminEndpointsTests
         Assert.Equal("http://localhost:5173", body.GetProperty("signInUrl").GetString());
     }
 
+    [Theory]
+    [InlineData("/authstack/admin/api/users")]
+    [InlineData("/authstack/admin/api/config")]
+    public async Task Admin_api_refuses_the_state_token_anyone_gets_from_login(string path)
+    {
+        // An access check that looks at no claim lets in anyone the API takes as signed in.
+        await using var web = await TestWebApp.CreateAsync(admin: a => a.AllowAccess(_ => ValueTask.FromResult(true)));
+        web.UseBearerToken(await web.GetLoginStateTokenAsync());
+
+        var response = await web.Client.GetAsync(path);
+
+        Assert.Equal(System.Net.HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
     [Fact]
     public async Task AdminApi_TokenButAccessCheckFalse_ReturnsForbidden()
     {
