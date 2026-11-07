@@ -10,6 +10,8 @@ using AuthStackId.AuthStack.Models;
 using AuthStackId.AuthStack.Providers;
 using AuthStackId.AuthStack.Services;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -23,6 +25,7 @@ public class TestWebApp : IAsyncDisposable
     private readonly WebApplication _app;
     private readonly CookieHandler _cookieHandler;
     private readonly string _prefix;
+    private readonly OpenApiSpec? _spec;
 
     public HttpClient Client { get; }
 
@@ -37,13 +40,14 @@ public class TestWebApp : IAsyncDisposable
     public TestEmailSender? EmailSender { get; }
 
     private TestWebApp(
-        WebApplication app, HttpClient client, CookieHandler cookieHandler, string prefix,
+        WebApplication app, HttpClient client, CookieHandler cookieHandler, string prefix, OpenApiSpec? spec,
         TestAuthHooks hooks, TestOAuthProvider provider, TestEmailSender? emailSender)
     {
         _app = app;
         Client = client;
         _cookieHandler = cookieHandler;
         _prefix = prefix;
+        _spec = spec;
         Hooks = hooks;
         Provider = provider;
         EmailSender = emailSender;
@@ -138,20 +142,35 @@ public class TestWebApp : IAsyncDisposable
         services?.Invoke(builder.Services);
 
         var app = builder.Build();
+        // Says which route answered, for SpecCheckingHandler. First, so that it runs right after
+        // routing has picked the endpoint, and before anything else can answer.
+        app.Use((context, next) =>
+        {
+            if (context.GetEndpoint() is RouteEndpoint endpoint)
+                context.Response.Headers[SpecCheckingHandler.RouteHeader] = endpoint.RoutePattern.RawText;
+            return next(context);
+        });
         configureApp?.Invoke(app);
         app.MapOAuthRoutes(prefix);
         await app.StartAsync();
 
-        var cookieHandler = new CookieHandler(app.GetTestServer().CreateHandler());
+        var spec = OpenApiSpec.Current;
+        var cookieHandler = new CookieHandler(CheckedHandler(app.GetTestServer().CreateHandler(), spec, prefix));
         var client = new HttpClient(cookieHandler) { BaseAddress = new Uri("http://localhost") };
-        return new TestWebApp(app, client, cookieHandler, prefix, hooks, provider, emailSender);
+        return new TestWebApp(app, client, cookieHandler, prefix, spec, hooks, provider, emailSender);
     }
+
+    /// <summary>Every response a test gets is checked against the endpoint contract, when it is on
+    /// this machine; see <see cref="OpenApiSpec.Current"/>.</summary>
+    private static HttpMessageHandler CheckedHandler(HttpMessageHandler server, OpenApiSpec? spec, string prefix) =>
+        spec is null ? server : new SpecCheckingHandler(server, spec, prefix);
 
     public IServiceScope GetServiceScope() => _app.Services.CreateScope();
 
     /// <summary>A client of the same server with no cookie jar: someone else's machine, holding
     /// none of the cookies the browser behind <see cref="Client"/> collected.</summary>
-    public HttpClient CreateBareClient() => _app.GetTestServer().CreateClient();
+    public HttpClient CreateBareClient() =>
+        new(CheckedHandler(_app.GetTestServer().CreateHandler(), _spec, _prefix)) { BaseAddress = new Uri("http://localhost") };
 
     /// <summary>Returns the current refresh token value stored in the cookie jar.</summary>
     public string? GetRefreshToken() => _cookieHandler.GetCookieValue("auth_rt");

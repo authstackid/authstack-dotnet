@@ -1,0 +1,111 @@
+using System.Text.Json;
+using Xunit.Sdk;
+
+namespace AuthStackId.AuthStack.Tests.TestSupport;
+
+/// <summary>Checks every response an AuthStack route gives a test against the endpoint contract, so
+/// each endpoint test checks the contract too: the status code is one the operation lists, the
+/// body matches its schema, and a redirect's <c>?error=</c> is a code the contract has. A response
+/// that doesn't fails the test, naming what differs.</summary>
+/// <remarks>
+/// <para>
+/// The server says which route answered in <see cref="RouteHeader"/> (TestWebApp adds the
+/// middleware), so the check reads the route template rather than guessing it from the URL, and
+/// leaves alone a request no route matched.
+/// </para>
+/// <para>
+/// The admin area is the .NET package's own and not in the contract, so its routes are not checked.
+/// Nor is the <c>X-AuthStack</c> header the contract requires on every response, which AuthStack
+/// doesn't send yet.
+/// </para>
+/// </remarks>
+internal sealed class SpecCheckingHandler(HttpMessageHandler inner, OpenApiSpec spec, string prefix)
+    : DelegatingHandler(inner)
+{
+    /// <summary>The response header that carries the route template that answered.</summary>
+    public const string RouteHeader = "X-Test-Route";
+
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+    {
+        var response = await base.SendAsync(request, ct);
+        if (!response.Headers.TryGetValues(RouteHeader, out var routes))
+            return response;
+        response.Headers.Remove(RouteHeader);
+
+        var path = ContractPath(routes.Single());
+        if (path is null)
+            return response;
+
+        var problems = await CheckAsync(request.Method.Method, path, response);
+        if (problems.Count > 0)
+            throw new XunitException(
+                $"{request.Method} {request.RequestUri?.PathAndQuery} answered {(int)response.StatusCode}, " +
+                $"which doesn't match the endpoint contract for {request.Method} {path}:\n  " +
+                string.Join("\n  ", problems));
+        return response;
+    }
+
+    /// <summary>The route as the contract writes it, <c>/oauth/callback</c> for
+    /// <c>authstack/oauth/callback</c>, or null for a route the contract leaves out.</summary>
+    private string? ContractPath(string route)
+    {
+        var trimmed = route.Trim('/');
+        var root = prefix.Trim('/');
+        if (!trimmed.StartsWith(root + "/", StringComparison.Ordinal))
+            return null;
+
+        var path = trimmed[root.Length..];
+        return path == "/admin" || path.StartsWith("/admin/", StringComparison.Ordinal) ? null : path;
+    }
+
+    private async Task<List<string>> CheckAsync(string method, string path, HttpResponseMessage response)
+    {
+        var operation = spec.Find(method, path);
+        if (operation is null)
+            return [$"the contract has no {method} {path}, but the backend serves it"];
+        if (operation.Planned)
+            return [$"the contract marks {method} {path} as planned, but the backend serves it"];
+
+        var status = ((int)response.StatusCode).ToString();
+        if (!operation.Responses.TryGetValue(status, out var listed)
+            && !operation.Responses.TryGetValue("default", out listed))
+            return [$"the contract lists {string.Join(", ", operation.Responses.Keys)} for it, not {status}"];
+
+        var problems = new List<string>();
+        if (listed.SchemaPointer is not null)
+            problems.AddRange(await CheckBodyAsync(response, listed.SchemaPointer));
+        if (response.Headers.Location is { } location)
+            problems.AddRange(CheckRedirect(location));
+        return problems;
+    }
+
+    private async Task<IReadOnlyList<string>> CheckBodyAsync(HttpResponseMessage response, string schemaPointer)
+    {
+        var text = await response.Content.ReadAsStringAsync();
+        if (string.IsNullOrEmpty(text))
+            return [$"the body is empty, and the contract gives it the schema at {schemaPointer}"];
+        if (response.Content.Headers.ContentType?.MediaType is not "application/json")
+            return [$"the body is {response.Content.Headers.ContentType?.MediaType ?? "untyped"}, not application/json"];
+
+        JsonElement body;
+        try { body = JsonSerializer.Deserialize<JsonElement>(text); }
+        catch (JsonException ex) { return [$"the body isn't JSON: {ex.Message}"]; }
+
+        return spec.Validate(body, schemaPointer)
+            .Select(p => $"the body {p} (schema {schemaPointer}): {text}")
+            .ToList();
+    }
+
+    /// <summary>The <c>?error=</c> of a failure redirect is one of the contract's codes, whether it
+    /// goes to the frontend or to an extension's redirect URI.</summary>
+    private IEnumerable<string> CheckRedirect(Uri location)
+    {
+        if (!location.IsAbsoluteUri)
+            yield break;
+        // In hash routing the query sits after the fragment's path.
+        var query = location.Fragment.Contains('?') ? location.Fragment[location.Fragment.IndexOf('?')..] : location.Query;
+        var code = System.Web.HttpUtility.ParseQueryString(query)["error"];
+        if (code is not null && !spec.ErrorCodes.Contains(code))
+            yield return $"it redirects with ?error={code}, which isn't one of the contract's codes";
+    }
+}
