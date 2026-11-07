@@ -22,6 +22,7 @@ public class TestWebApp : IAsyncDisposable
 {
     private readonly WebApplication _app;
     private readonly CookieHandler _cookieHandler;
+    private readonly string _prefix;
 
     public HttpClient Client { get; }
 
@@ -36,12 +37,13 @@ public class TestWebApp : IAsyncDisposable
     public TestEmailSender? EmailSender { get; }
 
     private TestWebApp(
-        WebApplication app, HttpClient client, CookieHandler cookieHandler,
+        WebApplication app, HttpClient client, CookieHandler cookieHandler, string prefix,
         TestAuthHooks hooks, TestOAuthProvider provider, TestEmailSender? emailSender)
     {
         _app = app;
         Client = client;
         _cookieHandler = cookieHandler;
+        _prefix = prefix;
         Hooks = hooks;
         Provider = provider;
         EmailSender = emailSender;
@@ -60,7 +62,8 @@ public class TestWebApp : IAsyncDisposable
         IReadOnlyDictionary<string, string?>? extraConfig = null,
         Action<IServiceCollection>? services = null,
         string prefix = "authstack",
-        CapturingLoggerProvider? logs = null)
+        CapturingLoggerProvider? logs = null,
+        Action<WebApplication>? configureApp = null)
     {
         var hooks = new TestAuthHooks();
         var provider = new TestOAuthProvider();
@@ -135,12 +138,13 @@ public class TestWebApp : IAsyncDisposable
         services?.Invoke(builder.Services);
 
         var app = builder.Build();
+        configureApp?.Invoke(app);
         app.MapOAuthRoutes(prefix);
         await app.StartAsync();
 
         var cookieHandler = new CookieHandler(app.GetTestServer().CreateHandler());
         var client = new HttpClient(cookieHandler) { BaseAddress = new Uri("http://localhost") };
-        return new TestWebApp(app, client, cookieHandler, hooks, provider, emailSender);
+        return new TestWebApp(app, client, cookieHandler, prefix, hooks, provider, emailSender);
     }
 
     public IServiceScope GetServiceScope() => _app.Services.CreateScope();
@@ -186,6 +190,18 @@ public class TestWebApp : IAsyncDisposable
         using var scope = GetServiceScope();
         var auth = scope.ServiceProvider.GetRequiredService<IAuthService>();
         return auth.IssueAccessToken(new AuthStackUser { UserId = userId, Email = email, Name = name });
+    }
+
+    /// <summary>The state token in the redirect of <c>GET /oauth/login</c>: what anyone gets,
+    /// without an account or a cookie.</summary>
+    public async Task<string> GetLoginStateTokenAsync(string provider = "test")
+    {
+        using var client = CreateBareClient();
+        var response = await client.GetAsync($"/{_prefix}/oauth/login?provider={provider}");
+        var location = response.Headers.Location
+            ?? throw new InvalidOperationException($"/oauth/login answered {response.StatusCode} with no redirect.");
+        return System.Web.HttpUtility.ParseQueryString(location.Query)["state"]
+            ?? throw new InvalidOperationException("The redirect of /oauth/login carries no state.");
     }
 
     /// <summary>Sets (or, with null, clears) the bearer token sent with every request from Client.</summary>

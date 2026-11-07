@@ -1,7 +1,11 @@
+using System.IdentityModel.Tokens.Jwt;
+using System.Text;
 using AuthStackId.AuthStack.Configuration;
 using AuthStackId.AuthStack.Models;
 using AuthStackId.AuthStack.Services;
+using AuthStackId.AuthStack.Tests.TestSupport;
 using Microsoft.Extensions.Options;
+using Microsoft.IdentityModel.Tokens;
 
 namespace AuthStackId.AuthStack.Tests.Services;
 
@@ -245,4 +249,71 @@ public class AuthServiceTests
         Assert.True(expirySeconds >= expectedSeconds - 10 && expirySeconds <= expectedSeconds + 10,
             $"Expiry window {expirySeconds}s should be ~900s (15 minutes)");
     }
+
+    [Fact]
+    public void An_access_token_validates_with_its_user()
+    {
+        var principal = _sut.ValidateAccessToken(_sut.IssueAccessToken(TestUser()));
+
+        Assert.Equal("user-1", principal?.FindFirst("sub")?.Value);
+    }
+
+    [Fact]
+    public void An_access_token_carries_the_access_token_type()
+    {
+        var jwt = new JwtSecurityTokenHandler().ReadJwtToken(_sut.IssueAccessToken(TestUser()));
+
+        Assert.Equal("at+jwt", jwt.Header.Typ);
+    }
+
+    [Fact]
+    public void A_state_token_is_not_accepted_as_an_access_token()
+    {
+        var (state, _) = _sut.CreateStateToken("google");
+
+        Assert.Null(_sut.ValidateAccessToken(state));
+    }
+
+    [Fact]
+    public void A_state_token_fails_a_check_made_with_the_jwt_secret()
+    {
+        // An app's own JWT bearer setup: the same secret and issuer, and no audience by default.
+        var (state, _) = _sut.CreateStateToken("google");
+        var appParameters = new TokenValidationParameters
+        {
+            ValidIssuer = TestTokens.Issuer,
+            ValidateAudience = false,
+            IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(TestTokens.Secret)),
+        };
+
+        Assert.ThrowsAny<SecurityTokenException>(() =>
+            new JwtSecurityTokenHandler().ValidateToken(state, appParameters, out _));
+    }
+
+    [Fact]
+    public void An_access_token_is_not_accepted_as_a_state_token()
+    {
+        var token = _sut.IssueAccessToken(TestUser());
+
+        Assert.Throws<InvalidOperationException>(() => _sut.ValidateStateToken(token));
+    }
+
+    [Fact]
+    public void A_token_without_the_access_token_type_is_refused()
+    {
+        var token = TestTokens.SignWithSecret(type: null, new() { ["sub"] = "user-1" });
+
+        Assert.Null(_sut.ValidateAccessToken(token));
+    }
+
+    [Fact]
+    public void A_token_that_names_no_user_is_refused()
+    {
+        var token = TestTokens.SignWithSecret("at+jwt", new() { ["email"] = "test@example.com" });
+
+        Assert.Null(_sut.ValidateAccessToken(token));
+    }
+
+    private static AuthStackUser TestUser() =>
+        new() { UserId = "user-1", Email = "test@example.com", Name = "Test User" };
 }

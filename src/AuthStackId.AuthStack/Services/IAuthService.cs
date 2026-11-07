@@ -31,11 +31,12 @@ public interface IAuthService
     string IssueAccessToken(AuthStackUser user);
 
     /// <summary>Validates an access token issued by IssueAccessToken, checking signature, issuer,
-    /// audience (when configured) and lifetime with this AuthStack instance's own key — independent
-    /// of any JWT bearer authentication the app has set up for its own routes. Used to authenticate
-    /// the admin API, which an app that signs in some other way must still be able to reach.</summary>
-    /// <returns>The validated principal, or null if the token is missing, malformed, expired, or
-    /// improperly signed.</returns>
+    /// audience (when configured), lifetime, the access-token type and the user id claim with this
+    /// AuthStack instance's own key — independent of any JWT bearer authentication the app has set
+    /// up for its own routes. Used to authenticate the admin API, which an app that signs in some
+    /// other way must still be able to reach. AddAuthStackJwtBearer checks the same way.</summary>
+    /// <returns>The validated principal, or null if the token is missing, malformed, expired,
+    /// improperly signed, not an access token, or names no user.</returns>
     ClaimsPrincipal? ValidateAccessToken(string token);
 
     /// <summary>Creates a cryptographically random opaque refresh token string.</summary>

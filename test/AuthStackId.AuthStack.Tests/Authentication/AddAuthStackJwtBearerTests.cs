@@ -1,0 +1,116 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Security.Claims;
+using System.Text.Json;
+using AuthStackId.AuthStack.Extensions;
+using AuthStackId.AuthStack.Tests.TestSupport;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace AuthStackId.AuthStack.Tests.Authentication;
+
+/// <summary>AddAuthStackJwtBearer() on an app's own route: the access tokens AuthStack issues get
+/// through, and nothing else signed with the same secret does.</summary>
+public class AddAuthStackJwtBearerTests
+{
+    private const string ProtectedPath = "/api/me";
+
+    private static Task<TestWebApp> CreateAsync(bool accessTokenCookie = false) =>
+        TestWebApp.CreateAsync(
+            extraConfig: accessTokenCookie
+                ? new Dictionary<string, string?> { ["AuthStack:UseAccessTokenCookie"] = "true" }
+                : null,
+            services: services =>
+            {
+                services.AddAuthentication().AddAuthStackJwtBearer();
+                services.AddAuthorization();
+            },
+            configureApp: app =>
+            {
+                app.UseAuthentication();
+                app.UseAuthorization();
+                app.MapGet(ProtectedPath, (ClaimsPrincipal user) => Results.Ok(new
+                {
+                    sub = user.FindFirst("sub")?.Value,
+                    name = user.Identity?.Name,
+                })).RequireAuthorization();
+            });
+
+    private static async Task<HttpResponseMessage> GetWithBearerAsync(TestWebApp web, string token)
+    {
+        using var client = web.CreateBareClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        return await client.GetAsync(ProtectedPath);
+    }
+
+    [Fact]
+    public async Task An_access_token_reaches_the_route_with_the_claims_authstack_gave_it()
+    {
+        await using var web = await CreateAsync();
+
+        var response = await GetWithBearerAsync(web, await web.IssueAdminTokenAsync("user-1", name: "Ann"));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("user-1", body.GetProperty("sub").GetString());
+        Assert.Equal("Ann", body.GetProperty("name").GetString());
+    }
+
+    [Fact]
+    public async Task The_state_token_anyone_gets_from_login_is_refused()
+    {
+        await using var web = await CreateAsync();
+
+        var response = await GetWithBearerAsync(web, await web.GetLoginStateTokenAsync());
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task A_token_without_the_access_token_type_is_refused()
+    {
+        await using var web = await CreateAsync();
+
+        var response = await GetWithBearerAsync(web, TestTokens.SignWithSecret(type: null, new() { ["sub"] = "user-1" }));
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task A_token_that_names_no_user_is_refused()
+    {
+        await using var web = await CreateAsync();
+
+        var response = await GetWithBearerAsync(web, TestTokens.SignWithSecret("at+jwt", new() { ["email"] = "a@example.com" }));
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task With_the_access_token_cookie_the_cookie_is_accepted()
+    {
+        await using var web = await CreateAsync(accessTokenCookie: true);
+        using var client = web.CreateBareClient();
+        var request = new HttpRequestMessage(HttpMethod.Get, ProtectedPath);
+        request.Headers.Add("Cookie", $"auth_at={await web.IssueAdminTokenAsync("user-1")}");
+
+        var response = await client.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Without_the_access_token_cookie_setting_the_cookie_is_ignored()
+    {
+        await using var web = await CreateAsync();
+        using var client = web.CreateBareClient();
+        var request = new HttpRequestMessage(HttpMethod.Get, ProtectedPath);
+        request.Headers.Add("Cookie", $"auth_at={await web.IssueAdminTokenAsync("user-1")}");
+
+        var response = await client.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+}
