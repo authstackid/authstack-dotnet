@@ -46,15 +46,21 @@ internal sealed class SpecCheckingHandler(HttpMessageHandler inner, OpenApiSpec 
     }
 
     /// <summary>The route as the contract writes it, <c>/oauth/callback</c> for
-    /// <c>authstack/oauth/callback</c>, or null for a route the contract leaves out.</summary>
+    /// <c>authstack/oauth/callback</c>, or null for a route the contract leaves out. With an empty
+    /// prefix, AuthStack's routes sit at the root, so every route is taken as one of them.</summary>
     private string? ContractPath(string route)
     {
         var trimmed = route.Trim('/');
         var root = prefix.Trim('/');
-        if (!trimmed.StartsWith(root + "/", StringComparison.Ordinal))
+
+        string path;
+        if (root.Length == 0)
+            path = "/" + trimmed;
+        else if (trimmed.StartsWith(root + "/", StringComparison.Ordinal))
+            path = trimmed[root.Length..];
+        else
             return null;
 
-        var path = trimmed[root.Length..];
         return path == "/admin" || path.StartsWith("/admin/", StringComparison.Ordinal) ? null : path;
     }
 

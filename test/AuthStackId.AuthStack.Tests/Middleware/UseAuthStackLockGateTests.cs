@@ -76,6 +76,7 @@ public class UseAuthStackLockGateTests
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
         var body = await response.Content.ReadFromJsonAsync<JsonElement>();
         Assert.Equal("user_locked", body.GetProperty("error").GetString());
+        Assert.Equal("This account has been locked.", body.GetProperty("message").GetString());
     }
 
     [Theory]

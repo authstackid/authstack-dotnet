@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.RegularExpressions;
 using AuthStackId.AuthStack.Configuration;
+using AuthStackId.AuthStack.Email;
 using AuthStackId.AuthStack.Models;
 using AuthStackId.AuthStack.Storage;
 using AuthStackId.AuthStack.Tests.TestSupport;
@@ -79,6 +80,30 @@ public class MagicLinkEndpointsTests
         var body = await response.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
         Assert.Equal("If the address can receive email, a sign-in link has been sent.", body.GetProperty("message").GetString());
         Assert.Empty(web.EmailSender!.Sent);
+    }
+
+    [Fact]
+    public async Task Send_when_the_template_throws_answers_500_server_error()
+    {
+        await using var web = await TestWebApp.CreateAsync(
+            includeMagicLink: true,
+            services: s => s.AddSingleton<IMagicLinkEmailTemplate, ThrowingTemplate>());
+
+        var response = await web.Client.PostAsJsonAsync(
+            "/authstack/magic-link/send", new { email = "someone@example.com" });
+
+        Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
+        Assert.Equal("application/json", response.Content.Headers.ContentType?.MediaType);
+        var body = await response.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
+        Assert.Equal("server_error", body.GetProperty("error").GetString());
+        Assert.Equal("The sign-in email could not be built.", body.GetProperty("message").GetString());
+        Assert.Empty(web.EmailSender!.Sent);
+    }
+
+    private sealed class ThrowingTemplate : IMagicLinkEmailTemplate
+    {
+        public Task<MagicLinkEmailContent> BuildAsync(MagicLinkTemplateContext ctx) =>
+            throw new InvalidOperationException("The template is broken.");
     }
 
     [Fact]
