@@ -8,7 +8,7 @@ on:
 # authstackid/authstack, at this commit. A change to the contract merges there first, then the PR
 # that changes the code here moves this pin to it.
 env:
-  AUTHSTACK_SPEC_REF: d6c90fd1ccd46dd56ca70d6c79f12f68bd4c6cb4
+  AUTHSTACK_SPEC_REF: 9068b7d2f4323b5958107273b695bd9163e49235
 
 jobs:
   publish-nuget:
