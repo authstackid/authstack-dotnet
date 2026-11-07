@@ -77,7 +77,7 @@ public class MagicLinkEndpointsTests
 
         response.EnsureSuccessStatusCode();
         var body = await response.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
-        Assert.Equal("If an account exists, a sign-in link has been sent.", body.GetProperty("message").GetString());
+        Assert.Equal("If the address can receive email, a sign-in link has been sent.", body.GetProperty("message").GetString());
         Assert.Empty(web.EmailSender!.Sent);
     }
 

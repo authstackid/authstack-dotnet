@@ -220,9 +220,9 @@ internal static class MagicLinkEndpoints
     private static string BuildCallbackUrl(AuthStackOptions options, string prefix, string rawToken) =>
         $"{options.BackendUrl}/{prefix.Trim('/')}/magic-link/verify?token={Uri.EscapeDataString(rawToken)}";
 
-    // The same answer whether or not the address has an account, or a link went out.
+    // The same answer for a new address, a known one and a locked one, which gets no link.
     private static IResult LinkSent() =>
-        ContractResults.Ok(new { message = "If an account exists, a sign-in link has been sent." });
+        ContractResults.Ok(new { message = "If the address can receive email, a sign-in link has been sent." });
 
     private static bool IsValidEmail(string email)
     {
