@@ -32,6 +32,10 @@ public class AccessChecksTests
     [Theory]
     [InlineData("X-Forwarded-For", "203.0.113.7")]
     [InlineData("Forwarded", "for=203.0.113.7")]
+    [InlineData("X-Real-IP", "203.0.113.7")]
+    [InlineData("x-real-ip", "203.0.113.7")]
+    [InlineData("X-Forwarded-Proto", "https")]
+    [InlineData("X-Forwarded-Host", "app.example.com")]
     public async Task A_request_a_local_proxy_passed_on_is_refused(string header, string value)
     {
         Assert.False(await AccessChecks.LocalRequestsOnly(RequestFrom(IPAddress.Loopback, header, value)));
