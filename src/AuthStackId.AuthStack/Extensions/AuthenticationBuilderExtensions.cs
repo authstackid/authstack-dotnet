@@ -33,7 +33,7 @@ public static class AuthenticationBuilderExtensions
         bearerOptions.Configure<IOptions<AuthStackOptions>>((bearer, authStack) => ConfigureValidation(bearer, authStack.Value));
         // A post-configure runs after every Configure, the app's included, so it finds the events
         // the app set and wraps them rather than being replaced by them.
-        bearerOptions.PostConfigure<IOptions<AuthStackOptions>>((bearer, authStack) => ChainEvents(bearer, authStack.Value));
+        bearerOptions.PostConfigure<IOptions<AuthStackOptions>>((bearer, authStack) => WrapEvents(bearer, authStack.Value));
         return builder.AddJwtBearer(authenticationScheme);
     }
 
@@ -45,6 +45,6 @@ public static class AuthenticationBuilderExtensions
         bearer.TokenValidationParameters = AccessTokenValidation.Parameters(options);
     }
 
-    private static void ChainEvents(JwtBearerOptions bearer, AuthStackOptions options) =>
+    private static void WrapEvents(JwtBearerOptions bearer, AuthStackOptions options) =>
         bearer.Events = new AuthStackBearerEvents(bearer.Events ?? new JwtBearerEvents(), options);
 }

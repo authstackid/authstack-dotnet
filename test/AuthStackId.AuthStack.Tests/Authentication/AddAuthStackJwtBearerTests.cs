@@ -107,7 +107,7 @@ public class AddAuthStackJwtBearerTests
     }
 
     [Fact]
-    public async Task An_app_handler_for_received_messages_runs_after_the_cookie_read()
+    public async Task An_app_handler_for_received_messages_keeps_the_cookie_read()
     {
         await using var web = await CreateAsync(accessTokenCookie: true, appBearerSetup: bearer =>
             bearer.Events.OnMessageReceived = context =>
@@ -123,6 +123,30 @@ public class AddAuthStackJwtBearerTests
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal("ran", Assert.Single(response.Headers.GetValues("X-App-Handler")));
+    }
+
+    [Fact]
+    public async Task A_token_the_app_handler_finds_wins_over_the_cookie()
+    {
+        // As SignalR's query-string read does: the app's handler runs after the cookie read, so the
+        // token it sets is the one checked.
+        string? appToken = null;
+        await using var web = await CreateAsync(accessTokenCookie: true, appBearerSetup: bearer =>
+            bearer.Events.OnMessageReceived = context =>
+            {
+                context.Token = appToken;
+                return Task.CompletedTask;
+            });
+        appToken = await web.IssueAdminTokenAsync("user-2");
+        using var client = web.CreateBareClient();
+        var request = new HttpRequestMessage(HttpMethod.Get, ProtectedPath);
+        request.Headers.Add("Cookie", $"auth_at={await web.IssueAdminTokenAsync("user-1")}");
+
+        var response = await client.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("user-2", body.GetProperty("sub").GetString());
     }
 
     [Fact]
