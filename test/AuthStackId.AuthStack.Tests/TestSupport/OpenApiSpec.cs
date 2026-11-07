@@ -77,6 +77,9 @@ public sealed partial class OpenApiSpec
         Operations.FirstOrDefault(o =>
             o.Method.Equals(method, StringComparison.OrdinalIgnoreCase) && o.Path == path);
 
+    /// <summary>Whether the spec has any operation on a path as it writes it.</summary>
+    public bool HasPath(string path) => Operations.Any(o => o.Path == path);
+
     /// <summary>Validates a body against the schema at a JSON Pointer into the document, and returns
     /// what doesn't match, empty when it all does.</summary>
     public IReadOnlyList<string> Validate(JsonElement body, string schemaPointer)

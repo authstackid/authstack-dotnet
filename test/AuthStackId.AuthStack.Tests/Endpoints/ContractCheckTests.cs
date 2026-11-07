@@ -78,10 +78,11 @@ public class ContractCheckTests
     }
 
     private static Task<HttpResponseMessage> SendAsync(
-        HttpMethod method, HttpStatusCode status, string route, string? json = null, string? location = null)
+        HttpMethod method, HttpStatusCode status, string route, string? json = null, string? location = null,
+        string prefix = "authstack")
     {
         var client = new HttpClient(new SpecCheckingHandler(
-            new FixedResponse(status, route, json, location), OpenApiSpec.Parse(Spec), "authstack"))
+            new FixedResponse(status, route, json, location), OpenApiSpec.Parse(Spec), prefix))
         {
             BaseAddress = new Uri("http://localhost"),
         };
@@ -169,6 +170,27 @@ public class ContractCheckTests
     public async Task The_admin_area_and_the_app_s_own_routes_are_not_checked(string route)
     {
         var response = await SendAsync(HttpMethod.Get, HttpStatusCode.OK, route, "{}");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task With_no_prefix_a_route_the_contract_lists_is_checked()
+    {
+        var ex = await Assert.ThrowsAsync<XunitException>(() =>
+            SendAsync(HttpMethod.Post, HttpStatusCode.OK, "session", """{"expires":5}""", prefix: ""));
+
+        Assert.Contains("accessToken", ex.Message);
+    }
+
+    [Theory]
+    [InlineData("api/orders")]
+    [InlineData("unlisted")]
+    [InlineData("admin")]
+    public async Task With_no_prefix_a_route_the_contract_doesnt_list_is_left_alone(string route)
+    {
+        // At the root an app's own routes can't be told from AuthStack's by their path.
+        var response = await SendAsync(HttpMethod.Get, HttpStatusCode.OK, route, "{}", prefix: "");
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
     }
