@@ -68,7 +68,8 @@ public static class AuthEndpoints
             IAuthService auth,
             IAuthStackStateStore authStates,
             IOptions<AuthStackOptions> options,
-            HttpContext context) =>
+            HttpContext context,
+            ILogger<AuthService> logger) =>
         {
             if (string.IsNullOrWhiteSpace(provider))
                 return Results.Redirect(FrontendCallback.Failure(options.Value, AuthStackErrorCodes.ValidationError));
@@ -79,7 +80,7 @@ public static class AuthEndpoints
                 return Results.Redirect(FrontendCallback.Failure(options.Value, AuthStackErrorCodes.ProviderUnknown));
 
             return await RedirectToProviderAsync(
-                oauthProvider, provider, extension: null, auth, authStates, options.Value, context, prefix);
+                oauthProvider, provider, extension: null, auth, authStates, options.Value, context, prefix, logger);
         });
 
         // GET /oauth/callback?code=...&state=... — or ?error=...&state=... when the sign-in didn't
@@ -496,7 +497,8 @@ public static class AuthEndpoints
                 IAuthService auth,
                 IAuthStackStateStore authStates,
                 IOptions<AuthStackOptions> options,
-                HttpContext context) =>
+                HttpContext context,
+                ILogger<AuthService> logger) =>
             {
                 // Bodies, not redirects, unlike /oauth/login: until the redirect URI is checked there
                 // is nowhere safe to send the browser, and the extension reads launchWebAuthFlow's
@@ -522,7 +524,7 @@ public static class AuthEndpoints
 
                 return await RedirectToProviderAsync(
                     oauthProvider, oauthProvider.Name, new ExtensionRequest(state, redirectUri),
-                    auth, authStates, options.Value, context, prefix);
+                    auth, authStates, options.Value, context, prefix, logger);
             });
         }
 
@@ -716,7 +718,8 @@ public static class AuthEndpoints
         IAuthStackStateStore authStates,
         AuthStackOptions options,
         HttpContext context,
-        string prefix)
+        string prefix,
+        ILogger logger)
     {
         var csrfToken = GenerateCsrfToken();
         AppendCsrfCookie(context, options, csrfToken, prefix);
@@ -729,7 +732,25 @@ public static class AuthEndpoints
         await authStates.CreateAsync(stateNonce, codeVerifier);
 
         var callbackUri = BuildCallbackUri(options, prefix);
-        return Results.Redirect(oauthProvider.BuildAuthorizationUrl(callbackUri, state, oidcNonce, codeChallenge));
+        string authorizationUrl;
+        try
+        {
+            authorizationUrl = oauthProvider.BuildAuthorizationUrl(callbackUri, state, oidcNonce, codeChallenge);
+        }
+        catch (Exception ex)
+        {
+            // An OpenID Connect provider's discovery document is fetched when the first person
+            // signs in, and the fetch can fail. Nothing the person did, so they get the same
+            // redirect as a failed code exchange, to where the sign-in was to end. The state saved
+            // above expires on its own, and the cookie bound to it is no use.
+            logger.LogWarning(ex, "Could not start a sign-in with provider {Provider}", oauthProvider.Name);
+            DeleteCsrfCookie(context, options, prefix);
+            return Results.Redirect(extension is null
+                ? FrontendCallback.Failure(options, AuthStackErrorCodes.ProviderError, oauthProvider.Name)
+                : BuildExtensionFailureUri(extension, AuthStackErrorCodes.ProviderError, oauthProvider.Name));
+        }
+
+        return Results.Redirect(authorizationUrl);
     }
 
     /// <summary>The answer to an /exchange that has nothing to hand over: the state is unknown,

@@ -71,6 +71,30 @@ public class LoginEndpointTests
     }
 
     [Fact]
+    public async Task Login_when_the_provider_cannot_be_reached_redirects_with_provider_error()
+    {
+        // An OpenID Connect provider whose discovery document can't be fetched throws when the
+        // authorization URL is built: no sign-in can start, and the person has done nothing wrong.
+        await using var web = await TestWebApp.CreateAsync();
+        web.Provider.AuthorizationUrlException =
+            new InvalidOperationException("IDX20803: Unable to obtain configuration from the discovery endpoint.");
+
+        var response = await web.Client.GetAsync("/authstack/oauth/login?provider=test",
+            HttpCompletionOption.ResponseHeadersRead);
+
+        Assert.Equal(System.Net.HttpStatusCode.Redirect, response.StatusCode);
+        var location = new Uri(response.Headers.Location!.ToString());
+        var query = System.Web.HttpUtility.ParseQueryString(location.Query);
+        Assert.Equal("http://localhost:5173/auth/callback", location.GetLeftPart(UriPartial.Path));
+        Assert.Equal("provider_error", query["error"]);
+        Assert.Equal("test", query["provider"]);
+
+        // The cookie that was to be bound to this sign-in is cleared again.
+        var csrf = response.Headers.GetValues("Set-Cookie").Where(h => h.Contains("auth_state_csrf")).ToList();
+        Assert.Contains("1970", csrf.Last());
+    }
+
+    [Fact]
     public async Task Login_CsrfCookie_PathScopedToOauthCallback()
     {
         // Regression guard: the CSRF cookie path must include the oauth/ segment so real browsers

@@ -80,6 +80,23 @@ public class ExtensionFlowTests
         Assert.StartsWith("https://test.provider/authorize", response.Headers.Location!.ToString());
     }
 
+    [Fact]
+    public async Task ExtConnect_WhenTheProviderCannotBeReached_RedirectsToTheExtensionWithProviderError()
+    {
+        await using var web = await CreateAppAsync();
+        web.Provider.AuthorizationUrlException =
+            new InvalidOperationException("IDX20803: Unable to obtain configuration from the discovery endpoint.");
+
+        var response = await web.Client.GetAsync(
+            ConnectUrl(ChallengeOf(NewVerifier())), HttpCompletionOption.ResponseHeadersRead);
+
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        var location = response.Headers.Location!;
+        Assert.Equal(RedirectUri, location.GetLeftPart(UriPartial.Path));
+        Assert.Equal("provider_error", Query(location)["error"]);
+        Assert.Equal("test", Query(location)["provider"]);
+    }
+
     [Theory]
     [InlineData("")]
     [InlineData("ext-state-token-123")]                          // a caller-chosen state, as before
