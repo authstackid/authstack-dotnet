@@ -15,7 +15,10 @@ public static class AuthenticationBuilderExtensions
     /// tokens signed with the same secret, such as the short-lived state token of a sign-in, are
     /// refused. With UseAccessTokenCookie the token is read from its cookie when the request
     /// carries no bearer header. Claims keep the names AuthStack gives them: <c>sub</c>,
-    /// <c>email</c>, <c>name</c>. Call AddAuthStack first.</summary>
+    /// <c>email</c>, <c>name</c>. Call AddAuthStack first. Handlers the app sets on
+    /// JwtBearerOptions.Events, such as SignalR's read of a token in the query string, run after
+    /// AuthStack's own rather than replacing them; an EventsType, which takes the place of Events,
+    /// would replace them.</summary>
     /// <param name="builder">The builder AddAuthentication returned.</param>
     /// <param name="authenticationScheme">The scheme's name; JwtBearerDefaults.AuthenticationScheme
     /// by default.</param>
@@ -26,34 +29,45 @@ public static class AuthenticationBuilderExtensions
     {
         ArgumentNullException.ThrowIfNull(builder);
 
-        builder.Services
-            .AddOptions<JwtBearerOptions>(authenticationScheme)
-            .Configure<IOptions<AuthStackOptions>>((bearer, authStack) => Configure(bearer, authStack.Value));
+        var bearerOptions = builder.Services.AddOptions<JwtBearerOptions>(authenticationScheme);
+        bearerOptions.Configure<IOptions<AuthStackOptions>>((bearer, authStack) => ConfigureValidation(bearer, authStack.Value));
+        // A post-configure runs after every Configure, the app's included, so it finds the handlers
+        // the app set and chains them rather than being replaced by them.
+        bearerOptions.PostConfigure<IOptions<AuthStackOptions>>((bearer, authStack) => ChainEvents(bearer, authStack.Value));
         return builder.AddJwtBearer(authenticationScheme);
     }
 
-    private static void Configure(JwtBearerOptions bearer, AuthStackOptions options)
+    private static void ConfigureValidation(JwtBearerOptions bearer, AuthStackOptions options)
     {
         // Off so "sub", "email" and "name" keep their names rather than ASP.NET's long claim URIs,
         // as on the principal AuthStack builds for its own routes.
         bearer.MapInboundClaims = false;
         bearer.TokenValidationParameters = AccessTokenValidation.Parameters(options);
-        bearer.Events = new JwtBearerEvents
+    }
+
+    private static void ChainEvents(JwtBearerOptions bearer, AuthStackOptions options)
+    {
+        var events = bearer.Events ??= new JwtBearerEvents();
+
+        var appMessageReceived = events.OnMessageReceived;
+        events.OnMessageReceived = context =>
         {
-            OnMessageReceived = context =>
+            // The same order as AuthStack's own routes: a bearer header first, then the cookie.
+            if (options.UseAccessTokenCookie
+                && !context.Request.Headers.Authorization.ToString().StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
+                context.Token = context.Request.Cookies[options.AccessTokenCookieName];
+            return appMessageReceived(context);
+        };
+
+        var appTokenValidated = events.OnTokenValidated;
+        events.OnTokenValidated = context =>
+        {
+            if (context.Principal is null || !AccessTokenValidation.NamesUser(context.Principal))
             {
-                // The same order as AuthStack's own routes: a bearer header first, then the cookie.
-                if (options.UseAccessTokenCookie
-                    && !context.Request.Headers.Authorization.ToString().StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
-                    context.Token = context.Request.Cookies[options.AccessTokenCookieName];
+                context.Fail("The access token names no user.");
                 return Task.CompletedTask;
-            },
-            OnTokenValidated = context =>
-            {
-                if (context.Principal is null || !AccessTokenValidation.NamesUser(context.Principal))
-                    context.Fail("The access token names no user.");
-                return Task.CompletedTask;
-            },
+            }
+            return appTokenValidated(context);
         };
     }
 }

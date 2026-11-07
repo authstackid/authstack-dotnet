@@ -5,6 +5,7 @@ using System.Security.Claims;
 using System.Text.Json;
 using AuthStackId.AuthStack.Extensions;
 using AuthStackId.AuthStack.Tests.TestSupport;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
@@ -17,7 +18,8 @@ public class AddAuthStackJwtBearerTests
 {
     private const string ProtectedPath = "/api/me";
 
-    private static Task<TestWebApp> CreateAsync(bool accessTokenCookie = false) =>
+    private static Task<TestWebApp> CreateAsync(
+        bool accessTokenCookie = false, Action<JwtBearerOptions>? appBearerSetup = null) =>
         TestWebApp.CreateAsync(
             extraConfig: accessTokenCookie
                 ? new Dictionary<string, string?> { ["AuthStack:UseAccessTokenCookie"] = "true" }
@@ -26,6 +28,9 @@ public class AddAuthStackJwtBearerTests
             {
                 services.AddAuthentication().AddAuthStackJwtBearer();
                 services.AddAuthorization();
+                // After the helper, as an app adds its own: SignalR's docs set OnMessageReceived so.
+                if (appBearerSetup is not null)
+                    services.Configure(JwtBearerDefaults.AuthenticationScheme, appBearerSetup);
             },
             configureApp: app =>
             {
@@ -99,6 +104,36 @@ public class AddAuthStackJwtBearerTests
         var response = await client.SendAsync(request);
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task An_app_handler_for_received_messages_runs_after_the_cookie_read()
+    {
+        await using var web = await CreateAsync(accessTokenCookie: true, appBearerSetup: bearer =>
+            bearer.Events.OnMessageReceived = context =>
+            {
+                context.Response.Headers["X-App-Handler"] = "ran";
+                return Task.CompletedTask;
+            });
+        using var client = web.CreateBareClient();
+        var request = new HttpRequestMessage(HttpMethod.Get, ProtectedPath);
+        request.Headers.Add("Cookie", $"auth_at={await web.IssueAdminTokenAsync("user-1")}");
+
+        var response = await client.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("ran", Assert.Single(response.Headers.GetValues("X-App-Handler")));
+    }
+
+    [Fact]
+    public async Task App_events_of_its_own_keep_the_check_that_the_token_names_a_user()
+    {
+        await using var web = await CreateAsync(appBearerSetup: bearer =>
+            bearer.Events = new JwtBearerEvents { OnTokenValidated = _ => Task.CompletedTask });
+
+        var response = await GetWithBearerAsync(web, TestTokens.SignWithSecret("at+jwt", new() { ["email"] = "a@example.com" }));
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
     }
 
     [Fact]
