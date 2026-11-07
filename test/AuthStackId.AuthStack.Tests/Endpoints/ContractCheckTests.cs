@@ -177,7 +177,7 @@ public class ContractCheckTests
     public async Task Every_test_server_response_is_checked_against_the_real_contract()
     {
         Skip.If(OpenApiSpec.Current is null,
-            "The endpoint contract isn't on this machine, so nothing is checked against it. CI checks it out.");
+            "The endpoint contract isn't on this machine, so nothing is checked against it.");
 
         // A route under the prefix that the contract doesn't have. Answering it must fail the test
         // that made the request, which is what every other endpoint test relies on.

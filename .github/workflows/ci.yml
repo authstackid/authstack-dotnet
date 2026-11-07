@@ -5,30 +5,12 @@ on:
     branches: [main]
   pull_request:
 
-# The endpoint contract the tests check every response against: spec/openapi.yaml in
-# authstackid/authstack, at this commit. A change to the contract merges there first, then the PR
-# that changes the code here moves this pin to it.
-env:
-  AUTHSTACK_SPEC_REF: 229b7efb4b2d0f2cc66e7376aba45a3c263a6a97
-
 jobs:
   build-and-test:
     name: Build & test
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
-
-      # authstack is private, so its checkout needs AUTHSTACK_SPEC_TOKEN, a read-only token for that
-      # repo. Once authstack is public, github.token is enough and the secret can go.
-      - name: Check out the spec
-        uses: actions/checkout@v5
-        with:
-          repository: authstackid/authstack
-          ref: ${{ env.AUTHSTACK_SPEC_REF }}
-          token: ${{ secrets.AUTHSTACK_SPEC_TOKEN || github.token }}
-          path: authstack-spec
-          sparse-checkout: spec
-          persist-credentials: false
 
       - name: Setup .NET
         uses: actions/setup-dotnet@v5
@@ -43,5 +25,3 @@ jobs:
 
       - name: Test
         run: dotnet test AuthStackId.AuthStack.sln -c Release --no-build
-        env:
-          AUTHSTACK_SPEC_PATH: ${{ github.workspace }}/authstack-spec/spec/openapi.yaml

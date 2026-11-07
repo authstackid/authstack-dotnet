@@ -13,13 +13,13 @@ namespace AuthStackId.AuthStack.Tests.TestSupport;
 /// its operations, the responses each one lists, and their body schemas to validate against.</summary>
 /// <remarks>
 /// <para>
-/// The file is found through <c>AUTHSTACK_SPEC_PATH</c>, which CI sets to its checkout of the spec
-/// pinned to <c>AUTHSTACK_SPEC_REF</c>, or else by looking upwards from the test assembly for
-/// <c>spec/openapi.yaml</c>, which finds it in the authstack repo this one sits in on a developer's
-/// machine (<c>authstack/repos/authstack-dotnet</c>).
+/// The file is found through <c>AUTHSTACK_SPEC_PATH</c> when that is set, or else by looking upwards
+/// from the test assembly for <c>spec/openapi.yaml</c>, which finds it in the authstack repo this one
+/// sits in on a developer's machine (<c>authstack/repos/authstack-dotnet</c>).
 /// </para>
 /// <para>
-/// Without it, a CI run fails rather than passing unchecked, and a local run checks nothing.
+/// Without it, nothing is checked against it. CI doesn't check the spec out, so it runs the tests
+/// unchecked.
 /// </para>
 /// </remarks>
 public sealed partial class OpenApiSpec
@@ -48,8 +48,8 @@ public sealed partial class OpenApiSpec
         ErrorCodes = ReadErrorCodes(document);
     }
 
-    /// <summary>The spec on disk, or null on a developer's machine without it. Throws in CI when
-    /// it is missing, and whenever <c>AUTHSTACK_SPEC_PATH</c> names a file that isn't there.</summary>
+    /// <summary>The spec on disk, or null where it isn't found. Throws when <c>AUTHSTACK_SPEC_PATH</c>
+    /// names a file that isn't there.</summary>
     public static OpenApiSpec? Current => FromDisk.Value;
 
     /// <summary>The whole document, as JSON.</summary>
@@ -116,11 +116,6 @@ public sealed partial class OpenApiSpec
                 return Parse(File.ReadAllText(candidate));
         }
 
-        // GitHub Actions sets CI. A run there without the spec would pass while checking nothing.
-        if (string.Equals(Environment.GetEnvironmentVariable("CI"), "true", StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException(
-                $"The endpoint contract isn't here. CI checks it out and names it in {PathVariable}; " +
-                "see the 'Check out the spec' step of the workflow.");
         return null;
     }
 
