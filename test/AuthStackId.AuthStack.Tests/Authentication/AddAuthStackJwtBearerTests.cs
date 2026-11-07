@@ -137,6 +137,31 @@ public class AddAuthStackJwtBearerTests
     }
 
     [Fact]
+    public async Task An_app_events_subclass_that_skips_base_still_gets_the_cookie_read()
+    {
+        await using var web = await CreateAsync(accessTokenCookie: true, appBearerSetup: bearer =>
+            bearer.Events = new AppEventsSkippingBase());
+        using var client = web.CreateBareClient();
+        var request = new HttpRequestMessage(HttpMethod.Get, ProtectedPath);
+        request.Headers.Add("Cookie", $"auth_at={await web.IssueAdminTokenAsync("user-1")}");
+
+        var response = await client.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("ran", Assert.Single(response.Headers.GetValues("X-App-Handler")));
+    }
+
+    [Fact]
+    public async Task An_app_events_subclass_that_skips_base_still_gets_the_user_check()
+    {
+        await using var web = await CreateAsync(appBearerSetup: bearer => bearer.Events = new AppEventsSkippingBase());
+
+        var response = await GetWithBearerAsync(web, TestTokens.SignWithSecret("at+jwt", new() { ["email"] = "a@example.com" }));
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+    [Fact]
     public async Task Without_the_access_token_cookie_setting_the_cookie_is_ignored()
     {
         await using var web = await CreateAsync();
@@ -147,5 +172,18 @@ public class AddAuthStackJwtBearerTests
         var response = await client.SendAsync(request);
 
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+    /// <summary>App events that override without calling base, which skips any handler set on
+    /// the On* delegates.</summary>
+    private sealed class AppEventsSkippingBase : JwtBearerEvents
+    {
+        public override Task MessageReceived(MessageReceivedContext context)
+        {
+            context.Response.Headers["X-App-Handler"] = "ran";
+            return Task.CompletedTask;
+        }
+
+        public override Task TokenValidated(TokenValidatedContext context) => Task.CompletedTask;
     }
 }
