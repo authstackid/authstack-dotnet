@@ -43,8 +43,7 @@ allowed origin, so it must match the browser's origin exactly: scheme, host and 
 Each provider is an entry under `Providers`, keyed by the id the frontend's `signInItems` use. `google`, `github`
 and `microsoft` are known by their id; any other id is an OpenID Connect provider with `Type` `oidc` and a
 `MetadataAddress`. `magic-link` takes an email sender, and `passkey` a `RelyingPartyId`, in place of a client id and
-secret. The [configuration docs](https://authstack.id/docs/backend/setup/#configuration) cover every setting, and
-the [providers docs](https://authstack.id/docs/providers/) each provider.
+secret.
 
 ## Use
 
@@ -61,8 +60,7 @@ app.MapOAuthRoutes("authstack");   // mounts /authstack/*
 
 A store is required. `AddInMemoryStores()` keeps everything in the process, for development and tests;
 `AddDynamoStores` and `AddAllStoresEfCore` keep everything in a database; `AddEphemeralStoresRedis` keeps the
-short-lived state beside `AddUserStoreEfCore`. The [storage docs](https://authstack.id/docs/backend/storage/) have
-each one's setup and schema.
+short-lived state beside `AddUserStoreEfCore`.
 
 `IAuthStackHooks` has one method for each event:
 
@@ -109,8 +107,7 @@ other two are for display, not for deciding what the user may do.
 
 A user is locked by `IAuthStackUserAdmin` from your own code, or from the admin area below. A locked user is refused
 at every sign-in and refresh, and their sessions are deleted. `app.UseAuthStackLockGate()` refuses them on your own
-routes as well, even while an access token issued before the lock is still valid. The
-[hooks and lock docs](https://authstack.id/docs/backend/hooks/) have both.
+routes as well, even while an access token issued before the lock is still valid.
 
 ## Admin area
 
@@ -126,8 +123,7 @@ builder.Services
 ```
 
 `AllowAccess` is the only gate and runs on every call the page makes. Never "any signed-in user": the page lists
-every user. The [admin docs](https://authstack.id/docs/backend/admin/) have the pages, the stores they need and the
-rest.
+every user.
 
 ## Docs
 
