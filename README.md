@@ -1,8 +1,12 @@
-# AuthStackId.AuthStack
+# AuthStack for ASP.NET Core
 
-Sign-in for ASP.NET Core. You list your providers in `appsettings.json`, and the backend runs the sign-in, issues the sessions and keeps the users. GitHub, Google, Microsoft, any OpenID Connect provider, magic links and passkeys.
+The backend of [AuthStack](https://github.com/authstackid/authstack), a library for sign-in integration. It runs
+the sign-in with GitHub, Google, Microsoft, any OpenID Connect provider, magic links and passkeys, issues the
+sessions, keeps the users, and calls your hooks with each event: a sign-in, a sign-out, a lock or an unlock.
 
-Pair it with [`@authstackid/authstack-ui`](https://www.npmjs.com/package/@authstackid/authstack-ui) for the sign-in, callback and registration components.
+It runs in your app, and keeps users and sessions in the store you choose: DynamoDB, EF Core, Redis, in memory for
+testing, or your own. The browser side is [AuthStack Web Components](https://github.com/authstackid/authstack-ui),
+whose elements call the endpoints this package mounts.
 
 ## Installation
 
@@ -10,52 +14,125 @@ Pair it with [`@authstackid/authstack-ui`](https://www.npmjs.com/package/@authst
 dotnet add package AuthStackId.AuthStack
 ```
 
-It targets .NET 10.
+It targets .NET 10. Every store is in the package; for EF Core you add the database provider you use.
 
-## Quick start
+## Configuration
 
-In `appsettings.json`:
+The settings go in `appsettings.json`, under `AuthStack`:
 
 ```json
 {
   "AuthStack": {
-    "JwtSecret": "a-random-string-of-at-least-32-characters",
-    "JwtIssuer": "http://localhost:5000",
-    "BackendUrl": "http://localhost:5000",
-    "FrontendUrl": "http://localhost:5173",
+    "JwtSecret": "…",
+    "JwtIssuer": "https://api.example.com",
+    "BackendUrl": "https://api.example.com",
+    "FrontendUrl": "https://app.example.com",
     "Providers": {
-      "github": { "Type": "oauth", "ClientId": "...", "ClientSecret": "..." }
+      "github": { "Type": "oauth", "ClientId": "…", "ClientSecret": "…" }
     }
   }
 }
 ```
 
-In `Program.cs`:
+`JwtSecret` is a long random secret of your own, at least 32 characters, such as `openssl rand -base64 32`.
+`BackendUrl` is this app's origin: the callback address you register with each provider is
+`{BackendUrl}/authstack/oauth/callback`. `FrontendUrl` is where the web components run, and it is also the CORS
+allowed origin, so it must match the browser's origin exactly: scheme, host and port. `FrontendCallbackPath`,
+`/auth/callback` by default, is the frontend route every sign-in ends on.
+
+Each provider is an entry under `Providers`, keyed by the id the frontend's `signInItems` use. `google`, `github`
+and `microsoft` are known by their id; any other id is an OpenID Connect provider with `Type` `oidc` and a
+`MetadataAddress`. `magic-link` takes an email sender, and `passkey` a `RelyingPartyId`, in place of a client id and
+secret. The [configuration docs](https://authstack.id/docs/backend/setup/#configuration) cover every setting, and
+the [providers docs](https://authstack.id/docs/providers/) each provider.
+
+## Use
+
+Register a store, your hooks and the routes:
 
 ```csharp
-builder.Services.AddAuthStack(builder.Configuration)
-    .AddInMemoryStores();   // forgets everything on restart: pick a real store before production
+builder.Services
+    .AddAuthStack(builder.Configuration)   // reads the AuthStack section
+    .AddDynamoStores(o => o.TablePrefix = "myapp-")
+    .WithHooks<AppAuthHooks>();
 
-var app = builder.Build();
-app.MapOAuthRoutes("authstack");
+app.MapOAuthRoutes("authstack");   // mounts /authstack/*
 ```
 
-The [Quick start](https://authstack.id/docs/start/quick-start/) goes on to the frontend and a first sign-in.
+A store is required. `AddInMemoryStores()` keeps everything in the process, for development and tests;
+`AddDynamoStores` and `AddAllStoresEfCore` keep everything in a database; `AddEphemeralStoresRedis` keeps the
+short-lived state beside `AddUserStoreEfCore`. The [storage docs](https://authstack.id/docs/backend/storage/) have
+each one's setup and schema.
 
-## Documentation
+`IAuthStackHooks` has one method for each event:
 
-The docs at [authstack.id/docs](https://authstack.id/docs/) cover the rest:
+```csharp
+public sealed class AppAuthHooks : IAuthStackHooks
+{
+    public Task<AuthStackResult> OnSignedInAsync(AuthStackUser user, string provider, bool isNew)
+    {
+        if (isNew)
+        {
+            // user.UserId is the stable id for this person: create your app's own record for them here.
+        }
 
-- [Backend setup](https://authstack.id/docs/backend/setup/): registration and every setting
-- [Providers](https://authstack.id/docs/providers/): GitHub, Google, Microsoft, OpenID Connect and magic link
-- [Passkey sign-in](https://authstack.id/docs/passkeys/sign-in/) and [managing passkeys](https://authstack.id/docs/passkeys/manage/)
-- [Storage](https://authstack.id/docs/backend/storage/): in-memory, DynamoDB, EF Core, Redis, or your own
-- [Hooks and the lock](https://authstack.id/docs/backend/hooks/)
-- [Email](https://authstack.id/docs/backend/email/)
-- [Admin area](https://authstack.id/docs/backend/admin/)
-- [Endpoints](https://authstack.id/docs/backend/endpoints/)
-- [Auth flow](https://authstack.id/docs/concepts/auth-flow/) and [Security](https://authstack.id/docs/concepts/security/)
+        // AuthStackResult.Redirect("/onboarding") sends the person to a route of your choice instead.
+        return Task.FromResult(AuthStackResult.Default());
+    }
 
-## License
+    public Task OnSignedOutAsync(string userId, string provider) => Task.CompletedTask;
+    public Task OnUserLockedAsync(string userId, string lockedBy, string? reason) => Task.CompletedTask;
+    public Task OnUserUnlockedAsync(string userId, string unlockedBy) => Task.CompletedTask;
+}
+```
 
-See [LICENSE](./LICENSE). Community keys (free) available at codesense.dev/authstack. What an app needs to know is on the docs' [License and attribution](https://authstack.id/docs/license/) page.
+### Your own routes
+
+Your routes check the access token with the scheme AuthStack sets up. It takes the key, the issuer and the
+audience from the `AuthStack` settings, and accepts only an access token AuthStack issued:
+
+```csharp
+builder.Services.AddAuthentication().AddAuthStackJwtBearer();
+builder.Services.AddAuthorization();
+
+var app = builder.Build();
+app.UseAuthentication();
+app.UseAuthorization();
+
+app.MapGet("/api/me", (ClaimsPrincipal user) => user.FindFirst("sub")?.Value).RequireAuthorization();
+```
+
+The claims are `sub`, `email` and `name`. `sub` is the user's id in AuthStack, and the key to your own records; the
+other two are for display, not for deciding what the user may do.
+
+### The lock
+
+A user is locked by `IAuthStackUserAdmin` from your own code, or from the admin area below. A locked user is refused
+at every sign-in and refresh, and their sessions are deleted. `app.UseAuthStackLockGate()` refuses them on your own
+routes as well, even while an access token issued before the lock is still valid. The
+[hooks and lock docs](https://authstack.id/docs/backend/hooks/) have both.
+
+## Admin area
+
+An opt-in page for your staff at `/authstack/admin`, served by the same `MapOAuthRoutes("authstack")`: the
+sign-up and sign-in counts, the users, one user's providers, sessions and lock state, with Revoke and Lock, and this
+app's providers and settings with a fingerprint of each client secret, never the secret.
+
+```csharp
+builder.Services
+    .AddAuthStack(builder.Configuration)
+    .AddDynamoStores(o => o.TablePrefix = "myapp-")
+    .AddAdmin(admin => admin.AllowAccess(context => ValueTask.FromResult(IsStaff(context.User))));   // required: who may open it
+```
+
+`AllowAccess` is the only gate and runs on every call the page makes. Never "any signed-in user": the page lists
+every user. The [admin docs](https://authstack.id/docs/backend/admin/) have the pages, the stores they need and the
+rest.
+
+## Docs
+
+[authstack.id/docs](https://authstack.id/docs/)
+
+---
+
+Licensed under the AuthStack License. See [LICENSE](LICENSE) for full terms.
