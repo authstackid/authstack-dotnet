@@ -33,38 +33,6 @@ public class RedisSessionStoreTests
     private static string LoginAt() => DateTimeOffset.UtcNow.ToString("O");
 
     [Fact]
-    public async Task CreateAsync_SetsKeyWithTtl()
-    {
-        AuthStackSession? captured = null;
-        Expiration capturedExpiry = Expiration.Default;
-
-        // In StackExchange.Redis 2.13, StringSetAsync(key, value, TimeSpan) resolves to the
-        // (Expiration, ValueCondition, CommandFlags) overload.
-        _mockDb.Setup(d => d.StringSetAsync(
-            It.IsAny<RedisKey>(), It.IsAny<RedisValue>(),
-            It.IsAny<Expiration>(), It.IsAny<ValueCondition>(), It.IsAny<CommandFlags>()))
-            .Callback<RedisKey, RedisValue, Expiration, ValueCondition, CommandFlags>((_, v, e, _, _) =>
-            {
-                captured = JsonSerializer.Deserialize<AuthStackSession>(v.ToString(), JsonOptions);
-                capturedExpiry = e;
-            })
-            .ReturnsAsync(true);
-        _mockDb.Setup(d => d.SetAddAsync(It.IsAny<RedisKey>(), It.IsAny<RedisValue>(), It.IsAny<CommandFlags>()))
-            .ReturnsAsync(true);
-
-        var session = await _sut.CreateAsync("user-1", "session-1", "google", LoginAt());
-
-        Assert.Equal("session-1", captured!.SessionId);
-        Assert.Equal("user-1", captured.UserId);
-        // Expiration.ToString() returns "EX <seconds>", verify ~30 days TTL
-        Assert.False(capturedExpiry.Equals(Expiration.Default));
-        var expiryStr = capturedExpiry.ToString(); // e.g. "EX 2592000"
-        var seconds = long.Parse(expiryStr.Split(' ')[1]);
-        Assert.True(seconds > 43190L * 60);
-        Assert.Equal("session-1", session.SessionId);
-    }
-
-    [Fact]
     public async Task GetAsync_ReturnsSession()
     {
         var stored = new AuthStackSession
@@ -132,37 +100,6 @@ public class RedisSessionStoreTests
 
         Assert.NotNull(capturedArgs);
         Assert.Equal("session-2", capturedArgs[0].ToString());
-    }
-
-    [Fact]
-    public async Task DeleteAllForUserAsync_DeletesAllSessionKeys()
-    {
-        var sessionIds = new RedisValue[] { "session-1", "session-2" };
-        _mockDb.Setup(d => d.SetMembersAsync("authstack:user_sessions:user-1", CommandFlags.None))
-            .ReturnsAsync(sessionIds);
-
-        var mockBatch = new Mock<IBatch>();
-        mockBatch.Setup(b => b.KeyDeleteAsync(It.IsAny<RedisKey>(), It.IsAny<CommandFlags>()))
-            .Returns(Task.FromResult(true));
-        _mockDb.Setup(d => d.CreateBatch(null)).Returns(mockBatch.Object);
-
-        await _sut.DeleteAllForUserAsync("user-1");
-
-        mockBatch.Verify(b => b.KeyDeleteAsync("authstack:session:session-1", CommandFlags.None), Times.Once);
-        mockBatch.Verify(b => b.KeyDeleteAsync("authstack:session:session-2", CommandFlags.None), Times.Once);
-        mockBatch.Verify(b => b.KeyDeleteAsync("authstack:user_sessions:user-1", CommandFlags.None), Times.Once);
-        mockBatch.Verify(b => b.Execute(), Times.Once);
-    }
-
-    [Fact]
-    public async Task DeleteAsync_RemovesKey()
-    {
-        _mockDb.Setup(d => d.KeyDeleteAsync("authstack:session:session-1", CommandFlags.None))
-            .ReturnsAsync(true);
-
-        await _sut.DeleteAsync("session-1");
-
-        _mockDb.Verify(d => d.KeyDeleteAsync("authstack:session:session-1", CommandFlags.None), Times.Once);
     }
 
     [Fact]

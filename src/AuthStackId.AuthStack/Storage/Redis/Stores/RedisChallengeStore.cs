@@ -14,9 +14,13 @@ internal class RedisChallengeStore(
     private readonly string _prefix = options.Value.KeyPrefix;
 
     // Each email-code operation reads, decides and writes as one step, so each is a Lua script.
-    // The code is kept as a hash; the key's TTL is the code's expiry, so an expired code is gone.
+    // The code is kept as a hash with its send window, and the code's expiry is a field of its own.
+    // The key lives until the later of the code's expiry and the window's end: the window is what
+    // limits the sends, so it must outlast every code sent in it. The consume script checks the
+    // code's expiry itself, since the key can outlive the code.
 
-    // KEYS[1] code key. ARGV: codeHash, now (epoch s), window floor (epoch s), max sends, ttl (s).
+    // KEYS[1] code key. ARGV: codeHash, now (epoch s), window floor (epoch s), max sends,
+    // code expiry (epoch s), window length (s).
     // Returns 1 when stored, 0 when the window is at its limit.
     private const string PutCodeScript = @"
 local sends = tonumber(redis.call('HGET', KEYS[1], 'sends') or '0')
@@ -28,14 +32,16 @@ else
   sends = 1
   windowStartsAt = tonumber(ARGV[2])
 end
-redis.call('HSET', KEYS[1], 'codeHash', ARGV[1], 'attempts', 0, 'sends', sends, 'windowStartsAt', windowStartsAt)
-redis.call('EXPIRE', KEYS[1], ARGV[5])
+redis.call('HSET', KEYS[1], 'codeHash', ARGV[1], 'attempts', 0, 'sends', sends, 'windowStartsAt', windowStartsAt, 'codeExpiresAt', ARGV[5])
+redis.call('EXPIRE', KEYS[1], math.max(tonumber(ARGV[5]), windowStartsAt + tonumber(ARGV[6])) - tonumber(ARGV[2]))
 return 1";
 
-    // KEYS[1] code key. ARGV: codeHash, max attempts. Returns 1 when consumed, 0 otherwise.
+    // KEYS[1] code key. ARGV: codeHash, max attempts, now (epoch s).
+    // Returns 1 when consumed, 0 otherwise.
     private const string ConsumeCodeScript = @"
 local stored = redis.call('HGET', KEYS[1], 'codeHash')
 if not stored then return 0 end
+if tonumber(redis.call('HGET', KEYS[1], 'codeExpiresAt') or '0') < tonumber(ARGV[3]) then return 0 end
 local attempts = tonumber(redis.call('HGET', KEYS[1], 'attempts') or '0')
 if stored == ARGV[1] and attempts < tonumber(ARGV[2]) then
   redis.call('DEL', KEYS[1])
@@ -77,8 +83,7 @@ return 0";
     public async Task<bool> PutEmailCodeAsync(string email, string codeHash, DateTimeOffset expiresAt, SendLimitOptions limit)
     {
         var now = DateTimeOffset.UtcNow;
-        var ttlSeconds = (long)Math.Ceiling((expiresAt - now).TotalSeconds);
-        if (ttlSeconds <= 0) return false;
+        if (expiresAt <= now) return false;
 
         var result = await _db.ScriptEvaluateAsync(
             PutCodeScript,
@@ -88,7 +93,8 @@ return 0";
                 now.ToUnixTimeSeconds(),
                 now.Subtract(limit.Window).ToUnixTimeSeconds(),
                 limit.MaxSends,
-                ttlSeconds,
+                expiresAt.ToUnixTimeSeconds(),
+                (long)limit.Window.TotalSeconds,
             ]);
         return (int)result == 1;
     }
@@ -98,7 +104,7 @@ return 0";
         var result = await _db.ScriptEvaluateAsync(
             ConsumeCodeScript,
             [CodeKey(email)],
-            [codeHash, PasskeyEmailCodeLimits.MaxAttempts]);
+            [codeHash, PasskeyEmailCodeLimits.MaxAttempts, DateTimeOffset.UtcNow.ToUnixTimeSeconds()]);
         return (int)result == 1;
     }
 }
