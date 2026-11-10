@@ -783,7 +783,8 @@ public static class AuthEndpoints
     /// <summary>Builds the URL that reports a failed extension sign-in: the extension's own redirect
     /// URI, carrying the same <c>error</c> and <c>provider</c> as the frontend's failure URL.</summary>
     /// <remarks>
-    /// The redirect URI came from the signed state token, and ext-connect took it only from
+    /// The redirect URI is the one the extension sent to ext-connect, or the one in the signed state
+    /// token, which holds only a URI that ext-connect checked against
     /// <see cref="AuthStackOptions.ExtensionRedirectUris"/>, so this is no open redirect either.
     /// </remarks>
     private static string BuildExtensionFailureUri(ExtensionRequest extension, string code, string? provider) =>
