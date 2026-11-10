@@ -31,7 +31,14 @@ internal class DynamoStateStore(DynamoAuthDb db) : IAuthStackStateStore
     public async Task<AuthStackState?> GetAsync(string stateToken)
     {
         var entity = await db.GetAsync<StateEntity>(stateToken);
-        return entity is null ? null : ToModel(entity);
+        if (entity is null) return null;
+
+        // DynamoDB deletes an item some time after its TTL, often days, so a state can outlive its
+        // 10 minutes. The expiry is enforced here, as in the other stores.
+        if (!DateTimeOffset.TryParse(entity.ExpiresAt, out var expiresAt) || expiresAt <= DateTimeOffset.UtcNow)
+            return null;
+
+        return ToModel(entity);
     }
 
     public async Task PendAsync(string stateToken, string provider, AuthStackUserInfo info)
