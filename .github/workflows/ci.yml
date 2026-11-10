@@ -9,6 +9,31 @@ jobs:
   build-and-test:
     name: Build & test
     runs-on: ubuntu-24.04
+    # The store tests run against a real Redis and DynamoDB Local, found through these two variables
+    # (test/AuthStackId.AuthStack.Tests/TestSupport/StoreServers.cs). With CI=true, which GitHub sets,
+    # a test whose server is missing fails rather than skips.
+    env:
+      AUTHSTACK_TEST_REDIS: localhost:6379
+      AUTHSTACK_TEST_DYNAMODB: http://localhost:8000
+    services:
+      redis:
+        image: redis:7.4-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+      dynamodb:
+        image: amazon/dynamodb-local:3.3.1
+        ports:
+          - 8000:8000
+        options: >-
+          --health-cmd "curl -s http://localhost:8000 || exit 1"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
     steps:
       - uses: actions/checkout@v5
 
