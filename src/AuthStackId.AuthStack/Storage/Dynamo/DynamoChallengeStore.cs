@@ -64,6 +64,11 @@ internal class DynamoChallengeStore(DynamoAuthDb db) : IAuthStackChallengeStore
     {
         var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         var windowFloor = DateTimeOffset.UtcNow.Subtract(limit.Window).ToUnixTimeSeconds();
+        var codeExpiresAt = expiresAt.ToUnixTimeSeconds();
+        // DynamoDB's TTL deletes the item that holds the window, and with it the window. The window
+        // and the code's expiry are enforced by the conditions below, so the TTL only has to come
+        // after both: a window that began now ends at now + Window, and one begun earlier ends sooner.
+        var ttl = Math.Max(codeExpiresAt, now + (long)limit.Window.TotalSeconds);
         var key = new Dictionary<string, AttributeValue> { ["email"] = new() { S = email } };
 
         // Within the window and under the limit: replace the code and count the send.
@@ -73,7 +78,7 @@ internal class DynamoChallengeStore(DynamoAuthDb db) : IAuthStackChallengeStore
             {
                 TableName = CodesTable,
                 Key = key,
-                UpdateExpression = "SET codeHash = :hash, attempts = :zero, expiresAt = :exp, #ttl = :ttl ADD sends :one",
+                UpdateExpression = "SET codeHash = :hash, attempts = :zero, codeExpiresAt = :exp, #ttl = :ttl ADD sends :one",
                 ConditionExpression = "attribute_exists(email) AND windowStartsAt > :floor AND sends < :max",
                 ExpressionAttributeNames = new Dictionary<string, string> { ["#ttl"] = "ttl" },
                 ExpressionAttributeValues = new Dictionary<string, AttributeValue>
@@ -81,8 +86,8 @@ internal class DynamoChallengeStore(DynamoAuthDb db) : IAuthStackChallengeStore
                     [":hash"]  = new() { S = codeHash },
                     [":zero"]  = new() { N = "0" },
                     [":one"]   = new() { N = "1" },
-                    [":exp"]   = new() { S = expiresAt.ToString("O") },
-                    [":ttl"]   = new() { N = expiresAt.ToUnixTimeSeconds().ToString() },
+                    [":exp"]   = new() { N = codeExpiresAt.ToString() },
+                    [":ttl"]   = new() { N = ttl.ToString() },
                     [":floor"] = new() { N = windowFloor.ToString() },
                     [":max"]   = new() { N = limit.MaxSends.ToString() },
                 },
@@ -107,8 +112,8 @@ internal class DynamoChallengeStore(DynamoAuthDb db) : IAuthStackChallengeStore
                     ["attempts"]       = new() { N = "0" },
                     ["sends"]          = new() { N = "1" },
                     ["windowStartsAt"] = new() { N = now.ToString() },
-                    ["expiresAt"]      = new() { S = expiresAt.ToString("O") },
-                    ["ttl"]            = new() { N = expiresAt.ToUnixTimeSeconds().ToString() },
+                    ["codeExpiresAt"]  = new() { N = codeExpiresAt.ToString() },
+                    ["ttl"]            = new() { N = ttl.ToString() },
                 },
                 ConditionExpression = "attribute_not_exists(email) OR windowStartsAt <= :floor",
                 ExpressionAttributeValues = new Dictionary<string, AttributeValue>
@@ -134,8 +139,7 @@ internal class DynamoChallengeStore(DynamoAuthDb db) : IAuthStackChallengeStore
             {
                 TableName = CodesTable,
                 Key = key,
-                ConditionExpression = "codeHash = :hash AND attempts < :max AND #ttl >= :now",
-                ExpressionAttributeNames = new Dictionary<string, string> { ["#ttl"] = "ttl" },
+                ConditionExpression = "codeHash = :hash AND attempts < :max AND codeExpiresAt >= :now",
                 ExpressionAttributeValues = new Dictionary<string, AttributeValue>
                 {
                     [":hash"] = new() { S = codeHash },
