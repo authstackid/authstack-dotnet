@@ -31,6 +31,45 @@ obj.expiresAt = ARGV[3]
 redis.call('SET', KEYS[1], cjson.encode(obj), 'EX', ARGV[4])
 return 1";
 
+    // The user's index is a set of their session ids, so "sign out everywhere" can find them. These
+    // scripts keep it in step with the sessions. They read and delete session keys named by the
+    // index, so a Redis node must hold both: Redis Cluster would put them in different slots.
+
+    // KEYS[1] session key, KEYS[2] the user's index. ARGV: session json, ttl (s), session id, key prefix.
+    // Stores the session and indexes it in one step, so no session is ever live without being indexed,
+    // and drops every id whose session is gone: deleted, expired, or a rotation tombstone that has
+    // run out. The index lasts the idle timeout from the newest session, so no session outlives it.
+    private const string CreateScript = @"
+redis.call('SET', KEYS[1], ARGV[1], 'EX', ARGV[2])
+for _, id in ipairs(redis.call('SMEMBERS', KEYS[2])) do
+  if redis.call('EXISTS', ARGV[4] .. 'session:' .. id) == 0 then redis.call('SREM', KEYS[2], id) end
+end
+redis.call('SADD', KEYS[2], ARGV[3])
+redis.call('EXPIRE', KEYS[2], ARGV[2])
+return 1";
+
+    // KEYS[1] session key. ARGV: key prefix, session id. Deletes the session and takes its id out of
+    // its user's index. A session already gone has no user to look up: its id leaves the index with
+    // the next create.
+    private const string DeleteScript = @"
+local value = redis.call('GET', KEYS[1])
+if value then
+  local userId = cjson.decode(value).userId
+  if userId then redis.call('SREM', ARGV[1] .. 'user_sessions:' .. userId, ARGV[2]) end
+  redis.call('DEL', KEYS[1])
+end
+return 1";
+
+    // KEYS[1] the user's index. ARGV: key prefix. Deletes every session in the index, rotation
+    // tombstones included, and the index. One step, so a session created meanwhile is either deleted
+    // or left in the index, never left live without it.
+    private const string DeleteAllScript = @"
+for _, id in ipairs(redis.call('SMEMBERS', KEYS[1])) do
+  redis.call('DEL', ARGV[1] .. 'session:' .. id)
+end
+redis.call('DEL', KEYS[1])
+return 1";
+
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
@@ -54,10 +93,10 @@ return 1";
             ExpiresAt = expiresAt.ToString("O"),
             CreatedAt = now.ToString("O")
         };
-        var json = JsonSerializer.Serialize(session, JsonOptions);
-        var ttl = expiresAt - now;
-        await _db.StringSetAsync(SessionKey(sessionId), json, ttl);
-        await _db.SetAddAsync(UserSessionsKey(userId), sessionId);
+        await _db.ScriptEvaluateAsync(
+            CreateScript,
+            [SessionKey(sessionId), UserSessionsKey(userId)],
+            [JsonSerializer.Serialize(session, JsonOptions), _sessionIdleMinutes * 60L, sessionId, _prefix]);
         return session;
     }
 
@@ -82,15 +121,8 @@ return 1";
         return (int)result == 1;
     }
 
-    public async Task DeleteAllForUserAsync(string userId)
-    {
-        var ids = await _db.SetMembersAsync(UserSessionsKey(userId));
-        var batch = _db.CreateBatch();
-        var tasks = ids.Select(id => batch.KeyDeleteAsync($"{_prefix}session:{id}")).ToList();
-        tasks.Add(batch.KeyDeleteAsync(UserSessionsKey(userId)));
-        batch.Execute();
-        await Task.WhenAll(tasks);
-    }
+    public Task DeleteAllForUserAsync(string userId) =>
+        _db.ScriptEvaluateAsync(DeleteAllScript, [UserSessionsKey(userId)], [_prefix]);
 
     public async Task DeleteAllForCredentialAsync(string userId, string credentialId)
     {
@@ -111,7 +143,7 @@ return 1";
     }
 
     public Task DeleteAsync(string sessionId) =>
-        _db.KeyDeleteAsync(SessionKey(sessionId));
+        _db.ScriptEvaluateAsync(DeleteScript, [SessionKey(sessionId)], [_prefix, sessionId]);
 
     public async Task<IReadOnlyList<AuthStackSession>> GetActiveSessionsAsync(string userId)
     {
