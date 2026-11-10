@@ -13,6 +13,10 @@ public class TestOAuthProvider : IAuthStackOAuthProvider
     public AuthStackUserInfo UserInfo { get; set; } =
         new("test@example.com", "Test User", EmailVerification.VerifiedClaim, "test-subject");
 
+    /// <summary>When set, BuildAuthorizationUrl throws this exception, as an OpenID Connect provider
+    /// does when its discovery document can't be fetched.</summary>
+    public Exception? AuthorizationUrlException { get; set; }
+
     /// <summary>When set, ExchangeCodeAsync throws this exception instead of returning UserInfo.</summary>
     public Exception? ExchangeException { get; set; }
 
@@ -24,6 +28,8 @@ public class TestOAuthProvider : IAuthStackOAuthProvider
 
     public string BuildAuthorizationUrl(string redirectUri, string state, string? oidcNonce = null, string? codeChallenge = null)
     {
+        if (AuthorizationUrlException is not null)
+            throw AuthorizationUrlException;
         LastCodeChallenge = codeChallenge;
         return $"{AuthorizationUrlBase}?redirect_uri={Uri.EscapeDataString(redirectUri)}&state={Uri.EscapeDataString(state)}";
     }

@@ -79,7 +79,7 @@ internal static class PasskeyEndpoints
                 ILogger<AuthService> logger) =>
             {
                 if (!TryNormalizeEmail(body.Email, out var email))
-                    return Results.BadRequest(new { error = "invalid_email", message = "A valid email address is required." });
+                    return Error(StatusCodes.Status400BadRequest, AuthStackErrorCodes.InvalidEmail, "A valid email address is required.");
 
                 var code      = RandomNumberGenerator.GetInt32(0, 1_000_000).ToString("D6");
                 var expiresAt = DateTimeOffset.UtcNow.AddMinutes(EmailCodeTtlMinutes);
@@ -105,7 +105,7 @@ internal static class PasskeyEndpoints
                 catch (Exception ex)
                 {
                     logger.LogError(ex, "Passkey code template build failed for {Email}", email);
-                    return Results.Problem(statusCode: 500, title: "Failed to build the code email.");
+                    return ContractResults.ServerError("The code email could not be built.");
                 }
 
                 try
@@ -190,7 +190,7 @@ internal static class PasskeyEndpoints
             var name = existing?.Email ?? email!;
             var registrationOptions = RegistrationOptions(fido2Config, passkeyOptions.Value, challenge, name, existing?.Name ?? name, exclude);
 
-            return Results.Ok(new { challengeId = challenge.ChallengeId, options = ToJsonElement(registrationOptions.ToJson()) });
+            return ContractResults.Ok(new { challengeId = challenge.ChallengeId, options = ToJsonElement(registrationOptions.ToJson()) });
         });
 
         // POST /passkey/register/complete — verifies the new credential and stores its public key. A
@@ -317,7 +317,7 @@ internal static class PasskeyEndpoints
         {
             var challenge = await CreateChallengeAsync(challenges, passkeyOptions.Value, userId: null, email: null);
             var signInOptions = SignInOptions(fido2Config, passkeyOptions.Value, challenge);
-            return Results.Ok(new { challengeId = challenge.ChallengeId, options = ToJsonElement(signInOptions.ToJson()) });
+            return ContractResults.Ok(new { challengeId = challenge.ChallengeId, options = ToJsonElement(signInOptions.ToJson()) });
         });
 
         // POST /passkey/login/complete — verifies the assertion against the stored public key and
@@ -409,7 +409,7 @@ internal static class PasskeyEndpoints
                 return Locked();
 
             var devices = (await credentials.GetForUserAsync(user.UserId)).Select(ToDevice).ToList();
-            return Results.Ok(new { devices });
+            return ContractResults.Ok(new { devices });
         });
 
         // PATCH /passkey/devices/{credentialId} — renames one of the signed-in user's passkeys.
@@ -440,7 +440,7 @@ internal static class PasskeyEndpoints
 
             await credentials.RenameAsync(credentialId, name);
             var renamed = await credentials.GetAsync(credentialId);
-            return renamed is null ? PasskeyNotFound() : Results.Ok(ToDevice(renamed));
+            return renamed is null ? PasskeyNotFound() : ContractResults.Ok(ToDevice(renamed));
         });
 
         // DELETE /passkey/devices/{credentialId} — removes one of the signed-in user's passkeys, and the
@@ -598,9 +598,9 @@ internal static class PasskeyEndpoints
         if (opts.UseAccessTokenCookie)
         {
             AuthEndpoints.AppendAccessTokenCookie(context, opts, accessToken);
-            return Results.Ok(new { accessTokenInCookie = true, redirectUrl = hookResult.RedirectUrl });
+            return ContractResults.Ok(new { accessTokenInCookie = true, redirectUrl = hookResult.RedirectUrl });
         }
-        return Results.Ok(new { accessToken, redirectUrl = hookResult.RedirectUrl });
+        return ContractResults.Ok(new { accessToken, redirectUrl = hookResult.RedirectUrl });
     }
 
     /// <summary>The user AuthStack's own access token names: a bearer header, or in cookie mode its
@@ -648,10 +648,10 @@ internal static class PasskeyEndpoints
         new { credentialId = c.CredentialId, name = c.DeviceName, createdAt = c.CreatedAt, lastUsedAt = c.LastUsedAt };
 
     private static IResult CodeSent() =>
-        Results.Ok(new { message = "If the address can receive email, a code has been sent." });
+        ContractResults.Ok(new { message = "If the address can receive email, a code has been sent." });
 
     private static IResult Error(int statusCode, string code, string message) =>
-        Results.Json(new { error = code, message }, statusCode: statusCode);
+        ContractResults.Error(statusCode, code, message);
 
     private static IResult CodeInvalid() =>
         Error(StatusCodes.Status400BadRequest, AuthStackErrorCodes.CodeInvalid, "That code is wrong or has expired.");

@@ -1,15 +1,16 @@
 namespace AuthStackId.AuthStack.Endpoints;
 
 /// <summary>
-/// The codes <c>/oauth/callback</c> reports a failed sign-in with, and the passkey endpoints
-/// answer with in their error bodies.
+/// The codes every AuthStack endpoint reports a failure with: in an error body, or for the
+/// endpoints a browser navigates to, as <c>?error=</c> on a redirect.
 /// </summary>
 /// <remarks>
 /// <para>
-/// The callback is reached by a top-level browser navigation from the identity provider, so it
-/// cannot answer with a body anyone will read: JSON renders as raw text on the API origin, with no
-/// frontend code loaded and none able to load. Every failure therefore redirects to the frontend
-/// callback route carrying <c>?error=</c> one of these, and authstack-ui holds the wording.
+/// <c>/oauth/login</c>, <c>/oauth/callback</c> and <c>/magic-link/verify</c> are reached by a
+/// top-level browser navigation, so they cannot answer with a body anyone will read: JSON renders
+/// as raw text on the API origin, with no frontend code loaded and none able to load. Every failure
+/// there therefore redirects to the frontend callback route carrying <c>?error=</c> one of these,
+/// and authstack-ui holds the wording.
 /// </para>
 /// <para>
 /// They are constants rather than literals because each one is written in three places — here, in
@@ -37,8 +38,20 @@ public static class AuthStackErrorCodes
     public const string ProviderUnknown = "provider_unknown";
 
     /// <summary>The code exchange itself failed: the token endpoint, the id_token validation, or
-    /// the provider's own API. Technical, and worth retrying.</summary>
+    /// the provider's own API. Also a provider that came back with an error other than
+    /// <c>access_denied</c>, or with no code. Technical, and worth retrying.</summary>
     public const string ProviderError = "provider_error";
+
+    /// <summary>The provider came back with <c>access_denied</c>: the person cancelled there, or
+    /// the provider refused.</summary>
+    public const string ProviderDenied = "provider_denied";
+
+    /// <summary>The magic link is expired, already used, or unknown. One code for all three.</summary>
+    public const string LinkExpired = "link_expired";
+
+    /// <summary>The session was ended: a rotated refresh cookie used again after its grace period,
+    /// taken as stolen, or the passkey that signed it in was removed.</summary>
+    public const string SessionRevoked = "session_revoked";
 
     /// <summary>The provider could not prove the email address is verified. Terminal for that
     /// provider — retrying it fails the same way.</summary>
@@ -88,4 +101,11 @@ public static class AuthStackErrorCodes
 
     /// <summary>A request parameter is missing or malformed. The message names which.</summary>
     public const string ValidationError = "validation_error";
+
+    /// <summary>The email address isn't one.</summary>
+    public const string InvalidEmail = "invalid_email";
+
+    /// <summary>The backend failed, such as an email it could not build. Nothing is wrong with the
+    /// request.</summary>
+    public const string ServerError = "server_error";
 }

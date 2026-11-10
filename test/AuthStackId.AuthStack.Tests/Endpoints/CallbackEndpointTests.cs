@@ -263,17 +263,61 @@ public class CallbackEndpointTests
     }
 
     [Fact]
-    public async Task Callback_MissingCodeParam_UserIsNotCreated()
+    public async Task Callback_without_a_code_redirects_with_provider_error_and_creates_no_user()
     {
         await using var web = await TestWebApp.CreateAsync();
         var state = GetStateToken(web);
 
-        // ASP.NET will prevent this from reaching the handler; verify no side effects occur
         var response = await web.Client.GetAsync(
-            $"/authstack/oauth/callback?state={Uri.EscapeDataString(state)}");
+            $"/authstack/oauth/callback?state={Uri.EscapeDataString(state)}",
+            HttpCompletionOption.ResponseHeadersRead);
 
-        // ASP.NET model binding will fail; expect BadRequest
-        Assert.Equal(System.Net.HttpStatusCode.BadRequest, response.StatusCode);
+        var location = AssertFailureRedirect(response, "provider_error");
+        Assert.Contains("provider=test", location);
+        Assert.Empty(web.Hooks.SignInCalls);
+    }
+
+    [Fact]
+    public async Task Callback_cancelled_at_the_provider_redirects_with_provider_denied()
+    {
+        // A person who cancels at the provider comes back with ?error=access_denied and no code.
+        // That was the framework's bodyless 400 on the API origin; it is a sign-in failure like any other.
+        await using var web = await TestWebApp.CreateAsync();
+        var state = GetStateToken(web);
+
+        var response = await web.Client.GetAsync(
+            $"/authstack/oauth/callback?error=access_denied&state={Uri.EscapeDataString(state)}",
+            HttpCompletionOption.ResponseHeadersRead);
+
+        var location = AssertFailureRedirect(response, "provider_denied");
+        Assert.Contains("provider=test", location);
+        Assert.Empty(web.Hooks.SignInCalls);
+    }
+
+    [Fact]
+    public async Task Callback_with_a_provider_error_other_than_access_denied_redirects_with_provider_error()
+    {
+        await using var web = await TestWebApp.CreateAsync();
+        var state = GetStateToken(web);
+
+        var response = await web.Client.GetAsync(
+            $"/authstack/oauth/callback?error=temporarily_unavailable&code=any&state={Uri.EscapeDataString(state)}",
+            HttpCompletionOption.ResponseHeadersRead);
+
+        AssertFailureRedirect(response, "provider_error");
+        Assert.Empty(web.Hooks.SignInCalls);
+    }
+
+    [Fact]
+    public async Task Callback_without_a_state_redirects_with_token_invalid()
+    {
+        await using var web = await TestWebApp.CreateAsync();
+
+        var response = await web.Client.GetAsync(
+            "/authstack/oauth/callback?error=access_denied", HttpCompletionOption.ResponseHeadersRead);
+
+        var location = AssertFailureRedirect(response, "token_invalid");
+        Assert.DoesNotContain("provider=", location);
     }
 
     [Fact]

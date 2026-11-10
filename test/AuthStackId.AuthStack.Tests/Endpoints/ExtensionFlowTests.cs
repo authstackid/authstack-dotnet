@@ -80,6 +80,23 @@ public class ExtensionFlowTests
         Assert.StartsWith("https://test.provider/authorize", response.Headers.Location!.ToString());
     }
 
+    [Fact]
+    public async Task ExtConnect_WhenTheProviderCannotBeReached_RedirectsToTheExtensionWithProviderError()
+    {
+        await using var web = await CreateAppAsync();
+        web.Provider.AuthorizationUrlException =
+            new InvalidOperationException("IDX20803: Unable to obtain configuration from the discovery endpoint.");
+
+        var response = await web.Client.GetAsync(
+            ConnectUrl(ChallengeOf(NewVerifier())), HttpCompletionOption.ResponseHeadersRead);
+
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        var location = response.Headers.Location!;
+        Assert.Equal(RedirectUri, location.GetLeftPart(UriPartial.Path));
+        Assert.Equal("provider_error", Query(location)["error"]);
+        Assert.Equal("test", Query(location)["provider"]);
+    }
+
     [Theory]
     [InlineData("")]
     [InlineData("ext-state-token-123")]                          // a caller-chosen state, as before
@@ -279,6 +296,28 @@ public class ExtensionFlowTests
     }
 
     // ── A failed sign-in reaches the extension ────────────────────────────────
+
+    [Fact]
+    public async Task A_sign_in_cancelled_at_the_provider_reaches_the_extension_as_provider_denied()
+    {
+        // launchWebAuthFlow waits on the extension's redirect URI. A cancel that answered a
+        // bodyless 400 on the API origin left its window showing that until the person closed it.
+        await using var web = await CreateAppAsync();
+        var connect = await web.Client.GetAsync(
+            ConnectUrl(ChallengeOf(NewVerifier())), HttpCompletionOption.ResponseHeadersRead);
+        var internalState = Query(connect.Headers.Location!)["state"]!;
+
+        var callback = await web.Client.GetAsync(
+            $"/authstack/oauth/callback?error=access_denied&state={Uri.EscapeDataString(internalState)}",
+            HttpCompletionOption.ResponseHeadersRead);
+
+        Assert.Equal(HttpStatusCode.Redirect, callback.StatusCode);
+        var location = callback.Headers.Location!;
+        Assert.Equal(RedirectUri, location.GetLeftPart(UriPartial.Path));
+        Assert.Equal("provider_denied", Query(location)["error"]);
+        Assert.Equal("test", Query(location)["provider"]);
+        Assert.Null(Query(location)["nonce"]);
+    }
 
     [Fact]
     public async Task Callback_RefusedSignIn_ReportsTheCodeToTheExtension()

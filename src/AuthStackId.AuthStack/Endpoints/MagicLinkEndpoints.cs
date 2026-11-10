@@ -38,7 +38,8 @@ internal static class MagicLinkEndpoints
             ILogger<AuthService> logger) =>
         {
             if (string.IsNullOrWhiteSpace(body.Email) || !IsValidEmail(body.Email))
-                return Results.BadRequest(new { error = "invalid_email", message = "A valid email address is required." });
+                return ContractResults.Error(
+                    StatusCodes.Status400BadRequest, AuthStackErrorCodes.InvalidEmail, "A valid email address is required.");
 
             var email = body.Email.Trim().ToLowerInvariant();
             var opts  = mlOptions.Value;
@@ -46,14 +47,14 @@ internal static class MagicLinkEndpoints
             // Every address counts, known or not, so the 429 says nothing about an account. It comes
             // before the locked check so a locked address answers exactly like any other.
             if (!await tokenStore.TryCountSendAsync(email, opts.SendLimit))
-                return Results.Json(
-                    new { error = AuthStackErrorCodes.RateLimited, message = "Too many sign-in links for this address. Try again later." },
-                    statusCode: StatusCodes.Status429TooManyRequests);
+                return ContractResults.Error(
+                    StatusCodes.Status429TooManyRequests, AuthStackErrorCodes.RateLimited,
+                    "Too many sign-in links for this address. Try again later.");
 
             // Same response either way — a locked address must read exactly like an unknown one.
             var existingUser = await userQuery.FindByEmailAsync(email);
             if (existingUser?.LockedAt is not null)
-                return Results.Ok(new { message = "If an account exists, a sign-in link has been sent." });
+                return LinkSent();
 
             var rawToken  = GenerateToken();
             var tokenHash = HashToken(rawToken);
@@ -83,7 +84,7 @@ internal static class MagicLinkEndpoints
             catch (Exception ex)
             {
                 logger.LogError(ex, "Magic-link template build failed for {Email}", email);
-                return Results.Problem(statusCode: 500, title: "Failed to build sign-in email.");
+                return ContractResults.ServerError("The sign-in email could not be built.");
             }
 
             try
@@ -104,15 +105,18 @@ internal static class MagicLinkEndpoints
                 logger.LogError(ex, "Magic-link email delivery failed for {Email}", email);
             }
 
-            return Results.Ok(new { message = "If an account exists, a sign-in link has been sent." });
+            return LinkSent();
         });
 
         // GET /magic-link/verify?token=... — validates the one-time token, finds or creates the
         // user, and bridges into the existing /exchange flow by writing a completed state entry.
         // The email is already verified (user clicked the link), so new users are auto-created
         // without a separate registration step, mirroring the extension OAuth flow.
+        // Reached from an email by a navigation, so every outcome is a redirect to the frontend
+        // callback route. The token is nullable so that a link without one gets that redirect too,
+        // rather than the framework's bodyless 400.
         ml.MapGet("verify", async (
-            string token,
+            string? token,
             IAuthStackMagicLinkStore tokenStore,
             IAuthStackUserStore users,
             IAuthStackSessionStore sessions,
@@ -123,18 +127,16 @@ internal static class MagicLinkEndpoints
             IOptions<AuthStackOptions> options,
             ILogger<AuthService> logger) =>
         {
-            var frontendBase = BuildFrontendBase(options.Value);
-            var useHash      = options.Value.UseHashCallback;
-            var errorPath    = useHash ? "/#/auth/callback?error=" : "/auth/callback?error=";
+            IResult Fail(string code) => Results.Redirect(FrontendCallback.Failure(options.Value, code));
 
             if (string.IsNullOrWhiteSpace(token))
-                return Results.BadRequest(new { error = "token_invalid", message = "token is required." });
+                return Fail(AuthStackErrorCodes.TokenInvalid);
 
             var tokenHash   = HashToken(token);
             var magicToken  = await tokenStore.ConsumeAsync(tokenHash);
 
             if (magicToken is null)
-                return Results.Redirect($"{frontendBase}{errorPath}link_expired");
+                return Fail(AuthStackErrorCodes.LinkExpired);
 
             // Email verified — find or create the user. Magic-link is a passwordless flow;
             // the act of clicking the link constitutes both identity verification and consent.
@@ -145,7 +147,7 @@ internal static class MagicLinkEndpoints
             if (existing is not null)
             {
                 if (existing.LockedAt is not null)
-                    return Results.Redirect($"{frontendBase}{errorPath}user_locked");
+                    return Fail(AuthStackErrorCodes.UserLocked);
 
                 user  = existing;
                 isNew = false;
@@ -169,7 +171,7 @@ internal static class MagicLinkEndpoints
                     // Race: concurrent clicks of the same link; the other request already created the user.
                     user  = (await users.GetByEmailAsync(magicToken.Email))!;
                     if (user.LockedAt is not null)
-                        return Results.Redirect($"{frontendBase}{errorPath}user_locked");
+                        return Fail(AuthStackErrorCodes.UserLocked);
                     isNew = false;
                     user.LastLoginAt = DateTimeOffset.UtcNow.ToString("O");
                     await users.SaveAsync(user);
@@ -195,8 +197,7 @@ internal static class MagicLinkEndpoints
             await authStates.CreateAsync(nonce);
             await authStates.CompleteAsync(nonce, user.UserId, sessionId, hookResult.RedirectUrl);
 
-            var callbackPath = useHash ? "/#/auth/callback?nonce=" : "/auth/callback?nonce=";
-            return Results.Redirect($"{frontendBase}{callbackPath}{Uri.EscapeDataString(nonce)}");
+            return Results.Redirect(FrontendCallback.Success(options.Value, nonce));
         });
     }
 
@@ -219,8 +220,9 @@ internal static class MagicLinkEndpoints
     private static string BuildCallbackUrl(AuthStackOptions options, string prefix, string rawToken) =>
         $"{options.BackendUrl}/{prefix.Trim('/')}/magic-link/verify?token={Uri.EscapeDataString(rawToken)}";
 
-    private static string BuildFrontendBase(AuthStackOptions options) =>
-        string.IsNullOrEmpty(options.FrontendUrl) ? options.BackendUrl : options.FrontendUrl;
+    // The same answer for a new address, a known one and a locked one, which gets no link.
+    private static IResult LinkSent() =>
+        ContractResults.Ok(new { message = "If the address can receive email, a sign-in link has been sent." });
 
     private static bool IsValidEmail(string email)
     {

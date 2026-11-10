@@ -354,6 +354,8 @@ public class PasskeyDevicesEndpointsTests
         var refresh = await web.Client.PostAsync("/authstack/refresh", null);
 
         Assert.Equal(HttpStatusCode.Unauthorized, refresh.StatusCode);
+        Assert.Equal("session_revoked",
+            (await refresh.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("error").GetString());
         Assert.Null(await SessionAsync(web, session));
     }
 }

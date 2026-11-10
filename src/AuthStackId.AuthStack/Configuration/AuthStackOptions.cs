@@ -48,10 +48,17 @@ public class AuthStackOptions
     /// (e.g. "http://localhost:5173"). Defaults to BackendUrl when empty.</summary>
     public string FrontendUrl { get; set; } = string.Empty;
 
-    /// <summary>When true, the OAuth callback redirect uses a hash-based URL
-    /// (e.g. /#/auth/callback?nonce=...) for hash-routed SPAs.
-    /// When false (default), uses a path-based URL (/auth/callback?nonce=...) for History API SPAs.</summary>
+    /// <summary>When true, the redirects to <see cref="FrontendCallbackPath"/>, after an OAuth or
+    /// magic-link sign-in, put it after <c>/#</c> (e.g. <c>/#/auth/callback?nonce=...</c>) for
+    /// hash-routed SPAs. When false (default), they use the path itself
+    /// (<c>/auth/callback?nonce=...</c>) for History API SPAs.</summary>
     public bool UseHashCallback { get; set; } = false;
+
+    /// <summary>The frontend route a sign-in ends on, where <c>&lt;authstack-callback&gt;</c> sits:
+    /// the browser is sent there with <c>?nonce=</c> after a sign-in, or <c>?error=</c> after a
+    /// failed one. <c>/auth/callback</c> by default. A path starting with <c>/</c>, without a query
+    /// or fragment; with <see cref="UseHashCallback"/> it goes after <c>/#</c>.</summary>
+    public string FrontendCallbackPath { get; set; } = "/auth/callback";
 
     /// <summary>Name of the HttpOnly cookie used to carry the refresh token.</summary>
     public string RefreshCookieName { get; set; } = "auth_rt";

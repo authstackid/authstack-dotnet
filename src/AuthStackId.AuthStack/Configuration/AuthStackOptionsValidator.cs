@@ -43,6 +43,15 @@ public sealed class AuthStackOptionsValidator : IValidateOptions<AuthStackOption
                 "The browser is redirected there after sign-in, and AuthStack never takes that " +
                 "address from the request's Host header, which whoever sends the request controls.");
 
+        // The path is joined to the frontend's base as it is, so anything but a plain path would
+        // put the nonce somewhere the frontend's route doesn't read it.
+        if (!options.FrontendCallbackPath.StartsWith('/')
+            || options.FrontendCallbackPath.StartsWith("//", StringComparison.Ordinal)
+            || options.FrontendCallbackPath.IndexOfAny(['?', '#']) >= 0)
+            errors.Add(
+                $"AuthStackOptions.FrontendCallbackPath '{options.FrontendCallbackPath}' must be a path that " +
+                "starts with a single '/', with no query or fragment, such as '/auth/callback'.");
+
         foreach (var (id, entry) in options.Providers)
             errors.AddRange(ValidateEmailTrust(id, entry));
 
