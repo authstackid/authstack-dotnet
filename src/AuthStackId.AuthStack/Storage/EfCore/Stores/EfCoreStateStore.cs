@@ -34,6 +34,21 @@ internal class EfCoreStateStore(IDbContextFactory<AuthStackDbContext> factory) :
         return row is null ? null : ToModel(row);
     }
 
+    public async Task<AuthStackState?> ConsumeAsync(string stateToken)
+    {
+        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        await using var ctx = factory.CreateDbContext();
+        var row = await ctx.States
+            .AsNoTracking()
+            .FirstOrDefaultAsync(s => s.StateToken == stateToken && s.ExpiresAt > now);
+        if (row is null) return null;
+
+        // Several callers can read the row; the delete decides which of them gets it. The database
+        // serialises the deletes, so exactly one of them removes the row and sees a count of 1.
+        var deleted = await ctx.States.Where(s => s.StateToken == stateToken).ExecuteDeleteAsync();
+        return deleted == 1 ? ToModel(row) : null;
+    }
+
     public async Task PendAsync(string stateToken, string provider, AuthStackUserInfo info)
     {
         var verifiedBy = EmailVerificationText.ToText(info.VerifiedBy);

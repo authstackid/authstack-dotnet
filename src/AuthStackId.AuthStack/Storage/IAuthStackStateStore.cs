@@ -11,6 +11,15 @@ public interface IAuthStackStateStore
     /// <param name="codeVerifier">PKCE code_verifier to persist alongside the state token; retrieved at /callback.</param>
     Task CreateAsync(string stateToken, string? codeVerifier = null);
     Task<AuthStackState?> GetAsync(string stateToken);
+    /// <summary>Reads a state and deletes it in one atomic step: the call that removes it gets it back,
+    /// and every other call for the same token gets null, as does a token that is unknown or past its
+    /// expiry. What redeems a one-time nonce, so that two requests with the same nonce cannot both be
+    /// handed tokens.</summary>
+    /// <remarks>
+    /// The atomicity has to come from the store. A <see cref="GetAsync"/> followed by a
+    /// <see cref="DeleteAsync"/> is not it: two requests can both read the state before either deletes it.
+    /// </remarks>
+    Task<AuthStackState?> ConsumeAsync(string stateToken);
     /// <summary>Marks a state as pending registration for a new user, carrying the verified identity
     /// the provider returned. Sets Email, Name, Provider, Subject and VerifiedBy without setting
     /// UserId or RefreshToken — the state remains until /register completes it.</summary>

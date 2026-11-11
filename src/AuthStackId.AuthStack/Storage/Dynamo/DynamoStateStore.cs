@@ -1,3 +1,4 @@
+using Amazon.DynamoDBv2.DocumentModel;
 using Amazon.DynamoDBv2.Model;
 using AuthStackId.AuthStack.Models;
 using AuthStackId.AuthStack.Providers;
@@ -39,6 +40,38 @@ internal class DynamoStateStore(DynamoAuthDb db) : IAuthStackStateStore
             return null;
 
         return ToModel(entity);
+    }
+
+    public async Task<AuthStackState?> ConsumeAsync(string stateToken)
+    {
+        // DeleteItem with ReturnValues=ALL_OLD is DynamoDB's atomic fetch-and-delete: the condition
+        // makes it fail for every caller but the one that removes the item.
+        try
+        {
+            var response = await db.RawClient.DeleteItemAsync(new DeleteItemRequest
+            {
+                TableName = $"{db.TablePrefix}authstack-states",
+                Key = new Dictionary<string, AttributeValue>
+                {
+                    ["stateToken"] = new AttributeValue { S = stateToken }
+                },
+                ConditionExpression = "attribute_exists(stateToken)",
+                ReturnValues = "ALL_OLD",
+            });
+
+            var entity = db.Context.FromDocument<StateEntity>(Document.FromAttributeMap(response.Attributes));
+
+            // The item is gone either way, but a state past its expiry is not handed over:
+            // DynamoDB deletes it only some time after its TTL (see GetAsync).
+            if (!DateTimeOffset.TryParse(entity.ExpiresAt, out var expiresAt) || expiresAt <= DateTimeOffset.UtcNow)
+                return null;
+
+            return ToModel(entity);
+        }
+        catch (ConditionalCheckFailedException)
+        {
+            return null;
+        }
     }
 
     public async Task PendAsync(string stateToken, string provider, AuthStackUserInfo info)
