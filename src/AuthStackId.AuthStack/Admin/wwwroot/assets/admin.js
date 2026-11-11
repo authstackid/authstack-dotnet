@@ -108,6 +108,7 @@ var AuthStackAdmin = (function (exports) {
             this._root = '';
             this._apiBase = '';
             this._token = null;
+            this._refreshing = undefined;
         }
         /** The area's root comes from the page's <base href>, which the server fills in with
          *  /{prefix}/admin/ — not from searching the address for "/admin", which a prefix could itself
@@ -125,8 +126,16 @@ var AuthStackAdmin = (function (exports) {
             return this._apiBase;
         }
         /** POSTs {apiBase}/refresh — scoped to {prefix}/, so the app's own refresh cookie reaches it —
-         *  and stores the returned access token in memory. */
-        async refresh() {
+         *  and stores the returned access token in memory. One at a time: a page that loads several
+         *  widgets gets several 401s together, and they share the one refresh in flight. Each used to
+         *  make its own, and it was only the backend's grace window that let that work. */
+        refresh() {
+            // Cleared in finally (which runs after this assignment), so a refresh that has settled is
+            // never handed to a later caller.
+            this._refreshing ?? (this._refreshing = this._refresh().finally(() => { this._refreshing = undefined; }));
+            return this._refreshing;
+        }
+        async _refresh() {
             try {
                 const res = await fetch(`${this._apiBase}/refresh`, { method: 'POST', credentials: 'same-origin' });
                 if (!res.ok)
