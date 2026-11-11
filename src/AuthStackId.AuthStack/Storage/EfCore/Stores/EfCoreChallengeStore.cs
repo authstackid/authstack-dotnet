@@ -1,4 +1,3 @@
-using System.Data;
 using AuthStackId.AuthStack.Configuration;
 using AuthStackId.AuthStack.Models;
 using AuthStackId.AuthStack.Storage.EfCore.Entities;
@@ -53,34 +52,59 @@ internal class EfCoreChallengeStore(IDbContextFactory<AuthStackDbContext> factor
     {
         var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         var windowFloor = DateTimeOffset.UtcNow.Subtract(limit.Window).ToUnixTimeSeconds();
+        var codeExpiry = expiresAt.ToUnixTimeSeconds();
 
         await using var ctx = factory.CreateDbContext();
-        using var tx = await ctx.Database.BeginTransactionAsync(IsolationLevel.Serializable);
-        var row = await ctx.PasskeyEmailCodes.FirstOrDefaultAsync(c => c.Email == email);
 
-        if (row is not null && row.WindowStartsAt > windowFloor)
+        // As EfCoreMagicLinkStore.TryCountSendAsync: each step is one statement that decides and writes,
+        // and the loop covers the row being created, or its window ending, between two steps.
+        for (var attempt = 0; attempt < 3; attempt++)
         {
-            if (row.Sends >= limit.MaxSends)
-                return false;
-            row.Sends++;
-        }
-        else if (row is not null)
-        {
-            row.Sends = 1;
-            row.WindowStartsAt = now;
-        }
-        else
-        {
-            row = new PasskeyEmailCodeRow { Email = email, Sends = 1, WindowStartsAt = now };
-            ctx.PasskeyEmailCodes.Add(row);
+            // In the window with a send to spare: count one and keep the new code.
+            var counted = await ctx.PasskeyEmailCodes
+                .Where(c => c.Email == email && c.WindowStartsAt > windowFloor && c.Sends < limit.MaxSends)
+                .ExecuteUpdateAsync(set => set
+                    .SetProperty(c => c.Sends, c => c.Sends + 1)
+                    .SetProperty(c => c.CodeHash, codeHash)
+                    .SetProperty(c => c.Attempts, 0)
+                    .SetProperty(c => c.ExpiresAt, codeExpiry));
+            if (counted == 1) return true;
+
+            // The window is over: start another with this send.
+            var restarted = await ctx.PasskeyEmailCodes
+                .Where(c => c.Email == email && c.WindowStartsAt <= windowFloor)
+                .ExecuteUpdateAsync(set => set
+                    .SetProperty(c => c.Sends, 1)
+                    .SetProperty(c => c.WindowStartsAt, now)
+                    .SetProperty(c => c.CodeHash, codeHash)
+                    .SetProperty(c => c.Attempts, 0)
+                    .SetProperty(c => c.ExpiresAt, codeExpiry));
+            if (restarted == 1) return true;
+
+            var row = await ctx.PasskeyEmailCodes.AsNoTracking().FirstOrDefaultAsync(c => c.Email == email);
+            if (row is not null)
+            {
+                if (row.WindowStartsAt > windowFloor && row.Sends >= limit.MaxSends)
+                    return false;
+                continue;
+            }
+
+            ctx.PasskeyEmailCodes.Add(new PasskeyEmailCodeRow
+            {
+                Email = email, Sends = 1, WindowStartsAt = now, CodeHash = codeHash, Attempts = 0, ExpiresAt = codeExpiry,
+            });
+            try
+            {
+                await ctx.SaveChangesAsync();
+                return true;
+            }
+            catch (DbUpdateException ex) when (EfCoreUserStore.IsUniqueConstraintViolation(ex))
+            {
+                ctx.ChangeTracker.Clear();
+            }
         }
 
-        row.CodeHash = codeHash;
-        row.Attempts = 0;
-        row.ExpiresAt = expiresAt.ToUnixTimeSeconds();
-        await ctx.SaveChangesAsync();
-        await tx.CommitAsync();
-        return true;
+        throw new InvalidOperationException($"Could not store an email code for '{email}': its row kept changing.");
     }
 
     public async Task<bool> ConsumeEmailCodeAsync(string email, string codeHash)

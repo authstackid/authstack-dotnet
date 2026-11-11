@@ -168,6 +168,32 @@ public class EfCoreSingleUseTests : IDisposable
     }
 
     [Fact]
+    public async Task A_magic_link_send_limit_holds_when_many_sends_arrive_at_once()
+    {
+        // The first sends also race to create the row, so the guarded insert and the retry run too.
+        var store = new EfCoreMagicLinkStore(_factory);
+        var limit = new SendLimitOptions { MaxSends = 3, WindowMinutes = 10 };
+
+        var accepted = await CountWinnersAsync(12, () => store.TryCountSendAsync("a@example.com", limit));
+
+        Assert.Equal(3, accepted);
+        Assert.False(await store.TryCountSendAsync("a@example.com", limit));
+    }
+
+    [Fact]
+    public async Task An_email_code_send_limit_holds_when_many_sends_arrive_at_once()
+    {
+        var store = new EfCoreChallengeStore(_factory);
+        var limit = new SendLimitOptions { MaxSends = 3, WindowMinutes = 60 };
+        var expires = DateTimeOffset.UtcNow.AddMinutes(10);
+
+        var accepted = await CountWinnersAsync(12, () => store.PutEmailCodeAsync("a@example.com", "code-hash", expires, limit));
+
+        Assert.Equal(3, accepted);
+        Assert.False(await store.PutEmailCodeAsync("a@example.com", "code-hash", expires, limit));
+    }
+
+    [Fact]
     public async Task Wrong_email_codes_made_at_once_all_count_against_the_attempts()
     {
         var store = new EfCoreChallengeStore(_factory);
