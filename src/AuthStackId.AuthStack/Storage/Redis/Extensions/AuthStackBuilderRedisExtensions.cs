@@ -2,6 +2,7 @@ using AuthStackId.AuthStack.Storage;
 using AuthStackId.AuthStack.Storage.Redis;
 using AuthStackId.AuthStack.Storage.Redis.Stores;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 
 namespace AuthStackId.AuthStack.Extensions;
 
@@ -26,6 +27,9 @@ public static class AuthStackBuilderRedisExtensions
             builder.Services.Configure(configure);
         else
             builder.Services.Configure<RedisOptions>(_ => { });
+
+        builder.Services.AddSingleton<IValidateOptions<RedisOptions>, RedisOptionsValidator>();
+        builder.Services.AddOptions<RedisOptions>().ValidateOnStart();
 
         builder.Services.AddSingleton<IAuthStackSessionStore, RedisSessionStore>();
         builder.Services.AddSingleton<IAuthStackSessionQuery, RedisSessionStore>();

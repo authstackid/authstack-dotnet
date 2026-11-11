@@ -21,8 +21,15 @@ public class AuthStackOptions
     /// that replaced it, instead of being treated as a stolen cookie. Covers two concurrent /refresh calls
     /// racing on the same cookie (two tabs, or an app tab and a library dashboard tab). Past this window,
     /// or past the 5-hop chain-following cap, a replay is treated as theft (RFC 6819 §5.2.2.3) and
-    /// cascade-revokes the user's sessions, as it always has.</summary>
+    /// cascade-revokes the user's sessions, as it always has. At most <see cref="MaxRotationGraceSeconds"/>:
+    /// the store keeps the marker a rotation leaves for a time of its own, and the grace is forwarded
+    /// only while that marker is there.</summary>
     public int RotationGraceSeconds { get; set; } = 10;
+
+    /// <summary>The longest <see cref="RotationGraceSeconds"/> allowed. The in-memory and DynamoDB stores
+    /// keep a rotation's marker for 5 minutes, and the Redis and EF Core stores for
+    /// <c>RotationTombstoneTtl</c>, 60 seconds unless set, which startup checks against the grace.</summary>
+    public const int MaxRotationGraceSeconds = 60;
 
     /// <summary>Which OAuth flows to enable. Defaults to Web only.</summary>
     public AuthFlows Flows { get; set; } = AuthFlows.Web;

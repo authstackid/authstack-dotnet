@@ -26,6 +26,12 @@ public sealed class AuthStackOptionsValidator : IValidateOptions<AuthStackOption
         if (options.RotationGraceSeconds < 0)
             errors.Add("AuthStackOptions.RotationGraceSeconds must not be negative.");
 
+        if (options.RotationGraceSeconds > AuthStackOptions.MaxRotationGraceSeconds)
+            errors.Add(
+                $"AuthStackOptions.RotationGraceSeconds must be at most {AuthStackOptions.MaxRotationGraceSeconds}. " +
+                "Crossed refreshes arrive within seconds of each other, and the store keeps the marker a rotation " +
+                "leaves for a limited time, after which a replay is no longer forwarded.");
+
         // Absolute cap shorter than the idle window makes the idle setting unreachable —
         // the absolute always fires first. Warn early so the misconfiguration is caught at startup.
         if (options.SessionAbsoluteMinutes.HasValue &&
