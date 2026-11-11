@@ -13,8 +13,9 @@ public interface IAuthStackStateStore
     Task<AuthStackState?> GetAsync(string stateToken);
     /// <summary>Reads a state and deletes it in one atomic step: the call that removes it gets it back,
     /// and every other call for the same token gets null, as does a token that is unknown or past its
-    /// expiry. What redeems a one-time nonce, so that two requests with the same nonce cannot both be
-    /// handed tokens.</summary>
+    /// expiry. What redeems a one-time nonce at /exchange, so that two requests with the same nonce cannot
+    /// both be handed tokens, and what takes a pending registration at /register, so that two
+    /// confirmations of it make one sign-in.</summary>
     /// <remarks>
     /// The atomicity has to come from the store. A <see cref="GetAsync"/> followed by a
     /// <see cref="DeleteAsync"/> is not it: two requests can both read the state before either deletes it.

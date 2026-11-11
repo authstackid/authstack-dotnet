@@ -13,15 +13,9 @@ namespace AuthStackId.AuthStack.Services;
 /// made.
 /// </summary>
 /// <remarks>
-/// <para>
-/// It was written out in <c>/refresh</c> alone, so the other two gave a token to a locked user, to a
-/// session whose passkey had been removed and to one past the absolute cap.
-/// </para>
-/// <para>
 /// A refusal also ends what it refuses, so the next request finds nothing to ask about: the session
 /// for an idle or capped one, every session of the user for a locked one, every session of the passkey
 /// for a removed one. A user who isn't found ends nothing: there is no one to name.
-/// </para>
 /// </remarks>
 internal static class SessionAdmission
 {
