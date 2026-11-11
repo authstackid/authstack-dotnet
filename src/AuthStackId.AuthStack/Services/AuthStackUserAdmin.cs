@@ -1,4 +1,5 @@
 using AuthStackId.AuthStack.Hooks;
+using AuthStackId.AuthStack.Models;
 using AuthStackId.AuthStack.Storage;
 using Microsoft.Extensions.Logging;
 
@@ -22,6 +23,10 @@ internal class AuthStackUserAdmin(
         var user = await users.GetAsync(userId);
         if (user is null)
             return UserAdminResult.NotFound;
+
+        // A note for admins: the tail of one longer than the store can hold is not worth a failure.
+        if (reason is not null)
+            reason = AuthStackLimits.Clamp(reason, AuthStackLimits.LockReasonLength);
 
         user.LockedAt = DateTimeOffset.UtcNow.ToString("O");
         user.LockedBy = actorId;

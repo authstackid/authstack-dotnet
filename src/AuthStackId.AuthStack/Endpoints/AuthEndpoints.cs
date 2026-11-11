@@ -226,6 +226,9 @@ public static class AuthEndpoints
                 return Fail(AuthStackErrorCodes.ProviderError, providerId);
             }
 
+            // A provider's name for the person is theirs to choose and not bounded by anything of ours.
+            userInfo = userInfo with { Name = AuthStackLimits.Clamp(userInfo.Name, AuthStackLimits.NameLength) };
+
             var existingUser = await users.GetByEmailAsync(userInfo.Email);
 
             // Extension flow: auto-create new users (extensions need tokens immediately)
@@ -621,6 +624,11 @@ public static class AuthEndpoints
             if (string.IsNullOrWhiteSpace(body.Name))
                 return ContractResults.Error(
                     StatusCodes.Status400BadRequest, AuthStackErrorCodes.ValidationError, "name is required.");
+
+            if (body.Name.Trim().Length > AuthStackLimits.NameLength)
+                return ContractResults.Error(
+                    StatusCodes.Status400BadRequest, AuthStackErrorCodes.ValidationError,
+                    $"name must be at most {AuthStackLimits.NameLength} characters.");
 
             // The state is spent by the one request that takes it, before anything is made: two
             // confirmations of one state, such as a double click, make one sign-in and not two. It
