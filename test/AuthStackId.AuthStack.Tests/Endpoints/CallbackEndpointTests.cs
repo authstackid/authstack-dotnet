@@ -48,12 +48,7 @@ public class CallbackEndpointTests
             $"/authstack/oauth/callback?code=any&state={Uri.EscapeDataString(state)}",
             HttpCompletionOption.ResponseHeadersRead);
 
-        var location = callbackResponse.Headers.Location!.ToString();
-        var nonce = new Uri(location).Query.TrimStart('?')
-            .Split('&')
-            .Select(p => p.Split('='))
-            .First(p => p[0] == "nonce")[1];
-        nonce = Uri.UnescapeDataString(nonce);
+        var nonce = TestWebApp.NonceFrom(callbackResponse);
 
         await web.Client.PostAsJsonAsync("/authstack/register", new { state = nonce, name });
     }
@@ -131,12 +126,9 @@ public class CallbackEndpointTests
         Assert.Empty(web.Hooks.SignInCalls);
 
         // Exchange returns registration_required with email
-        var location = callbackResponse.Headers.Location!.ToString();
-        var nonce = Uri.UnescapeDataString(new Uri(location).Query.TrimStart('?')
-            .Split('&').Select(p => p.Split('=')).First(p => p[0] == "nonce")[1]);
+        var nonce = TestWebApp.NonceFrom(callbackResponse);
 
-        var exchangeResponse = await web.Client.GetAsync(
-            $"/authstack/exchange?state={Uri.EscapeDataString(nonce)}");
+        var exchangeResponse = await web.ExchangeAsync(nonce);
 
         Assert.Equal(System.Net.HttpStatusCode.OK, exchangeResponse.StatusCode);
         var json = await exchangeResponse.Content.ReadFromJsonAsync<JsonElement>();
@@ -154,18 +146,16 @@ public class CallbackEndpointTests
             $"/authstack/oauth/callback?code=any&state={Uri.EscapeDataString(state)}",
             HttpCompletionOption.ResponseHeadersRead);
 
-        var location = callbackResponse.Headers.Location!.ToString();
-        var nonce = Uri.UnescapeDataString(new Uri(location).Query.TrimStart('?')
-            .Split('&').Select(p => p.Split('=')).First(p => p[0] == "nonce")[1]);
+        var nonce = TestWebApp.NonceFrom(callbackResponse);
 
         // First call returns email+displayName
-        var first = await web.Client.GetAsync($"/authstack/exchange?state={Uri.EscapeDataString(nonce)}");
+        var first = await web.ExchangeAsync(nonce);
         var firstJson = await first.Content.ReadFromJsonAsync<JsonElement>();
         Assert.Equal("registration_required", firstJson.GetProperty("status").GetString());
         Assert.Equal("test@example.com", firstJson.GetProperty("email").GetString());
 
         // Second call must return status only — no PII
-        var second = await web.Client.GetAsync($"/authstack/exchange?state={Uri.EscapeDataString(nonce)}");
+        var second = await web.ExchangeAsync(nonce);
         var secondJson = await second.Content.ReadFromJsonAsync<JsonElement>();
         Assert.Equal("registration_required", secondJson.GetProperty("status").GetString());
         Assert.False(secondJson.TryGetProperty("email", out _), "email must not be present after first reveal");
@@ -197,12 +187,9 @@ public class CallbackEndpointTests
             HttpCompletionOption.ResponseHeadersRead);
 
         // Exchange returns ok with tokens for returning user
-        var location = callbackResponse.Headers.Location!.ToString();
-        var nonce = Uri.UnescapeDataString(new Uri(location).Query.TrimStart('?')
-            .Split('&').Select(p => p.Split('=')).First(p => p[0] == "nonce")[1]);
+        var nonce = TestWebApp.NonceFrom(callbackResponse);
 
-        var exchangeResponse = await web.Client.GetAsync(
-            $"/authstack/exchange?state={Uri.EscapeDataString(nonce)}");
+        var exchangeResponse = await web.ExchangeAsync(nonce);
         var json = await exchangeResponse.Content.ReadFromJsonAsync<JsonElement>();
         Assert.Equal("ok", json.GetProperty("status").GetString());
 
@@ -375,9 +362,7 @@ public class CallbackEndpointTests
         var callbackResponse = await web.Client.GetAsync(
             $"/authstack/oauth/callback?code=any&state={Uri.EscapeDataString(state)}",
             HttpCompletionOption.ResponseHeadersRead);
-        var location = callbackResponse.Headers.Location!.ToString();
-        var nonce = Uri.UnescapeDataString(new Uri(location).Query.TrimStart('?')
-            .Split('&').Select(p => p.Split('=')).First(p => p[0] == "nonce")[1]);
+        var nonce = TestWebApp.NonceFrom(callbackResponse);
 
         using (var scope = web.GetServiceScope())
         {
@@ -470,9 +455,7 @@ public class CallbackEndpointTests
             $"/authstack/oauth/callback?code=any&state={Uri.EscapeDataString(state)}",
             HttpCompletionOption.ResponseHeadersRead);
 
-        var location = callbackResponse.Headers.Location!.ToString();
-        var nonce = Uri.UnescapeDataString(new Uri(location).Query.TrimStart('?')
-            .Split('&').Select(p => p.Split('=')).First(p => p[0] == "nonce")[1]);
+        var nonce = TestWebApp.NonceFrom(callbackResponse);
 
         // Register
         var registerResponse = await web.Client.PostAsJsonAsync("/authstack/register",

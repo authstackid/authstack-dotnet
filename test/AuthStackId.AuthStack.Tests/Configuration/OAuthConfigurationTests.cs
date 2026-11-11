@@ -118,9 +118,7 @@ public class OAuthConfigurationTests
         var callbackResponse = await client.SendAsync(callbackRequest, HttpCompletionOption.ResponseHeadersRead);
 
         // Extract nonce and complete registration so the hook fires
-        var location = callbackResponse.Headers.Location!.ToString();
-        var nonce = Uri.UnescapeDataString(
-            System.Web.HttpUtility.ParseQueryString(new Uri(location).Query)["nonce"]!);
+        var nonce = TestWebApp.NonceFrom(callbackResponse);
         await client.PostAsJsonAsync("/authstack/register",
             new { state = nonce, name = "Test User" });
 

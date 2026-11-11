@@ -467,7 +467,7 @@ public class RefreshExchangeConcurrencyTests
         public Task<HttpResponseMessage> LogoutAsync(string cookie) => SendAsync(HttpMethod.Post, "/authstack/logout", cookie);
 
         public Task<HttpResponseMessage> ExchangeAsync(string nonce) =>
-            SendAsync(HttpMethod.Get, $"/authstack/exchange?state={Uri.EscapeDataString(nonce)}", cookie: null);
+            SendAsync(HttpMethod.Post, "/authstack/exchange", cookie: null, JsonContent.Create(new { state = nonce }));
 
         public Task<HttpResponseMessage> RegisterAsync(string state, string name = "Grace") =>
             SendAsync(HttpMethod.Post, "/authstack/register", cookie: null, JsonContent.Create(new { state, name }));

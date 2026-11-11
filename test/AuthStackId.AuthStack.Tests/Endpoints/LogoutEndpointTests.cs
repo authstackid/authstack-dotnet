@@ -16,16 +16,10 @@ public class LogoutEndpointTests
             $"/authstack/oauth/callback?code=any&state={Uri.EscapeDataString(state)}",
             HttpCompletionOption.ResponseHeadersRead);
 
-        var location = callbackResponse.Headers.Location!.ToString();
-        var hashIdx = location.IndexOf('#');
-        var fragment = location[(hashIdx + 1)..];
-        var questionMarkIdx = fragment.IndexOf('?');
-        var queryPart = fragment[questionMarkIdx..];
-        var qs = System.Web.HttpUtility.ParseQueryString(queryPart);
-        var nonce = Uri.UnescapeDataString(qs["nonce"]!);
+        var nonce = TestWebApp.NonceFrom(callbackResponse);
 
         // Step 2: exchange nonce — new users must register first
-        var exchangeResponse = await web.Client.GetAsync($"/authstack/exchange?state={Uri.EscapeDataString(nonce)}");
+        var exchangeResponse = await web.ExchangeAsync(nonce);
         exchangeResponse.EnsureSuccessStatusCode();
         var tokenJson = await exchangeResponse.Content.ReadFromJsonAsync<JsonElement>();
         var status = tokenJson.GetProperty("status").GetString();

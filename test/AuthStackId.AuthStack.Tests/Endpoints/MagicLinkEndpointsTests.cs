@@ -12,9 +12,10 @@ using Microsoft.Extensions.Options;
 namespace AuthStackId.AuthStack.Tests.Endpoints;
 
 /// <summary>Covers the locked-account behavior phase 5 adds to magic-link — send silently skips a
-/// locked address (same 200 either way, preserving the enumeration defense) and verify redirects
-/// with user_locked for a locked existing user — and the per-address send limit. General magic-link
-/// send/verify coverage predates this file and does not otherwise exist yet.</summary>
+/// locked address (same 200 either way, preserving the enumeration defense) and verify answers
+/// 403 user_locked for a locked existing user — the per-address send limit, and where the link and
+/// its token go: the link opens the frontend with the token in the URL fragment, and the page posts
+/// the token to verify, so no request log holds it.</summary>
 public class MagicLinkEndpointsTests
 {
     private static async Task SeedUserAsync(TestWebApp web, string userId, string email, string? lockedAt = null)
@@ -32,8 +33,13 @@ public class MagicLinkEndpointsTests
         });
     }
 
-    private static string ExtractToken(string html) =>
-        Uri.UnescapeDataString(Regex.Match(html, "token=([^&\"]+)").Groups[1].Value);
+    private static string ExtractToken(string html) => TestWebApp.TokenFrom(html);
+
+    private static Task<HttpResponseMessage> VerifyAsync(TestWebApp web, string? token) =>
+        web.Client.PostAsJsonAsync("/authstack/magic-link/verify", new { token });
+
+    private static async Task<string?> ErrorCodeAsync(HttpResponseMessage response) =>
+        (await response.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>()).GetProperty("error").GetString();
 
     [Fact]
     public async Task Send_UnknownEmail_Returns200AndSendsEmail()
@@ -48,13 +54,13 @@ public class MagicLinkEndpointsTests
     }
 
     [Fact]
-    public async Task Send_with_a_spoofed_host_puts_the_link_on_backend_url()
+    public async Task Send_with_a_spoofed_host_puts_the_link_on_the_configured_frontend()
     {
         // The Host header is the sender's to choose. A link built from it would carry a live token
         // to whatever host they named, in a genuine email from the app's own sender.
         await using var web = await TestWebApp.CreateAsync(
             includeMagicLink: true,
-            extraConfig: new Dictionary<string, string?> { ["AuthStack:BackendUrl"] = "https://api.example.com" });
+            extraConfig: new Dictionary<string, string?> { ["AuthStack:FrontendUrl"] = "https://app.example.com" });
         using var request = new HttpRequestMessage(HttpMethod.Post, "http://evil.example/authstack/magic-link/send")
         {
             Content = JsonContent.Create(new { email = "victim@example.com" }),
@@ -63,8 +69,24 @@ public class MagicLinkEndpointsTests
         (await web.Client.SendAsync(request)).EnsureSuccessStatusCode();
 
         var html = Assert.Single(web.EmailSender!.Sent).Html;
-        Assert.Contains("https://api.example.com/authstack/magic-link/verify?token=", html);
+        Assert.Contains("https://app.example.com/auth/callback#token=", html);
         Assert.DoesNotContain("evil.example", html);
+    }
+
+    [Fact]
+    public async Task Send_without_a_frontend_url_puts_the_link_on_backend_url()
+    {
+        await using var web = await TestWebApp.CreateAsync(
+            includeMagicLink: true,
+            extraConfig: new Dictionary<string, string?>
+            {
+                ["AuthStack:FrontendUrl"] = "",
+                ["AuthStack:BackendUrl"] = "https://api.example.com",
+            });
+
+        (await web.Client.PostAsJsonAsync("/authstack/magic-link/send", new { email = "a@example.com" })).EnsureSuccessStatusCode();
+
+        Assert.Contains("https://api.example.com/auth/callback#token=", Assert.Single(web.EmailSender!.Sent).Html);
     }
 
     [Fact]
@@ -107,7 +129,7 @@ public class MagicLinkEndpointsTests
     }
 
     [Fact]
-    public async Task Verify_LockedExistingUser_RedirectsWithUserLocked()
+    public async Task Verify_LockedExistingUser_AnswersUserLocked()
     {
         await using var web = await TestWebApp.CreateAsync(includeMagicLink: true);
         await SeedUserAsync(web, "u1", "locked@example.com", lockedAt: DateTimeOffset.UtcNow.ToString("O"));
@@ -129,11 +151,11 @@ public class MagicLinkEndpointsTests
             });
         }
 
-        var response = await web.Client.GetAsync(
-            "/authstack/magic-link/verify?token=raw-test-token", HttpCompletionOption.ResponseHeadersRead);
+        var response = await VerifyAsync(web, "raw-test-token");
 
-        Assert.Equal(System.Net.HttpStatusCode.Redirect, response.StatusCode);
-        Assert.Contains("error=user_locked", response.Headers.Location!.ToString());
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Equal("user_locked", await ErrorCodeAsync(response));
+        Assert.Null(web.GetRefreshToken());
     }
 
     [Fact]
@@ -144,41 +166,68 @@ public class MagicLinkEndpointsTests
         await web.Client.PostAsJsonAsync("/authstack/magic-link/send", new { email = "new@example.com" });
         var token = ExtractToken(web.EmailSender!.Sent[0].Html);
 
-        var response = await web.Client.GetAsync(
-            $"/authstack/magic-link/verify?token={token}", HttpCompletionOption.ResponseHeadersRead);
+        var response = await VerifyAsync(web, token);
 
-        Assert.Equal(System.Net.HttpStatusCode.Redirect, response.StatusCode);
-        Assert.Contains("nonce=", response.Headers.Location!.ToString());
+        // Answers as /exchange does for a completed sign-in: no nonce to redeem afterwards.
+        response.EnsureSuccessStatusCode();
+        var body = await response.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
+        Assert.Equal("ok", body.GetProperty("status").GetString());
+        Assert.False(string.IsNullOrEmpty(body.GetProperty("accessToken").GetString()));
+        Assert.True(response.Headers.CacheControl?.NoStore);
+        Assert.NotNull(web.GetRefreshToken());
+        (await web.Client.PostAsync("/authstack/refresh", null)).EnsureSuccessStatusCode();
+        Assert.Single(web.EmailSender.Sent);
         Assert.Single(web.Hooks.SignInCalls);
         Assert.True(web.Hooks.SignInCalls[0].IsNew);
     }
 
     [Fact]
-    public async Task Verify_a_link_used_twice_redirects_with_link_expired()
+    public async Task Verify_a_link_used_twice_answers_link_expired()
     {
         await using var web = await TestWebApp.CreateAsync(includeMagicLink: true);
         await web.Client.PostAsJsonAsync("/authstack/magic-link/send", new { email = "new@example.com" });
-        var url = $"/authstack/magic-link/verify?token={ExtractToken(web.EmailSender!.Sent[0].Html)}";
-        await web.Client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead);
+        var token = ExtractToken(web.EmailSender!.Sent[0].Html);
+        (await VerifyAsync(web, token)).EnsureSuccessStatusCode();
 
-        var second = await web.Client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead);
+        var second = await VerifyAsync(web, token);
 
-        Assert.Equal(System.Net.HttpStatusCode.Redirect, second.StatusCode);
-        Assert.Equal("http://localhost:5173/auth/callback?error=link_expired", second.Headers.Location!.ToString());
+        Assert.Equal(HttpStatusCode.NotFound, second.StatusCode);
+        Assert.Equal("link_expired", await ErrorCodeAsync(second));
+    }
+
+    [Fact]
+    public async Task Verify_an_unknown_token_answers_link_expired()
+    {
+        await using var web = await TestWebApp.CreateAsync(includeMagicLink: true);
+
+        var response = await VerifyAsync(web, "never-sent");
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        Assert.Equal("link_expired", await ErrorCodeAsync(response));
     }
 
     [Theory]
-    [InlineData("/authstack/magic-link/verify")]
-    [InlineData("/authstack/magic-link/verify?token=")]
-    public async Task Verify_without_a_token_redirects_with_token_invalid(string url)
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    public async Task Verify_without_a_token_answers_validation_error(string? token)
     {
-        // Reached from an email by a navigation: a body here would render as raw text on the API origin.
         await using var web = await TestWebApp.CreateAsync(includeMagicLink: true);
 
-        var response = await web.Client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead);
+        var response = await VerifyAsync(web, token);
 
-        Assert.Equal(System.Net.HttpStatusCode.Redirect, response.StatusCode);
-        Assert.Equal("http://localhost:5173/auth/callback?error=token_invalid", response.Headers.Location!.ToString());
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal("validation_error", await ErrorCodeAsync(response));
+    }
+
+    [Fact]
+    public async Task Verify_is_not_offered_to_a_GET_so_a_token_never_travels_in_a_query_string()
+    {
+        await using var web = await TestWebApp.CreateAsync(includeMagicLink: true);
+
+        var response = await web.Client.GetAsync("/authstack/magic-link/verify?token=anything");
+
+        Assert.Equal(HttpStatusCode.MethodNotAllowed, response.StatusCode);
     }
 
     private static Task<HttpResponseMessage> SendAsync(TestWebApp web, string email) =>

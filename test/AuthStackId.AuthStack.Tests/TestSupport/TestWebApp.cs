@@ -1,6 +1,8 @@
 using System.Net.Http.Headers;
+using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.RegularExpressions;
 using AuthStackId.AuthStack.Configuration;
 using AuthStackId.AuthStack.Email;
 using AuthStackId.AuthStack.Endpoints;
@@ -187,6 +189,33 @@ public class TestWebApp : IAsyncDisposable
 
     /// <summary>Removes the CSRF binding cookie — use to simulate a missing-cookie scenario.</summary>
     public void ClearCsrfCookie() => _cookieHandler.ClearCookie("auth_state_csrf");
+
+    /// <summary>POST /exchange as the frontend makes it: the nonce, and for an extension its PKCE
+    /// verifier, in the body. Neither goes in a query string, where a request log would write it out.</summary>
+    public Task<HttpResponseMessage> ExchangeAsync(string nonce, string? verifier = null) =>
+        Client.PostAsJsonAsync("/authstack/exchange", new { state = nonce, verifier });
+
+    /// <summary>The nonce a sign-in's redirect to the frontend carries. It has to be in the URL fragment:
+    /// a query string is written to the request log of any host that logs requests.</summary>
+    public static string NonceFrom(HttpResponseMessage redirect)
+    {
+        var url = redirect.Headers.Location!.ToString();
+        var hash = url.IndexOf('#');
+        Assert.True(hash >= 0, $"The nonce must be in the URL fragment: {url}");
+        Assert.DoesNotContain("nonce=", url[..hash]);
+        return Uri.UnescapeDataString(Regex.Match(url[hash..], "nonce=([^&]+)").Groups[1].Value);
+    }
+
+    /// <summary>The token in the link of a magic-link email. It has to be in the URL fragment, for the
+    /// same reason as a nonce.</summary>
+    public static string TokenFrom(string html)
+    {
+        Assert.DoesNotContain("?token=", html);
+        Assert.DoesNotContain("&token=", html);
+        var match = Regex.Match(html, "#token=([^&\"<\\s]+)");
+        Assert.True(match.Success, "The magic link must carry its token in the URL fragment.");
+        return Uri.UnescapeDataString(match.Groups[1].Value);
+    }
 
     /// <summary>Creates a CSRF-bound state JWT and seeds the matching cookie in the jar —
     /// the same two-step setup that /login performs, usable from any test that needs to call /callback.</summary>

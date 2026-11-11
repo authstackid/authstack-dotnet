@@ -3,9 +3,17 @@ using Microsoft.AspNetCore.Http;
 
 namespace AuthStackId.AuthStack.Endpoints;
 
-/// <summary>Builds the frontend URL every browser sign-in ends on: the callback route, with
-/// <c>?nonce=</c> after a sign-in or <c>?error=</c> after a failed one.</summary>
+/// <summary>Builds the frontend URLs a browser sign-in passes through: the callback route, with
+/// <c>nonce</c> after a sign-in or <c>?error=</c> after a failed one, and the same route as a magic
+/// link's target, with <c>token</c>.</summary>
 /// <remarks>
+/// <para>
+/// A secret goes in the URL fragment, which a browser never sends to a server, so it is in no request
+/// log and no access log of the host that serves the frontend: <c>/auth/callback#nonce=…</c>, or after
+/// the hash with <see cref="AuthStackOptions.UseHashCallback"/>, <c>/#/auth/callback?nonce=…</c>. An
+/// error code names nothing secret, so it stays in the query string, where a refresh of the page
+/// keeps it.
+/// </para>
 /// <para>
 /// The address comes from configuration only, never the request's Host header, which whoever sends
 /// the request controls: <see cref="AuthStackOptions.FrontendUrl"/>, or
@@ -22,9 +30,14 @@ namespace AuthStackId.AuthStack.Endpoints;
 /// </remarks>
 internal static class FrontendCallback
 {
-    /// <summary>The callback route with the nonce the frontend redeems at /exchange.</summary>
+    /// <summary>The callback route with the nonce the frontend redeems at /exchange, in the fragment.</summary>
     internal static string Success(AuthStackOptions options, string nonce) =>
-        Build(options, [KeyValuePair.Create<string, string?>("nonce", nonce)]);
+        WithSecret(options, "nonce", nonce);
+
+    /// <summary>The callback route a magic link in an email opens, with the token in the fragment. The
+    /// page posts the token to /magic-link/verify.</summary>
+    internal static string MagicLink(AuthStackOptions options, string token) =>
+        WithSecret(options, "token", token);
 
     /// <summary>The callback route reporting a failed sign-in.</summary>
     /// <param name="provider">The provider to name, or null when there is none to name or the id
@@ -47,8 +60,20 @@ internal static class FrontendCallback
 
     private static string Build(AuthStackOptions options, IEnumerable<KeyValuePair<string, string?>> query)
     {
-        var frontendBase = string.IsNullOrEmpty(options.FrontendUrl) ? options.BackendUrl : options.FrontendUrl;
         var hash = options.UseHashCallback ? "/#" : string.Empty;
-        return $"{frontendBase}{hash}{options.FrontendCallbackPath}{QueryString.Create(query)}";
+        return $"{FrontendBase(options)}{hash}{options.FrontendCallbackPath}{QueryString.Create(query)}";
     }
+
+    /// <summary>The callback route with one secret value. With hash routing the whole route is already
+    /// after the <c>#</c>, so the value follows its <c>?</c>; otherwise the value is the fragment itself.</summary>
+    private static string WithSecret(AuthStackOptions options, string name, string value)
+    {
+        var pair = QueryString.Create(name, value);
+        return options.UseHashCallback
+            ? $"{FrontendBase(options)}/#{options.FrontendCallbackPath}{pair}"
+            : $"{FrontendBase(options)}{options.FrontendCallbackPath}#{pair.Value![1..]}";
+    }
+
+    private static string FrontendBase(AuthStackOptions options) =>
+        string.IsNullOrEmpty(options.FrontendUrl) ? options.BackendUrl : options.FrontendUrl;
 }

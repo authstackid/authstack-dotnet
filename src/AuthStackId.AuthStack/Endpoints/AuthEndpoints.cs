@@ -265,7 +265,8 @@ public static class AuthEndpoints
                 var exchangeKey = ExtensionExchange.StoreKey(extNonce, extension.Challenge);
                 await authStates.CreateAsync(exchangeKey);
                 await authStates.CompleteAsync(exchangeKey, extUser.UserId, extSessionId, extResult.RedirectUrl);
-                return Results.Redirect(QueryHelpers.AddQueryString(extension.RedirectUri, "nonce", extNonce));
+                // The nonce is a secret, so this redirect is one that logs nothing (SecretRedirect).
+                return new SecretRedirect(QueryHelpers.AddQueryString(extension.RedirectUri, "nonce", extNonce));
             }
 
             // Web flow: one-time nonce exchange — tokens are never placed in the browser URL.
@@ -296,7 +297,7 @@ public static class AuthEndpoints
                 await authStates.PendAsync(nonce, providerId, userInfo);
             }
 
-            return Results.Redirect(FrontendCallback.Success(options.Value, nonce));
+            return new SecretRedirect(FrontendCallback.Success(options.Value, nonce));
         });
 
         // POST /refresh
@@ -498,12 +499,12 @@ public static class AuthEndpoints
             });
         }
 
-        // GET /exchange?state=<nonce>[&verifier=]
+        // POST /exchange { "state": "<nonce>", "verifier": "<PKCE verifier>" }
         // Always registered: the web flow redeems its nonce here, and an extension redeems its own
-        // with the PKCE verifier it started the sign-in with.
-        group.MapGet("exchange", async (
-            string? state,
-            string? verifier,
+        // with the PKCE verifier it started the sign-in with. Both are in the body: a query string
+        // is written to the request log of any host that logs requests.
+        group.MapPost("exchange", async (
+            ExchangeRequest? body,
             IAuthStackStateStore authStates,
             IAuthStackUserStore users,
             IAuthStackSessionStore sessions,
@@ -512,6 +513,8 @@ public static class AuthEndpoints
             HttpContext context,
             ILogger<AuthService> logger) =>
         {
+            var state = body?.State;
+            var verifier = body?.Verifier;
             if (string.IsNullOrEmpty(state))
                 return ContractResults.Error(
                     StatusCodes.Status400BadRequest, AuthStackErrorCodes.ValidationError, "state is required.");
@@ -564,18 +567,7 @@ public static class AuthEndpoints
             if (admission.User is not { } user)
                 return StateNotFound();
 
-            var accessToken = auth.IssueAccessToken(user);
-
-            // Prevent caching of tokens by browsers and intermediary proxies
-            context.Response.Headers.CacheControl = "no-store";
-
-            AppendRefreshCookie(context, options.Value, sessionId, prefix);
-            if (options.Value.UseAccessTokenCookie)
-            {
-                AppendAccessTokenCookie(context, options.Value, accessToken);
-                return ContractResults.Ok(new { status = "ok", accessTokenInCookie = true, redirectUrl = redeemed.RedirectUrl });
-            }
-            return ContractResults.Ok(new { status = "ok", accessToken, redirectUrl = redeemed.RedirectUrl });
+            return SignedIn(context, options.Value, auth, user, sessionId, redeemed.RedirectUrl, prefix);
         });
 
         // POST /register — confirm opt-in registration after a new user verifies via OAuth
@@ -739,6 +731,27 @@ public static class AuthEndpoints
         }
 
         return Results.Redirect(authorizationUrl);
+    }
+
+    /// <summary>The answer to a sign-in that is complete, for /exchange and /magic-link/verify alike: the
+    /// refresh cookie is set, and the access token goes in the body, or in its cookie when
+    /// <see cref="AuthStackOptions.UseAccessTokenCookie"/> is set.</summary>
+    internal static IResult SignedIn(
+        HttpContext context, AuthStackOptions options, IAuthService auth, AuthStackUser user,
+        string sessionId, string? redirectUrl, string prefix)
+    {
+        var accessToken = auth.IssueAccessToken(user);
+
+        // Prevent caching of tokens by browsers and intermediary proxies
+        context.Response.Headers.CacheControl = "no-store";
+
+        AppendRefreshCookie(context, options, sessionId, prefix);
+        if (options.UseAccessTokenCookie)
+        {
+            AppendAccessTokenCookie(context, options, accessToken);
+            return ContractResults.Ok(new { status = "ok", accessTokenInCookie = true, redirectUrl });
+        }
+        return ContractResults.Ok(new { status = "ok", accessToken, redirectUrl });
     }
 
     /// <summary>The answer to an /exchange that has nothing to hand over: the state is unknown,

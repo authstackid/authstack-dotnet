@@ -36,8 +36,8 @@ public class ContractShapeTests
         var callback = await web.Client.GetAsync(
             $"/authstack/oauth/callback?code=any&state={Uri.EscapeDataString(state)}",
             HttpCompletionOption.ResponseHeadersRead);
-        var nonce = System.Web.HttpUtility.ParseQueryString(callback.Headers.Location!.Query)["nonce"]!;
-        await web.Client.GetAsync($"/authstack/exchange?state={Uri.EscapeDataString(nonce)}");
+        var nonce = TestWebApp.NonceFrom(callback);
+        await web.ExchangeAsync(nonce);
 
         var register = await web.Client.PostAsJsonAsync("/authstack/register", new { state = nonce, name = "Test User" });
         register.EnsureSuccessStatusCode();
@@ -83,8 +83,8 @@ public class ContractShapeTests
         var callback = await web.Client.GetAsync(
             $"/authstack/oauth/callback?code=any&state={Uri.EscapeDataString(state)}",
             HttpCompletionOption.ResponseHeadersRead);
-        var nonce = System.Web.HttpUtility.ParseQueryString(callback.Headers.Location!.Query)["nonce"]!;
-        var exchanged = await web.Client.GetFromJsonAsync<JsonElement>($"/authstack/exchange?state={Uri.EscapeDataString(nonce)}");
+        var nonce = TestWebApp.NonceFrom(callback);
+        var exchanged = await (await web.ExchangeAsync(nonce)).Content.ReadFromJsonAsync<JsonElement>();
 
         foreach (var body in new[] { registered, refreshed, exchanged })
         {
@@ -95,16 +95,28 @@ public class ContractShapeTests
     }
 
     [Theory]
-    [InlineData("/authstack/exchange")]
-    [InlineData("/authstack/exchange?state=")]
-    public async Task Exchange_without_a_state_answers_validation_error(string url)
+    [InlineData(null)]
+    [InlineData("{}")]
+    [InlineData("""{"state":""}""")]
+    public async Task Exchange_without_a_state_answers_validation_error(string? json)
     {
         await using var web = await TestWebApp.CreateAsync();
+        using var content = json is null ? null : new StringContent(json, System.Text.Encoding.UTF8, "application/json");
 
-        var response = await web.Client.GetAsync(url);
+        var response = await web.Client.PostAsync("/authstack/exchange", content);
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         Assert.Equal("validation_error",
             (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("error").GetString());
+    }
+
+    [Fact]
+    public async Task Exchange_is_not_offered_to_a_GET_so_a_nonce_never_travels_in_a_query_string()
+    {
+        await using var web = await TestWebApp.CreateAsync();
+
+        var response = await web.Client.GetAsync("/authstack/exchange?state=anything");
+
+        Assert.Equal(HttpStatusCode.MethodNotAllowed, response.StatusCode);
     }
 }

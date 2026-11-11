@@ -39,24 +39,25 @@ public class AuthStackOptions
     public List<string> ExtensionRedirectUris { get; set; } = [];
 
     /// <summary>Base URL of this backend (e.g. "https://api.example.com"), used to build the OAuth
-    /// callback URI, the link in a magic-link email and, when FrontendUrl is empty, the post-auth
-    /// redirect target. Required when magic links or an OAuth provider are enabled: those links are
-    /// never built from the request's Host header.</summary>
+    /// callback URI and, when FrontendUrl is empty, the post-auth redirect target and the link in a
+    /// magic-link email. Required when an OAuth provider is enabled: that URI is never built from
+    /// the request's Host header.</summary>
     public string BackendUrl { get; set; } = string.Empty;
 
-    /// <summary>Base URL of the frontend SPA to redirect to after OAuth sign-in
+    /// <summary>Base URL of the frontend SPA that sign-in ends on and a magic-link email opens
     /// (e.g. "http://localhost:5173"). Defaults to BackendUrl when empty.</summary>
     public string FrontendUrl { get; set; } = string.Empty;
 
     /// <summary>When true, the redirects to <see cref="FrontendCallbackPath"/>, after an OAuth or
-    /// magic-link sign-in, put it after <c>/#</c> (e.g. <c>/#/auth/callback?nonce=...</c>) for
-    /// hash-routed SPAs. When false (default), they use the path itself
-    /// (<c>/auth/callback?nonce=...</c>) for History API SPAs.</summary>
+    /// magic-link email, put it after <c>/#</c> (e.g. <c>/#/auth/callback?nonce=...</c>) for
+    /// hash-routed SPAs. When false (default), they use the path itself, with the nonce or token in
+    /// the URL fragment (<c>/auth/callback#nonce=...</c>) for History API SPAs: a secret never goes in
+    /// a query string.</summary>
     public bool UseHashCallback { get; set; } = false;
 
     /// <summary>The frontend route a sign-in ends on, where <c>&lt;authstack-callback&gt;</c> sits:
-    /// the browser is sent there with <c>?nonce=</c> after a sign-in, or <c>?error=</c> after a
-    /// failed one. <c>/auth/callback</c> by default. A path starting with <c>/</c>, without a query
+    /// the browser is sent there with a <c>nonce</c> in the fragment after a sign-in, or
+    /// <c>?error=</c> after a failed one, and a magic link opens it with a <c>token</c> in the fragment. <c>/auth/callback</c> by default. A path starting with <c>/</c>, without a query
     /// or fragment; with <see cref="UseHashCallback"/> it goes after <c>/#</c>.</summary>
     public string FrontendCallbackPath { get; set; } = "/auth/callback";
 
