@@ -31,6 +31,15 @@ public static class ServiceCollectionExtensions
     {
         services.Configure<AuthStackOptions>(configuration.GetSection(AuthStackOptions.SectionName));
 
+        // AuthStack adds its routes to these two as they are, so a trailing slash would give
+        // https://api.example.com//authstack/oauth/callback, which no provider's registered redirect
+        // URI matches. Trimmed before validation and before anything reads the options.
+        services.PostConfigure<AuthStackOptions>(options =>
+        {
+            options.BackendUrl = TrimBaseUrl(options.BackendUrl);
+            options.FrontendUrl = TrimBaseUrl(options.FrontendUrl);
+        });
+
         // Fail fast at startup if required options are missing or insecure.
         services.AddSingleton<IValidateOptions<AuthStackOptions>, AuthStackOptionsValidator>();
         services.AddSingleton<IValidateOptions<AuthStackOptions>, BackendUrlValidator>();
@@ -242,5 +251,23 @@ public static class ServiceCollectionExtensions
         builder.Services.AddSingleton<IAuthStackStatsStore, InMemoryStatsStore>();
         builder.Services.AddSingleton<IAuthStackAuditStore, InMemoryAuditStore>();
         return builder;
+    }
+
+    /// <summary>Trims the whitespace and then the trailing slashes from a base URL.</summary>
+    /// <remarks>
+    /// Whitespace goes first: a value read from an environment variable or a mounted file often ends
+    /// in a newline, which the URL parser ignores but which would hide the slash from the trim. A value
+    /// of slashes alone is kept as written, so the validator refuses it by name rather than reading it
+    /// as unset. A null, which the binder writes for a JSON <c>null</c> that blanks an inherited value,
+    /// is blank too.
+    /// </remarks>
+    /// <param name="url">The configured BackendUrl or FrontendUrl; null despite the property's type
+    /// when the configuration holds a null.</param>
+    /// <returns>The URL without surrounding whitespace or trailing slashes; blank stays blank.</returns>
+    private static string TrimBaseUrl(string? url)
+    {
+        var trimmed = url?.Trim() ?? string.Empty;
+        var withoutSlashes = trimmed.TrimEnd('/');
+        return withoutSlashes.Length == 0 ? trimmed : withoutSlashes;
     }
 }

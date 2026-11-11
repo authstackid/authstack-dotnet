@@ -41,11 +41,14 @@ public class AuthStackOptions
     /// <summary>Base URL of this backend (e.g. "https://api.example.com"), used to build the OAuth
     /// callback URI and, when FrontendUrl is empty, the post-auth redirect target and the link in a
     /// magic-link email. Required when an OAuth provider is enabled: that URI is never built from
-    /// the request's Host header.</summary>
+    /// the request's Host header. An absolute http or https URL without a query or fragment; a
+    /// trailing slash is trimmed.</summary>
     public string BackendUrl { get; set; } = string.Empty;
 
     /// <summary>Base URL of the frontend SPA that sign-in ends on and a magic-link email opens
-    /// (e.g. "http://localhost:5173"). Defaults to BackendUrl when empty.</summary>
+    /// (e.g. "http://localhost:5173"). Defaults to BackendUrl when empty. An absolute http or https
+    /// URL without a query or fragment; a trailing slash is trimmed here, but not in an app's own
+    /// CORS policy, which takes the setting as written.</summary>
     public string FrontendUrl { get; set; } = string.Empty;
 
     /// <summary>When true, the redirects to <see cref="FrontendCallbackPath"/>, after an OAuth or

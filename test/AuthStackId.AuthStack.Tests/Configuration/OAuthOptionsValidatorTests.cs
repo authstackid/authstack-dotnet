@@ -112,6 +112,67 @@ public class AuthStackOptionsValidatorTests
         Assert.True(result.Succeeded);
     }
 
+    // ── Base URLs ─────────────────────────────────────────────────────────────
+
+    private static ValidateOptionsResult ValidateUrl(string setting, string value)
+    {
+        var options = new AuthStackOptions
+        {
+            JwtSecret = "test-secret-must-be-at-least-32-chars!!",
+            JwtIssuer = "test-issuer",
+            FrontendUrl = "https://app.example.com",
+            BackendUrl = "https://api.example.com"
+        };
+        if (setting == nameof(AuthStackOptions.BackendUrl))
+            options.BackendUrl = value;
+        else
+            options.FrontendUrl = value;
+
+        return new AuthStackOptionsValidator().Validate(null, options);
+    }
+
+    [Theory]
+    [InlineData("BackendUrl", "api.example.com")]
+    [InlineData("BackendUrl", "localhost:5173")]
+    [InlineData("BackendUrl", "ftp://api.example.com")]
+    [InlineData("BackendUrl", "/api")]
+    [InlineData("FrontendUrl", "app.example.com")]
+    [InlineData("FrontendUrl", "localhost:5173")]
+    [InlineData("FrontendUrl", "ftp://app.example.com")]
+    [InlineData("FrontendUrl", "/app")]
+    public void Refuses_a_url_that_is_not_an_absolute_http_or_https_url(string setting, string value)
+    {
+        var result = ValidateUrl(setting, value);
+
+        Assert.False(result.Succeeded);
+        var failure = Assert.Single(result.Failures!);
+        Assert.Contains($"AuthStackOptions.{setting} '{value}' must be an absolute http or https URL", failure);
+    }
+
+    [Theory]
+    [InlineData("BackendUrl", "https://api.example.com?x=1")]
+    [InlineData("BackendUrl", "https://api.example.com/#top")]
+    [InlineData("FrontendUrl", "https://app.example.com?x=1")]
+    [InlineData("FrontendUrl", "https://app.example.com/#top")]
+    public void Refuses_a_url_with_a_query_or_fragment(string setting, string value)
+    {
+        var result = ValidateUrl(setting, value);
+
+        Assert.False(result.Succeeded);
+        var failure = Assert.Single(result.Failures!);
+        Assert.Contains($"AuthStackOptions.{setting} '{value}' must not have a query or fragment", failure);
+    }
+
+    [Theory]
+    [InlineData("BackendUrl", "https://api.example.com/api")]
+    [InlineData("BackendUrl", "http://localhost:5047")]
+    [InlineData("FrontendUrl", "https://app.example.com:8443")]
+    [InlineData("FrontendUrl", "http://localhost:5173")]
+    public void Accepts_an_absolute_http_or_https_url(string setting, string value)
+    {
+        Assert.True(ValidateUrl(setting, value).Succeeded);
+    }
+
     // ── Email trust policy ────────────────────────────────────────────────────
 
     private static ValidateOptionsResult ValidateWith(string id, ProviderEntry entry) =>

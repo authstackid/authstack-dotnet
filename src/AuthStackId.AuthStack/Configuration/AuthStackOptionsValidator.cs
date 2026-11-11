@@ -43,6 +43,13 @@ public sealed class AuthStackOptionsValidator : IValidateOptions<AuthStackOption
                 "The browser is redirected there after sign-in, and AuthStack never takes that " +
                 "address from the request's Host header, which whoever sends the request controls.");
 
+        errors.AddRange(ValidateBaseUrl(
+            nameof(AuthStackOptions.BackendUrl), options.BackendUrl,
+            "https://api.example.com", "the redirect URI sent to an OAuth provider"));
+        errors.AddRange(ValidateBaseUrl(
+            nameof(AuthStackOptions.FrontendUrl), options.FrontendUrl,
+            "https://app.example.com", "the address a sign-in and a magic-link email end on"));
+
         // The path is joined to the frontend's base as it is, so anything but a plain path would
         // put the nonce somewhere the frontend's route doesn't read it.
         if (!options.FrontendCallbackPath.StartsWith('/')
@@ -61,6 +68,40 @@ public sealed class AuthStackOptionsValidator : IValidateOptions<AuthStackOption
         return errors.Count > 0
             ? ValidateOptionsResult.Fail(errors)
             : ValidateOptionsResult.Success;
+    }
+
+    /// <summary>Refuses a base URL that isn't an absolute http or https URL, or that has a query or
+    /// fragment. A blank one is unset, which the checks for a missing URL handle.</summary>
+    /// <remarks>
+    /// AuthStack adds a path to these URLs to build the links it sends out, so a value without a scheme
+    /// gives links that don't work, and a query or fragment would swallow the path. A trailing slash
+    /// never gets here: <c>AddAuthStack</c> trims it before validation. A path of its own, such as
+    /// <c>https://example.com/api</c>, is fine, since the route is added after it.
+    /// </remarks>
+    /// <param name="setting">The setting's name, for the message.</param>
+    /// <param name="value">The configured URL.</param>
+    /// <param name="example">A valid value, for the message.</param>
+    /// <param name="use">What AuthStack builds from the URL, for the message.</param>
+    /// <returns>One message per refusal; empty when the URL is usable.</returns>
+    private static IEnumerable<string> ValidateBaseUrl(string setting, string value, string example, string use)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+            yield break;
+
+        if (!Uri.TryCreate(value, UriKind.Absolute, out var parsed)
+            || (parsed.Scheme != Uri.UriSchemeHttp && parsed.Scheme != Uri.UriSchemeHttps))
+        {
+            yield return
+                $"AuthStackOptions.{setting} '{value}' must be an absolute http or https URL, such as " +
+                $"{example}. AuthStack adds a path to it to build {use}, and a value that is not a " +
+                "URL gives an address that doesn't work.";
+            yield break;
+        }
+
+        if (value.IndexOfAny(['?', '#']) >= 0)
+            yield return
+                $"AuthStackOptions.{setting} '{value}' must not have a query or fragment. AuthStack adds " +
+                $"a path to it to build {use}, and a query or fragment would swallow that path.";
     }
 
     /// <summary>Refuses the extension flow without a redirect URI to send its result to, or with one
