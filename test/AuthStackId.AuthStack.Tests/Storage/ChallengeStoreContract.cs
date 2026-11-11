@@ -87,6 +87,17 @@ public abstract class ChallengeStoreContract
     }
 
     [SkippableFact]
+    public async Task EmailCode_RightHashOnTheLastTryStillConsumes()
+    {
+        await Challenges.PutEmailCodeAsync("a@example.com", "hash-1", InTenMinutes, Limit);
+
+        for (var i = 0; i < PasskeyEmailCodeLimits.MaxAttempts - 1; i++)
+            Assert.False(await Challenges.ConsumeEmailCodeAsync("a@example.com", "wrong"));
+
+        Assert.True(await Challenges.ConsumeEmailCodeAsync("a@example.com", "hash-1"));
+    }
+
+    [SkippableFact]
     public async Task EmailCode_NewCodeReplacesOldAndResetsTries()
     {
         await Challenges.PutEmailCodeAsync("a@example.com", "hash-1", InTenMinutes, Limit);

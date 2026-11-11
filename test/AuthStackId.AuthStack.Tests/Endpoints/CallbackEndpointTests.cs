@@ -24,7 +24,7 @@ public class CallbackEndpointTests
             .Replace("+", "-").Replace("/", "_").TrimEnd('=');
         var csrfHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(csrfRaw))).ToLowerInvariant();
         var (state, _) = auth.CreateStateToken(provider, csrfHash: csrfHash);
-        web.SetCsrfCookie(csrfRaw);
+        web.SetCsrfCookie(state, csrfRaw);
         return state;
     }
 
@@ -553,7 +553,7 @@ public class CallbackEndpointTests
     {
         await using var web = await TestWebApp.CreateAsync();
         var state = GetStateToken(web);
-        web.ClearCsrfCookie();
+        web.ClearCsrfCookie(state);
 
         var response = await web.Client.GetAsync(
             $"/authstack/oauth/callback?code=any&state={Uri.EscapeDataString(state)}",
@@ -568,7 +568,7 @@ public class CallbackEndpointTests
         await using var web = await TestWebApp.CreateAsync();
         var state = GetStateToken(web);
         // Replace the correct CSRF cookie with a different value
-        web.SetCsrfCookie("wrong-csrf-token-value");
+        web.SetCsrfCookie(state, "wrong-csrf-token-value");
 
         var response = await web.Client.GetAsync(
             $"/authstack/oauth/callback?code=any&state={Uri.EscapeDataString(state)}",

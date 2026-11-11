@@ -4,6 +4,13 @@ public class AuthStackOptions
 {
     public const string SectionName = "AuthStack";
 
+    /// <summary>The longest <see cref="RotationGraceSeconds"/> allowed. The in-memory and DynamoDB stores
+    /// keep a rotation's marker for 5 minutes, and the Redis and EF Core stores for
+    /// <c>RotationTombstoneTtl</c>, 60 seconds unless set, which startup checks against the grace.</summary>
+    public const int MaxRotationGraceSeconds = 60;
+
+    private Dictionary<string, ProviderEntry> _providers = new(StringComparer.OrdinalIgnoreCase);
+
     public string JwtSecret   { get; set; } = string.Empty;
     public string JwtIssuer   { get; set; } = string.Empty;
     public string JwtAudience { get; set; } = string.Empty;
@@ -21,7 +28,9 @@ public class AuthStackOptions
     /// that replaced it, instead of being treated as a stolen cookie. Covers two concurrent /refresh calls
     /// racing on the same cookie (two tabs, or an app tab and a library dashboard tab). Past this window,
     /// or past the 5-hop chain-following cap, a replay is treated as theft (RFC 6819 §5.2.2.3) and
-    /// cascade-revokes the user's sessions, as it always has.</summary>
+    /// cascade-revokes the user's sessions, as it always has. At most <see cref="MaxRotationGraceSeconds"/>:
+    /// the store keeps the marker a rotation leaves for a time of its own, and the grace is forwarded
+    /// only while that marker is there.</summary>
     public int RotationGraceSeconds { get; set; } = 10;
 
     /// <summary>Which OAuth flows to enable. Defaults to Web only.</summary>
@@ -74,8 +83,10 @@ public class AuthStackOptions
     /// <summary>Name of the HttpOnly cookie used to carry the access token when UseAccessTokenCookie is true.</summary>
     public string AccessTokenCookieName { get; set; } = "auth_at";
 
-    /// <summary>Name of the HttpOnly cookie that carries the per-login CSRF binding token.
-    /// Its SHA-256 hash is embedded in the signed state JWT so /callback can verify the two match.</summary>
+    /// <summary>The start of the name of the HttpOnly cookie that carries the per-login CSRF binding token.
+    /// Each sign-in has a cookie of its own, named with this, an underscore and a hash of the id of its
+    /// state token, so sign-ins started in two tabs of one browser do not overwrite each other. The
+    /// token's SHA-256 hash is embedded in the signed state JWT so /callback can verify the two match.</summary>
     public string StateCsrfCookieName { get; set; } = "auth_state_csrf";
 
     /// <summary>Name of the HttpOnly cookie that binds a pending registration to the browser that signed
@@ -86,5 +97,12 @@ public class AuthStackOptions
 
     // Keyed by provider id (e.g. "google", "github") so flat secret keys are stable
     // regardless of ordering: AuthStack:Providers:google:ClientSecret never shifts index.
-    public Dictionary<string, ProviderEntry> Providers { get; set; } = [];
+    // Compared without regard to case, as configuration keys are: "GitHub" there is the provider that
+    // looks itself up as "github", and with an ordinal dictionary it threw KeyNotFoundException and took
+    // down every OAuth route.
+    public Dictionary<string, ProviderEntry> Providers
+    {
+        get => _providers;
+        set => _providers = new Dictionary<string, ProviderEntry>(value, StringComparer.OrdinalIgnoreCase);
+    }
 }

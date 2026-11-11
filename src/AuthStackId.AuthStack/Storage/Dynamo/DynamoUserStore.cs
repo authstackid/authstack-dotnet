@@ -17,26 +17,73 @@ internal class DynamoUserStore(DynamoAuthDb db) : IAuthStackUserStore, IAuthStac
     public async Task<AuthStackUser?> GetByEmailAsync(string email)
     {
         // Normalize before querying so the GSI lookup matches the lowercase value stored at write time.
-        var results = await db.QueryIndexAsync<UserEntity>("email-index", "email", email.ToLowerInvariant());
+        var normalizedEmail = email.ToLowerInvariant();
+        var results = await db.QueryIndexAsync<UserEntity>("email-index", "email", normalizedEmail);
         var entity = results.FirstOrDefault();
-        return entity is null ? null : ToModel(entity);
+        if (entity is not null)
+            return ToModel(entity);
+
+        // A global secondary index is always eventually consistent and takes no consistent read, so
+        // it may not list a user created an instant ago. CreateAsync saw that user as the "already
+        // exists" of two sign-ins racing for one address, and then asks for it by email. The sentinel
+        // that CreateAsync wrote with the user is an item of the table and can be read consistently.
+        var sentinel = await db.RawClient.GetItemAsync(new GetItemRequest
+        {
+            TableName = UsersTable,
+            Key = new Dictionary<string, AttributeValue> { ["userId"] = new() { S = SentinelKey(normalizedEmail) } },
+            ConsistentRead = true
+        });
+        return sentinel.Item is { Count: > 0 } && sentinel.Item.TryGetValue("ownerId", out var owner)
+            ? await GetAsync(owner.S)
+            : null;
     }
 
     public Task SaveAsync(AuthStackUser user) =>
         db.SaveAsync(ToEntity(user));
 
+    public async Task RecordSignInAsync(AuthStackUser user)
+    {
+        var values = new Dictionary<string, AttributeValue> { [":lastLoginAt"] = new() { S = user.LastLoginAt } };
+        var update = "SET lastLoginAt = :lastLoginAt";
+
+        // An absent attribute is how "no provider identity recorded" reads back (see UserToAttributeMap).
+        var identities = ProviderIdentitiesText.ToText(user.Identities);
+        if (identities is null)
+        {
+            update += " REMOVE identities";
+        }
+        else
+        {
+            update += ", identities = :identities";
+            values[":identities"] = new() { S = identities };
+        }
+
+        try
+        {
+            await db.RawClient.UpdateItemAsync(new UpdateItemRequest
+            {
+                TableName = UsersTable,
+                Key = new Dictionary<string, AttributeValue> { ["userId"] = new() { S = user.UserId } },
+                UpdateExpression = update,
+                ExpressionAttributeValues = values,
+                // Without the condition an update would create a row for an id that is not stored.
+                ConditionExpression = "attribute_exists(userId)"
+            });
+        }
+        catch (ConditionalCheckFailedException)
+        {
+            // No such user: nothing to record.
+        }
+    }
+
     public async Task<AuthStackUser> CreateAsync(AuthStackUser user)
     {
         var normalizedEmail = user.Email.ToLowerInvariant();
 
-        // SHA-256 hash of the email guards the sentinel partition key against PII exposure
-        // in CloudTrail logs and DynamoDB Streams. See the sentinel comment block below.
-        var emailHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(normalizedEmail))).ToLowerInvariant();
-
         // "uhash#" sentinel reserves the email atomically within the users table.
         // TransactWriteItems with attribute_not_exists ensures only one concurrent registration wins.
-        var sentinelKey = "uhash#" + emailHash;
-        var usersTable = db.TablePrefix + "authstack-users";
+        var sentinelKey = SentinelKey(normalizedEmail);
+        var usersTable = UsersTable;
 
         try
         {
@@ -76,6 +123,13 @@ internal class DynamoUserStore(DynamoAuthDb db) : IAuthStackUserStore, IAuthStac
             throw new InvalidOperationException($"A user with email '{normalizedEmail}' already exists.");
         }
     }
+
+    private string UsersTable => db.TablePrefix + "authstack-users";
+
+    /// <summary>The key of the item that reserves an email address. The SHA-256 hash of the address
+    /// guards the partition key against PII exposure in CloudTrail logs and DynamoDB Streams.</summary>
+    private static string SentinelKey(string normalizedEmail) =>
+        "uhash#" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(normalizedEmail))).ToLowerInvariant();
 
     private static Dictionary<string, AttributeValue> UserToAttributeMap(AuthStackUser u)
     {

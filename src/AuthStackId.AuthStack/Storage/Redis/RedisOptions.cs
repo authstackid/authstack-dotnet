@@ -7,7 +7,8 @@ public class RedisOptions
     public string KeyPrefix { get; set; } = "authstack:";
 
     /// <summary>How long a rotated session tombstone is kept before expiry.
-    /// Long enough for in-flight requests using the old token to fail gracefully.
+    /// Long enough for in-flight requests using the old token to fail gracefully: startup refuses a
+    /// value shorter than <see cref="Configuration.AuthStackOptions.RotationGraceSeconds"/>.
     /// Defaults to 60 seconds.</summary>
     public TimeSpan RotationTombstoneTtl { get; set; } = TimeSpan.FromSeconds(60);
 }

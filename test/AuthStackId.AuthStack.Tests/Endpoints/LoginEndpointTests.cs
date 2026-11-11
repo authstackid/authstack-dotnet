@@ -94,6 +94,50 @@ public class LoginEndpointTests
         Assert.Contains("1970", csrf.Last());
     }
 
+    private static async Task<string> StartSignInAsync(TestWebApp web)
+    {
+        var login = await web.Client.GetAsync("/authstack/oauth/login?provider=test", HttpCompletionOption.ResponseHeadersRead);
+        return System.Web.HttpUtility.ParseQueryString(login.Headers.Location!.Query)["state"]!;
+    }
+
+    [Fact]
+    public async Task Two_sign_ins_started_in_one_browser_each_come_back_with_their_own_csrf_cookie()
+    {
+        // Two tabs start a sign-in before either comes back. With one cookie name the second
+        // overwrote the first's, and the first tab's callback failed csrf_invalid.
+        await using var web = await TestWebApp.CreateAsync();
+        var first = await StartSignInAsync(web);
+        var second = await StartSignInAsync(web);
+
+        Assert.NotEqual(TestWebApp.CsrfCookieNameFor(first), TestWebApp.CsrfCookieNameFor(second));
+
+        foreach (var state in new[] { first, second })
+        {
+            var callback = await web.Client.GetAsync(
+                $"/authstack/oauth/callback?code=any&state={Uri.EscapeDataString(state)}", HttpCompletionOption.ResponseHeadersRead);
+
+            var location = callback.Headers.Location!.ToString();
+            Assert.DoesNotContain("error=", location);
+            Assert.Contains("nonce=", location);
+        }
+    }
+
+    [Fact]
+    public async Task A_sign_ins_csrf_cookie_does_not_serve_another_sign_in()
+    {
+        await using var web = await TestWebApp.CreateAsync();
+        var first = await StartSignInAsync(web);
+        var second = await StartSignInAsync(web);
+        // The second tab's cookie is gone, as if it expired: the first's must not stand in for it.
+        web.ClearCsrfCookie(second);
+
+        var callback = await web.Client.GetAsync(
+            $"/authstack/oauth/callback?code=any&state={Uri.EscapeDataString(second)}", HttpCompletionOption.ResponseHeadersRead);
+
+        Assert.Contains("error=csrf_missing", callback.Headers.Location!.ToString());
+        Assert.NotNull(web.GetCsrfCookie(first));
+    }
+
     [Fact]
     public async Task Login_CsrfCookie_PathScopedToOauthCallback()
     {

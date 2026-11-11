@@ -74,6 +74,6 @@ internal static class FrontendCallback
             : $"{FrontendBase(options)}{options.FrontendCallbackPath}#{pair.Value![1..]}";
     }
 
-    private static string FrontendBase(AuthStackOptions options) =>
+    internal static string FrontendBase(AuthStackOptions options) =>
         string.IsNullOrEmpty(options.FrontendUrl) ? options.BackendUrl : options.FrontendUrl;
 }

@@ -41,7 +41,7 @@ public class LogHygieneTests
     private static async Task<List<string>> SignInAsync(TestWebApp web)
     {
         var state = web.CreateTestState("test");
-        var csrf = web.GetCsrfCookie()!;
+        var csrf = web.GetCsrfCookie(state)!;
 
         var callback = await web.Client.GetAsync(
             $"/authstack/oauth/callback?code=any&state={Uri.EscapeDataString(state)}",

@@ -47,7 +47,7 @@ public class AdminAssetsTests
         Assert.Contains("assets/%ADMIN_VERSION%/relayout.css", html);
         // The unescaped form, for <admin-app>'s version attribute rather than a URL — see
         // AdminEndpointsTests.AdminPage_ReturnsOkWithHtml for why it must not be %ADMIN_VERSION%.
-        Assert.Contains("<admin-app version=\"%ADMIN_VERSION_PLAIN%\">", html);
+        Assert.Contains("<admin-app version=\"%ADMIN_VERSION_PLAIN%\" frontend-url=\"%ADMIN_FRONTEND_URL%\">", html);
     }
 
     [Fact]

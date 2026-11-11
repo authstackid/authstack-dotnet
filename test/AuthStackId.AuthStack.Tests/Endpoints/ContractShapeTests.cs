@@ -29,6 +29,26 @@ public class ContractShapeTests
         Assert.Equal("oauth", github.GetProperty("type").GetString());
     }
 
+    [Fact]
+    public async Task Exchange_answers_a_pending_registration_with_no_store_every_time()
+    {
+        await using var web = await TestWebApp.CreateAsync();
+        var state = web.CreateTestState();
+        var callback = await web.Client.GetAsync(
+            $"/authstack/oauth/callback?code=any&state={Uri.EscapeDataString(state)}",
+            HttpCompletionOption.ResponseHeadersRead);
+        var nonce = TestWebApp.NonceFrom(callback);
+
+        var first = await web.ExchangeAsync(nonce);
+        var second = await web.ExchangeAsync(nonce);
+
+        // The first carries the email and the name; the second only the status. Both must stay out of caches.
+        var firstBody = await first.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.True(firstBody.TryGetProperty("email", out _));
+        Assert.Equal("no-store", first.Headers.CacheControl?.ToString());
+        Assert.Equal("no-store", second.Headers.CacheControl?.ToString());
+    }
+
     /// <summary>Runs a new user's sign-in to the end and returns the body /register answers.</summary>
     private static async Task<JsonElement> RegisterAsync(TestWebApp web)
     {

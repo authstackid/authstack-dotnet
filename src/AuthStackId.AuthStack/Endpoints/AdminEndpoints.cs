@@ -1,3 +1,4 @@
+using System.Net;
 using System.Reflection;
 using System.Text.Json;
 using AuthStackId.AuthStack.Configuration;
@@ -93,8 +94,10 @@ internal static class AdminEndpoints
         // on a hard reload. The page is safe to serve to anyone — it is code with no data. Never
         // cached: it is what carries AdminVersion to the browser, so a stale copy would keep
         // pointing at assets a newer release has already replaced.
-        adminGroup.MapGet("", () => ServePage(prefix)).AddEndpointFilter(NoStoreFilterAsync);
-        adminGroup.MapGet("{**path}", () => ServePage(prefix)).AddEndpointFilter(NoStoreFilterAsync);
+        adminGroup.MapGet("", (IOptions<AuthStackOptions> options) => ServePage(prefix, options.Value))
+            .AddEndpointFilter(NoStoreFilterAsync);
+        adminGroup.MapGet("{**path}", (IOptions<AuthStackOptions> options) => ServePage(prefix, options.Value))
+            .AddEndpointFilter(NoStoreFilterAsync);
 
         // Mapped before the catch-all page route above only in source order; ASP.NET routing picks
         // the more specific literal-segment match regardless of registration order, so this always
@@ -122,10 +125,11 @@ internal static class AdminEndpoints
 
     // ── Page and assets ──────────────────────────────────────────────────────────
 
-    /// <summary>Streams the embedded page, substituting the one per-request value it carries — the
-    /// mount point deep links resolve their relatively-referenced assets against — so the resource
-    /// itself stays a byte-for-byte frozen copy of what authstack-ui built.</summary>
-    private static IResult ServePage(string prefix)
+    /// <summary>Streams the embedded page, substituting the per-request values it carries — the
+    /// mount point deep links resolve their relatively-referenced assets against, the version, and
+    /// the app's address — so the resource itself stays a byte-for-byte frozen copy of what
+    /// authstack-ui built.</summary>
+    private static IResult ServePage(string prefix, AuthStackOptions options)
     {
         using var stream = ResourceAssembly.GetManifestResourceStream(ResourceRoot + "index.html");
         if (stream is null)
@@ -141,7 +145,11 @@ internal static class AdminEndpoints
             // unescaped for the <admin-app version="..."> attribute — a plain HTML attribute is not
             // a URL, and reusing the escaped form there turned "+" into a literal "%2B" on screen.
             .Replace("%ADMIN_VERSION%", Uri.EscapeDataString(AdminVersion))
-            .Replace("%ADMIN_VERSION_PLAIN%", AdminVersion);
+            .Replace("%ADMIN_VERSION_PLAIN%", AdminVersion)
+            // Where the page's "Go to sign-in" leads. A page with no session cannot read it from the
+            // config, which sits behind the admin check. It is an HTML attribute value, so it is
+            // encoded; the same address the sign-in redirects use.
+            .Replace("%ADMIN_FRONTEND_URL%", WebUtility.HtmlEncode(FrontendCallback.FrontendBase(options)));
         return Results.Content(html, "text/html; charset=utf-8");
     }
 

@@ -1,3 +1,4 @@
+using System.IdentityModel.Tokens.Jwt;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
@@ -180,18 +181,28 @@ public class TestWebApp : IAsyncDisposable
     /// <summary>Overrides the refresh token cookie — useful for testing token rotation rejection.</summary>
     public void SetRefreshToken(string value) => _cookieHandler.SetCookieValue("auth_rt", value);
 
-    /// <summary>Seeds the CSRF binding cookie — mirrors what /login sets so tests that bypass /login
-    /// can still call /callback with a valid CSRF-bound state.</summary>
-    public void SetCsrfCookie(string value) => _cookieHandler.SetCookieValue("auth_state_csrf", value);
+    /// <summary>The name of the CSRF binding cookie of the sign-in whose state token this is: its
+    /// sign-in has a cookie of its own, named after the state's id.</summary>
+    public static string CsrfCookieNameFor(string stateToken) =>
+        AuthEndpoints.CsrfCookieName(
+            new AuthStackOptions(),
+            new JwtSecurityTokenHandler().ReadJwtToken(stateToken).Claims.First(c => c.Type == "nonce").Value);
 
-    /// <summary>The CSRF binding cookie currently in the jar, or null — /callback deletes it.</summary>
-    public string? GetCsrfCookie() => _cookieHandler.GetCookieValue("auth_state_csrf");
+    /// <summary>Seeds the CSRF binding cookie of the sign-in whose state token this is — mirrors what
+    /// /login sets so tests that bypass /login can still call /callback with a valid CSRF-bound state.</summary>
+    public void SetCsrfCookie(string stateToken, string value) =>
+        _cookieHandler.SetCookieValue(CsrfCookieNameFor(stateToken), value);
+
+    /// <summary>The CSRF binding cookie of the sign-in whose state token this is, or null — /callback
+    /// deletes it.</summary>
+    public string? GetCsrfCookie(string stateToken) => _cookieHandler.GetCookieValue(CsrfCookieNameFor(stateToken));
 
     /// <summary>The registration cookie currently in the jar, or null — /register deletes it.</summary>
     public string? GetRegistrationCookie() => _cookieHandler.GetCookieValue("auth_registration");
 
-    /// <summary>Removes the CSRF binding cookie — use to simulate a missing-cookie scenario.</summary>
-    public void ClearCsrfCookie() => _cookieHandler.ClearCookie("auth_state_csrf");
+    /// <summary>Removes the CSRF binding cookie of the sign-in whose state token this is — use to simulate
+    /// a missing-cookie scenario.</summary>
+    public void ClearCsrfCookie(string stateToken) => _cookieHandler.ClearCookie(CsrfCookieNameFor(stateToken));
 
     /// <summary>POST /exchange as the frontend makes it: the nonce, and for an extension its PKCE
     /// verifier, in the body. Neither goes in a query string, where a request log would write it out.</summary>
@@ -238,7 +249,7 @@ public class TestWebApp : IAsyncDisposable
             .Replace("+", "-").Replace("/", "_").TrimEnd('=');
         var csrfHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(csrfRaw))).ToLowerInvariant();
         var (state, _) = auth.CreateStateToken(provider, csrfHash: csrfHash);
-        SetCsrfCookie(csrfRaw);
+        SetCsrfCookie(state, csrfRaw);
         return state;
     }
 

@@ -156,7 +156,7 @@ internal static class MagicLinkEndpoints
                 user  = existing;
                 isNew = false;
                 user.LastLoginAt = DateTimeOffset.UtcNow.ToString("O");
-                await users.SaveAsync(user);
+                await users.RecordSignInAsync(user);
             }
             else
             {
@@ -178,7 +178,7 @@ internal static class MagicLinkEndpoints
                         return Locked();
                     isNew = false;
                     user.LastLoginAt = DateTimeOffset.UtcNow.ToString("O");
-                    await users.SaveAsync(user);
+                    await users.RecordSignInAsync(user);
                 }
             }
 

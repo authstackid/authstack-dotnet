@@ -37,17 +37,25 @@ public static class AuthEndpoints
 
         // GET /providers — public; used by the authstack CLI and optionally by authstack-ui in dev mode.
         group.MapGet("providers", (
+            IEnumerable<IAuthStackOAuthProvider> registered,
             IOptions<AuthStackOptions> options,
             IOptions<MagicLinkOptions> magicLink,
             IOptions<PasskeyOptions> passkeys) =>
         {
-            // The type in lower case, as the contract lists it: configuration is read without regard
-            // to case, so "OIDC" there is a working provider and must not go out as "OIDC".
-            var configured = options.Value.Providers
-                .Where(kvp => !kvp.Key.Equals("magic-link", StringComparison.OrdinalIgnoreCase)
-                           && !kvp.Key.Equals(PasskeyEndpoints.ProviderName, StringComparison.OrdinalIgnoreCase)
-                           && kvp.Value.IsConfigured)
-                .Select(kvp => new { id = kvp.Key, type = kvp.Value.Type.ToLowerInvariant() });
+            // The providers /oauth/login can reach, which is the registered ones: a configured entry
+            // that nothing registered (an id the library doesn't know, a type it can't build) has no
+            // sign-in behind it, and a provider the app registered itself has no entry at all. The type
+            // in lower case, as the contract lists it: configuration is read without regard to case, so
+            // "OIDC" there is a working provider and must not go out as "OIDC". A provider with no entry
+            // says nothing of its protocol, and speaks OAuth 2.0 at least.
+            var configured = registered
+                .Select(provider => new
+                {
+                    id = provider.Name,
+                    type = options.Value.Providers.TryGetValue(provider.Name, out var entry) && entry.Type.Length > 0
+                        ? entry.Type.ToLowerInvariant()
+                        : "oauth"
+                });
 
             if (magicLink.Value.IsConfigured)
                 configured = configured.Append(new { id = "magic-link", type = "magic-link" });
@@ -136,13 +144,13 @@ public static class AuthEndpoints
             // Verify the CSRF binding: the raw cookie value must hash to the value embedded in the JWT.
             // This prevents login-CSRF — an attacker who injects their own state into the victim's
             // browser cannot produce a cookie that matches the hash in the signed JWT.
-            var csrfCookieValue = context.Request.Cookies[options.Value.StateCsrfCookieName];
+            var csrfCookieValue = context.Request.Cookies[CsrfCookieName(options.Value, payload.Nonce)];
             if (string.IsNullOrEmpty(csrfCookieValue) || string.IsNullOrEmpty(payload.CsrfHash))
                 return Fail(AuthStackErrorCodes.CsrfMissing);
             if (!string.Equals(HashCsrfToken(csrfCookieValue), payload.CsrfHash, StringComparison.Ordinal))
                 return Fail(AuthStackErrorCodes.CsrfInvalid);
             // Delete the CSRF cookie — it's single-use and bound to this state JWT only.
-            DeleteCsrfCookie(context, options.Value, prefix);
+            DeleteCsrfCookie(context, options.Value, payload.Nonce, prefix);
 
             var oauthProvider = GetProvider(providers, payload.Provider);
             if (oauthProvider is null)
@@ -218,6 +226,9 @@ public static class AuthEndpoints
                 return Fail(AuthStackErrorCodes.ProviderError, providerId);
             }
 
+            // A provider's name for the person is theirs to choose and not bounded by anything of ours.
+            userInfo = userInfo with { Name = AuthStackLimits.Clamp(userInfo.Name, AuthStackLimits.NameLength) };
+
             var existingUser = await users.GetByEmailAsync(userInfo.Email);
 
             // Extension flow: auto-create new users (extensions need tokens immediately)
@@ -234,7 +245,7 @@ public static class AuthEndpoints
                     extIsNew = false;
                     extUser.LastLoginAt = DateTimeOffset.UtcNow.ToString("O");
                     RecordIdentity(logger, extUser, providerId, userInfo.Subject);
-                    await users.SaveAsync(extUser);
+                    await users.RecordSignInAsync(extUser);
                 }
                 else
                 {
@@ -249,7 +260,7 @@ public static class AuthEndpoints
                             return Fail(AuthStackErrorCodes.UserLocked, providerId);
                         extIsNew = false;
                         RecordIdentity(logger, extUser, providerId, userInfo.Subject);
-                        await users.SaveAsync(extUser);
+                        await users.RecordSignInAsync(extUser);
                     }
                 }
 
@@ -282,7 +293,7 @@ public static class AuthEndpoints
                 // Returning user — sign in directly.
                 existingUser.LastLoginAt = DateTimeOffset.UtcNow.ToString("O");
                 RecordIdentity(logger, existingUser, providerId, userInfo.Subject);
-                await users.SaveAsync(existingUser);
+                await users.RecordSignInAsync(existingUser);
 
                 var hookResult = await hooks.OnSignedInAsync(existingUser, providerId, isNew: false);
                 await SignInStatsRecorder.RecordAsync(stats, existingUser.UserId, isNew: false, logger);
@@ -557,6 +568,10 @@ public static class AuthEndpoints
                 // under the bare state didn't come from the callback, so it isn't handed over.
                 if (!isRegistration)
                     return StateNotFound();
+
+                // The first answer carries the person's email and name, as the completed sign-in's
+                // carries a token: neither belongs in a browser or proxy cache.
+                context.Response.Headers.CacheControl = "no-store";
                 if (authState.IsEmailRevealed)
                     return ContractResults.Ok(new { status = "registration_required" });
                 await authStates.MarkEmailRevealedAsync(key);
@@ -614,6 +629,11 @@ public static class AuthEndpoints
                 return ContractResults.Error(
                     StatusCodes.Status400BadRequest, AuthStackErrorCodes.ValidationError, "name is required.");
 
+            if (body.Name.Trim().Length > AuthStackLimits.NameLength)
+                return ContractResults.Error(
+                    StatusCodes.Status400BadRequest, AuthStackErrorCodes.ValidationError,
+                    $"name must be at most {AuthStackLimits.NameLength} characters.");
+
             // The state is spent by the one request that takes it, before anything is made: two
             // confirmations of one state, such as a double click, make one sign-in and not two. It
             // stays spent when the sign-in is then refused, as a nonce does at /exchange.
@@ -641,7 +661,7 @@ public static class AuthEndpoints
                 existing.LastLoginAt = DateTimeOffset.UtcNow.ToString("O");
                 if (authState.Subject is not null)
                     ProviderIdentityRecorder.Record(existing, authState.Provider!, authState.Subject);
-                await users.SaveAsync(existing);
+                await users.RecordSignInAsync(existing);
 
                 var existingHookResult = await hooks.OnSignedInAsync(existing, authState.Provider!, isNew: false);
                 await SignInStatsRecorder.RecordAsync(stats, existing.UserId, isNew: false, logger);
@@ -734,11 +754,13 @@ public static class AuthEndpoints
         ILogger logger)
     {
         var csrfToken = GenerateCsrfToken();
-        AppendCsrfCookie(context, options, csrfToken, prefix);
-
         var oidcNonce = GenerateOidcNonce();
         var (state, stateNonce) = auth.CreateStateToken(
             provider, extension, csrfHash: HashCsrfToken(csrfToken), oidcNonce: oidcNonce);
+
+        // Named after this sign-in's state, so a second sign-in started in the same browser, in
+        // another tab, has a cookie of its own and does not overwrite this one's.
+        AppendCsrfCookie(context, options, csrfToken, stateNonce, prefix);
 
         var (codeVerifier, codeChallenge) = PkceHelper.Generate();
         await authStates.CreateAsync(stateNonce, codeVerifier);
@@ -756,7 +778,7 @@ public static class AuthEndpoints
             // redirect as a failed code exchange, to where the sign-in was to end. The state saved
             // above expires on its own, and the cookie bound to it is no use.
             logger.LogWarning(ex, "Could not start a sign-in with provider {Provider}", oauthProvider.Name);
-            DeleteCsrfCookie(context, options, prefix);
+            DeleteCsrfCookie(context, options, stateNonce, prefix);
             return Results.Redirect(extension is null
                 ? FrontendCallback.Failure(options, AuthStackErrorCodes.ProviderError, oauthProvider.Name)
                 : BuildExtensionFailureUri(extension, AuthStackErrorCodes.ProviderError, oauthProvider.Name));
@@ -811,7 +833,7 @@ public static class AuthEndpoints
 
     // Must match the actual route: /{prefix}/oauth/callback (the oauth sub-group sits between prefix and callback)
     private static string BuildCallbackUri(AuthStackOptions options, string prefix) =>
-        $"{options.BackendUrl}/{prefix.Trim('/')}/oauth/callback";
+        $"{options.BackendUrl}{RoutePath.Of(prefix, "oauth/callback")}";
 
     /// <summary>Builds the URL that reports a failed extension sign-in: the extension's own redirect
     /// URI, carrying the same <c>error</c> and <c>provider</c> as the frontend's failure URL.</summary>
@@ -927,7 +949,7 @@ public static class AuthEndpoints
             HttpOnly = true,
             Secure = true,
             SameSite = SameSiteMode.Lax,
-            Path = $"/{prefix.Trim('/')}/",
+            Path = RoutePath.Of(prefix),
             MaxAge = TimeSpan.FromMinutes(opts.SessionIdleMinutes),
         });
 
@@ -937,7 +959,7 @@ public static class AuthEndpoints
             HttpOnly = true,
             Secure = true,
             SameSite = SameSiteMode.Lax,
-            Path = $"/{prefix.Trim('/')}/",
+            Path = RoutePath.Of(prefix),
         });
 
     internal static void AppendAccessTokenCookie(HttpContext ctx, AuthStackOptions opts, string token) =>
@@ -1008,8 +1030,22 @@ public static class AuthEndpoints
     private static string HashCsrfToken(string token) =>
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token))).ToLowerInvariant();
 
-    private static void AppendCsrfCookie(HttpContext ctx, AuthStackOptions opts, string csrfToken, string prefix) =>
-        ctx.Response.Cookies.Append(opts.StateCsrfCookieName, csrfToken, new CookieOptions
+    /// <summary>How many hex characters of a hash of a state's id name its CSRF cookie. 16 are 64 bits,
+    /// more than enough to keep one browser's concurrent sign-ins apart, and keep the name short.</summary>
+    private const int CsrfCookieSuffixLength = 16;
+
+    /// <summary>The name of the cookie that binds one sign-in's callback to the browser that began it:
+    /// <see cref="AuthStackOptions.StateCsrfCookieName"/>, then an underscore and a hash of the id of
+    /// the sign-in's state token. One cookie for every sign-in meant a second tab overwrote the first's,
+    /// and the first's callback then failed <c>csrf_invalid</c>. The id is base64 with <c>/</c> and
+    /// <c>=</c> in it, which a cookie name cannot hold, so its hash is used.</summary>
+    internal static string CsrfCookieName(AuthStackOptions opts, string stateNonce) =>
+        $"{opts.StateCsrfCookieName}_" +
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(stateNonce)))[..CsrfCookieSuffixLength].ToLowerInvariant();
+
+    private static void AppendCsrfCookie(
+        HttpContext ctx, AuthStackOptions opts, string csrfToken, string stateNonce, string prefix) =>
+        ctx.Response.Cookies.Append(CsrfCookieName(opts, stateNonce), csrfToken, new CookieOptions
         {
             HttpOnly = true,
             Secure = true,
@@ -1018,17 +1054,17 @@ public static class AuthEndpoints
             SameSite = SameSiteMode.Lax,
             // Must match the actual callback route (/{prefix}/oauth/callback), not /{prefix}/callback —
             // cookie path matching requires the request path to start with Path, so the oauth/ segment is required.
-            Path = $"/{prefix.Trim('/')}/oauth/callback",
+            Path = RoutePath.Of(prefix, "oauth/callback"),
             MaxAge = TimeSpan.FromMinutes(10),
         });
 
-    private static void DeleteCsrfCookie(HttpContext ctx, AuthStackOptions opts, string prefix) =>
-        ctx.Response.Cookies.Delete(opts.StateCsrfCookieName, new CookieOptions
+    private static void DeleteCsrfCookie(HttpContext ctx, AuthStackOptions opts, string stateNonce, string prefix) =>
+        ctx.Response.Cookies.Delete(CsrfCookieName(opts, stateNonce), new CookieOptions
         {
             HttpOnly = true,
             Secure = true,
             SameSite = SameSiteMode.Lax,
-            Path = $"/{prefix.Trim('/')}/oauth/callback",
+            Path = RoutePath.Of(prefix, "oauth/callback"),
         });
 
     /// <summary>Hands the browser the secret that binds its pending registration to it (RegistrationBinding).
@@ -1040,7 +1076,7 @@ public static class AuthEndpoints
             HttpOnly = true,
             Secure = true,
             SameSite = SameSiteMode.Lax,
-            Path = $"/{prefix.Trim('/')}/",
+            Path = RoutePath.Of(prefix),
             MaxAge = RegistrationBinding.Lifetime,
         });
 
@@ -1050,6 +1086,6 @@ public static class AuthEndpoints
             HttpOnly = true,
             Secure = true,
             SameSite = SameSiteMode.Lax,
-            Path = $"/{prefix.Trim('/')}/",
+            Path = RoutePath.Of(prefix),
         });
 }

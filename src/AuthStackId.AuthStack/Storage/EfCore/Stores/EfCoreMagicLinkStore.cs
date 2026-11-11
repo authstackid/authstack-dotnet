@@ -1,4 +1,3 @@
-using System.Data;
 using AuthStackId.AuthStack.Configuration;
 using AuthStackId.AuthStack.Models;
 using AuthStackId.AuthStack.Storage.EfCore.Entities;
@@ -24,17 +23,20 @@ internal class EfCoreMagicLinkStore(IDbContextFactory<AuthStackDbContext> factor
     public async Task<MagicLinkToken?> ConsumeAsync(string tokenHash)
     {
         await using var ctx = factory.CreateDbContext();
-        // Serializable: only one concurrent caller reads and deletes the token.
-        // Note: SQLite uses database-level locking rather than row-level locking for serializable
-        // isolation — concurrency tests against SQLite validate logic, not true isolation.
-        using var tx = await ctx.Database.BeginTransactionAsync(IsolationLevel.Serializable);
         var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         var row = await ctx.MagicLinkTokens
+            .AsNoTracking()
             .FirstOrDefaultAsync(t => t.TokenHash == tokenHash && t.ExpiresAt > now);
-        if (row is null) return null; // let using block rollback — avoids double-dispose
-        ctx.MagicLinkTokens.Remove(row);
-        await ctx.SaveChangesAsync();
-        await tx.CommitAsync();
+        if (row is null) return null;
+
+        // One DELETE statement, and only the caller whose statement removed the row owns the token.
+        // A read-then-delete in a serializable transaction made the loser of two concurrent calls fail
+        // with a serialization error on PostgreSQL and SQL Server, which reached the person as a 500.
+        var deleted = await ctx.MagicLinkTokens
+            .Where(t => t.TokenHash == tokenHash && t.ExpiresAt > now)
+            .ExecuteDeleteAsync();
+        if (deleted != 1) return null;
+
         return new MagicLinkToken
         {
             TokenHash = row.TokenHash,
@@ -48,32 +50,57 @@ internal class EfCoreMagicLinkStore(IDbContextFactory<AuthStackDbContext> factor
     {
         var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         var windowFloor = DateTimeOffset.UtcNow.Subtract(limit.Window).ToUnixTimeSeconds();
+        var windowSeconds = (long)limit.Window.TotalSeconds;
 
         await using var ctx = factory.CreateDbContext();
-        // Serializable, like the passkey email codes: concurrent sends cannot both take the last one.
-        using var tx = await ctx.Database.BeginTransactionAsync(IsolationLevel.Serializable);
-        var row = await ctx.MagicLinkSends.FirstOrDefaultAsync(s => s.Email == email);
 
-        if (row is not null && row.WindowStartsAt > windowFloor)
+        // Each step is one statement that decides and writes at once, so concurrent sends cannot both
+        // take the last one, and none needs a serializable transaction, whose loser fails with a
+        // serialization error on PostgreSQL and SQL Server. A loop, since the row can be created, or its
+        // window can end, between two steps.
+        for (var attempt = 0; attempt < 3; attempt++)
         {
-            if (row.Sends >= limit.MaxSends)
-                return false;
-            row.Sends++;
-        }
-        else if (row is not null)
-        {
-            row.Sends = 1;
-            row.WindowStartsAt = now;
-        }
-        else
-        {
-            row = new MagicLinkSendRow { Email = email, Sends = 1, WindowStartsAt = now };
-            ctx.MagicLinkSends.Add(row);
+            // In the window with a send to spare: count one.
+            var counted = await ctx.MagicLinkSends
+                .Where(s => s.Email == email && s.WindowStartsAt > windowFloor && s.Sends < limit.MaxSends)
+                .ExecuteUpdateAsync(set => set.SetProperty(s => s.Sends, s => s.Sends + 1));
+            if (counted == 1) return true;
+
+            // The window is over: start another with this send.
+            var restarted = await ctx.MagicLinkSends
+                .Where(s => s.Email == email && s.WindowStartsAt <= windowFloor)
+                .ExecuteUpdateAsync(set => set
+                    .SetProperty(s => s.Sends, 1)
+                    .SetProperty(s => s.WindowStartsAt, now)
+                    .SetProperty(s => s.ExpiresAt, now + windowSeconds));
+            if (restarted == 1) return true;
+
+            var row = await ctx.MagicLinkSends.AsNoTracking().FirstOrDefaultAsync(s => s.Email == email);
+            if (row is not null)
+            {
+                // In the window at the limit: refused, and nothing is counted. Otherwise the row changed
+                // since the two statements, and they run again.
+                if (row.WindowStartsAt > windowFloor && row.Sends >= limit.MaxSends)
+                    return false;
+                continue;
+            }
+
+            ctx.MagicLinkSends.Add(new MagicLinkSendRow
+            {
+                Email = email, Sends = 1, WindowStartsAt = now, ExpiresAt = now + windowSeconds,
+            });
+            try
+            {
+                await ctx.SaveChangesAsync();
+                return true;
+            }
+            catch (DbUpdateException ex) when (EfCoreUserStore.IsUniqueConstraintViolation(ex))
+            {
+                // Another send created the row first: count against it.
+                ctx.ChangeTracker.Clear();
+            }
         }
 
-        row.ExpiresAt = row.WindowStartsAt + (long)limit.Window.TotalSeconds;
-        await ctx.SaveChangesAsync();
-        await tx.CommitAsync();
-        return true;
+        throw new InvalidOperationException($"Could not count a magic-link send for '{email}': its row kept changing.");
     }
 }

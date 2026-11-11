@@ -54,6 +54,17 @@ internal class EfCoreUserStore(IDbContextFactory<AuthStackDbContext> factory) : 
         await ctx.SaveChangesAsync();
     }
 
+    public async Task RecordSignInAsync(AuthStackUser user)
+    {
+        await using var ctx = factory.CreateDbContext();
+        var identities = ProviderIdentitiesText.ToText(user.Identities);
+        await ctx.Users
+            .Where(u => u.UserId == user.UserId)
+            .ExecuteUpdateAsync(set => set
+                .SetProperty(u => u.LastLoginAt, user.LastLoginAt)
+                .SetProperty(u => u.Identities, identities));
+    }
+
     public async Task<AuthStackUser> CreateAsync(AuthStackUser user)
     {
         await using var ctx = factory.CreateDbContext();
