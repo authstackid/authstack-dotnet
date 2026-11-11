@@ -37,7 +37,9 @@ The settings go in `appsettings.json`, under `AuthStack`:
 `JwtSecret` is a long random secret of your own, at least 32 characters, such as `openssl rand -base64 32`.
 `BackendUrl` is this app's origin: the callback address you register with each provider is
 `{BackendUrl}/authstack/oauth/callback`. `FrontendUrl` is where the web components run, and it is also the CORS
-allowed origin, so it must match the browser's origin exactly: scheme, host and port. `FrontendCallbackPath`,
+allowed origin, so it must match the browser's origin exactly: scheme, host and port. Both are absolute `http` or
+`https` URLs with no query or fragment, and the app refuses to start with anything else. A trailing slash is trimmed;
+your own CORS policy reads `FrontendUrl` as written, so trim it there too. `FrontendCallbackPath`,
 `/auth/callback` by default, is the frontend route every sign-in ends on.
 
 Each provider is an entry under `Providers`, keyed by the id the frontend's `signInItems` use. `google`, `github`
