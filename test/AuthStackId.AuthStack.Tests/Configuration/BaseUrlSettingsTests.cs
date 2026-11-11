@@ -34,6 +34,22 @@ public class BaseUrlSettingsTests
         Assert.Equal("https://api.example.com/authstack/oauth/callback", query["redirect_uri"]);
     }
 
+    [Theory]
+    [InlineData("https://api.example.com/\n")]
+    [InlineData("https://api.example.com/\r\n")]
+    [InlineData(" https://api.example.com/ ")]
+    public async Task Oauth_redirect_uri_is_the_same_with_whitespace_around_backend_url(string backendUrl)
+    {
+        // A value from an environment variable or a mounted file often ends in a newline.
+        await using var web = await TestWebApp.CreateAsync(extraConfig: Urls(backend: backendUrl));
+
+        var response = await web.Client.GetAsync(
+            "/authstack/oauth/login?provider=test", HttpCompletionOption.ResponseHeadersRead);
+
+        var query = HttpUtility.ParseQueryString(response.Headers.Location!.Query);
+        Assert.Equal("https://api.example.com/authstack/oauth/callback", query["redirect_uri"]);
+    }
+
     [Fact]
     public async Task Oauth_redirect_uri_keeps_a_path_on_backend_url()
     {
@@ -58,6 +74,32 @@ public class BaseUrlSettingsTests
             .EnsureSuccessStatusCode();
 
         Assert.Contains("https://app.example.com/auth/callback#token=", Assert.Single(web.EmailSender!.Sent).Html);
+    }
+
+    [Theory]
+    [InlineData("https://app.example.com/\n")]
+    [InlineData(" https://app.example.com/ ")]
+    public async Task Magic_link_url_is_the_same_with_whitespace_around_frontend_url(string frontendUrl)
+    {
+        await using var web = await TestWebApp.CreateAsync(
+            includeMagicLink: true, extraConfig: Urls(frontend: frontendUrl));
+
+        (await web.Client.PostAsJsonAsync("/authstack/magic-link/send", new { email = "a@example.com" }))
+            .EnsureSuccessStatusCode();
+
+        Assert.Contains("https://app.example.com/auth/callback#token=", Assert.Single(web.EmailSender!.Sent).Html);
+    }
+
+    [Fact]
+    public async Task Magic_link_url_follows_backend_url_when_frontend_url_is_only_whitespace()
+    {
+        await using var web = await TestWebApp.CreateAsync(
+            includeMagicLink: true, extraConfig: Urls(backend: "https://api.example.com", frontend: "   "));
+
+        (await web.Client.PostAsJsonAsync("/authstack/magic-link/send", new { email = "a@example.com" }))
+            .EnsureSuccessStatusCode();
+
+        Assert.Contains("https://api.example.com/auth/callback#token=", Assert.Single(web.EmailSender!.Sent).Html);
     }
 
     [Fact]
@@ -91,8 +133,10 @@ public class BaseUrlSettingsTests
     [Theory]
     [InlineData("BackendUrl", "api.example.com")]
     [InlineData("BackendUrl", "https://api.example.com?x=1")]
+    [InlineData("BackendUrl", "/")]
     [InlineData("FrontendUrl", "app.example.com")]
     [InlineData("FrontendUrl", "https://app.example.com/#top")]
+    [InlineData("FrontendUrl", "//")]
     public async Task Refuses_to_start_with_a_url_that_is_not_an_absolute_http_or_https_url(string setting, string value)
     {
         var config = new Dictionary<string, string?> { [$"AuthStack:{setting}"] = value };

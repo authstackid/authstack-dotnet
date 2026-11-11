@@ -36,8 +36,8 @@ public static class ServiceCollectionExtensions
         // URI matches. Trimmed before validation and before anything reads the options.
         services.PostConfigure<AuthStackOptions>(options =>
         {
-            options.BackendUrl = options.BackendUrl.TrimEnd('/');
-            options.FrontendUrl = options.FrontendUrl.TrimEnd('/');
+            options.BackendUrl = TrimBaseUrl(options.BackendUrl);
+            options.FrontendUrl = TrimBaseUrl(options.FrontendUrl);
         });
 
         // Fail fast at startup if required options are missing or insecure.
@@ -251,5 +251,21 @@ public static class ServiceCollectionExtensions
         builder.Services.AddSingleton<IAuthStackStatsStore, InMemoryStatsStore>();
         builder.Services.AddSingleton<IAuthStackAuditStore, InMemoryAuditStore>();
         return builder;
+    }
+
+    /// <summary>Trims the whitespace and then the trailing slashes from a base URL.</summary>
+    /// <remarks>
+    /// Whitespace goes first: a value read from an environment variable or a mounted file often ends
+    /// in a newline, which the URL parser ignores but which would hide the slash from the trim. A value
+    /// of slashes alone is kept as written, so the validator refuses it by name rather than reading it
+    /// as unset.
+    /// </remarks>
+    /// <param name="url">The configured BackendUrl or FrontendUrl.</param>
+    /// <returns>The URL without surrounding whitespace or trailing slashes; blank stays blank.</returns>
+    private static string TrimBaseUrl(string url)
+    {
+        var trimmed = url.Trim();
+        var withoutSlashes = trimmed.TrimEnd('/');
+        return withoutSlashes.Length == 0 ? trimmed : withoutSlashes;
     }
 }
