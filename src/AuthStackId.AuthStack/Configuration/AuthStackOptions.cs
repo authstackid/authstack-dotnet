@@ -4,6 +4,13 @@ public class AuthStackOptions
 {
     public const string SectionName = "AuthStack";
 
+    /// <summary>The longest <see cref="RotationGraceSeconds"/> allowed. The in-memory and DynamoDB stores
+    /// keep a rotation's marker for 5 minutes, and the Redis and EF Core stores for
+    /// <c>RotationTombstoneTtl</c>, 60 seconds unless set, which startup checks against the grace.</summary>
+    public const int MaxRotationGraceSeconds = 60;
+
+    private Dictionary<string, ProviderEntry> _providers = new(StringComparer.OrdinalIgnoreCase);
+
     public string JwtSecret   { get; set; } = string.Empty;
     public string JwtIssuer   { get; set; } = string.Empty;
     public string JwtAudience { get; set; } = string.Empty;
@@ -25,11 +32,6 @@ public class AuthStackOptions
     /// the store keeps the marker a rotation leaves for a time of its own, and the grace is forwarded
     /// only while that marker is there.</summary>
     public int RotationGraceSeconds { get; set; } = 10;
-
-    /// <summary>The longest <see cref="RotationGraceSeconds"/> allowed. The in-memory and DynamoDB stores
-    /// keep a rotation's marker for 5 minutes, and the Redis and EF Core stores for
-    /// <c>RotationTombstoneTtl</c>, 60 seconds unless set, which startup checks against the grace.</summary>
-    public const int MaxRotationGraceSeconds = 60;
 
     /// <summary>Which OAuth flows to enable. Defaults to Web only.</summary>
     public AuthFlows Flows { get; set; } = AuthFlows.Web;
@@ -92,8 +94,6 @@ public class AuthStackOptions
     /// /register find the registration only with it, so the state in the URL is of no use in another
     /// browser. It lasts as long as the pending registration, ten minutes.</summary>
     public string RegistrationCookieName { get; set; } = "auth_registration";
-
-    private Dictionary<string, ProviderEntry> _providers = new(StringComparer.OrdinalIgnoreCase);
 
     // Keyed by provider id (e.g. "google", "github") so flat secret keys are stable
     // regardless of ordering: AuthStack:Providers:google:ClientSecret never shifts index.
