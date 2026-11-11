@@ -10,14 +10,10 @@ using Microsoft.Extensions.Logging.Abstractions;
 namespace AuthStackId.AuthStack.Tests.Endpoints;
 
 /// <summary>The destination a sign-in hook chooses is sent to the frontend, which navigates there on its
-/// own, so the backend lets through only a path on the app or an origin the app named.</summary>
+/// own, so the backend lets through only a path on the app or a URL on the app's own origin.</summary>
 public class HookRedirectTests
 {
-    private static readonly AuthStackOptions Configured = new()
-    {
-        FrontendUrl = "https://app.example.com",
-        RedirectOrigins = ["https://admin.example.com", "http://localhost:3000"],
-    };
+    private static readonly AuthStackOptions Configured = new() { FrontendUrl = "https://app.example.com" };
 
     [Theory]
     [InlineData("/")]
@@ -25,9 +21,7 @@ public class HookRedirectTests
     [InlineData("/invite/accept?code=abc#step-2")]
     [InlineData("https://app.example.com/welcome")]
     [InlineData("https://APP.example.com:443/welcome")]
-    [InlineData("https://admin.example.com/")]
-    [InlineData("http://localhost:3000/dashboard")]
-    public void Lets_through_a_path_on_the_app_and_a_url_on_an_allowed_origin(string url)
+    public void Lets_through_a_path_on_the_app_and_a_url_on_its_origin(string url)
     {
         Assert.Equal(url, HookRedirect.Of(AuthStackResult.Redirect(url), Configured, NullLogger.Instance));
     }
@@ -38,7 +32,8 @@ public class HookRedirectTests
     [InlineData("https://app.example.com.evil.example/")]
     [InlineData("https://evil.example/https://app.example.com")]
     [InlineData("https://app.example.com@evil.example/")]
-    [InlineData("https://admin.example.com:8443/")]
+    [InlineData("https://app.example.com:8443/")]
+    [InlineData("https://admin.example.com/")]
     [InlineData("http://app.example.com/welcome")]
     // A path that a browser reads as a host.
     [InlineData("//evil.example")]
@@ -83,7 +78,6 @@ public class HookRedirectTests
         var entry = Assert.Single(logs.Entries);
         Assert.Equal(LogLevel.Warning, entry.Level);
         Assert.Contains("https://evil.example", entry.Text);
-        Assert.Contains("RedirectOrigins", entry.Text);
         Assert.DoesNotContain("secret-value", entry.Text);
     }
 

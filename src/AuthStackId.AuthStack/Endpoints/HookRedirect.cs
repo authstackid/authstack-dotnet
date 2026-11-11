@@ -15,10 +15,11 @@ namespace AuthStackId.AuthStack.Endpoints;
 /// </para>
 /// <para>
 /// A URL passes when it is a path on the app (starts with one <c>/</c>), or an absolute http or https
-/// URL on the frontend's own origin (<see cref="AuthStackOptions.FrontendUrl"/>) or one listed in
-/// <see cref="AuthStackOptions.RedirectOrigins"/>. Anything else is dropped, so the person lands where
-/// the frontend's <c>redirects.signedIn</c> sends them, and the app learns why from a warning in its
-/// log.
+/// URL on the app's own origin: <see cref="AuthStackOptions.FrontendUrl"/>, or
+/// <see cref="AuthStackOptions.BackendUrl"/> when that is empty. The frontend follows nothing else, so
+/// a destination on another origin would only be dropped there. Anything that fails is dropped, so the
+/// person lands where the frontend's <c>redirects.signedIn</c> sends them, and the app learns why from
+/// a warning in its log.
 /// </para>
 /// </remarks>
 internal static class HookRedirect
@@ -33,14 +34,14 @@ internal static class HookRedirect
         if (string.IsNullOrEmpty(url))
             return null;
 
-        if (IsPathOnTheApp(url) || IsOnAllowedOrigin(url, options))
+        if (IsPathOnTheApp(url) || IsOnTheAppsOrigin(url, options))
             return url;
 
-        // The URL is not logged: a hook may put a token or an address in it. Its origin says which
-        // setting to add, if it was meant.
+        // The URL is not logged: a hook may put a token or an address in it. Its origin says where it
+        // pointed.
         logger.LogWarning(
-            "The OnSignedInAsync hook returned a redirect URL that is not a path on the app and not on an allowed origin, so it is ignored. "
-            + "Origin: {Origin}. Allow an origin of your own with AuthStack:RedirectOrigins.",
+            "The OnSignedInAsync hook returned a redirect URL that is not a path on the app and not on the app's own origin, so it is ignored. "
+            + "Origin: {Origin}.",
             Uri.TryCreate(url, UriKind.Absolute, out var parsed) ? parsed.GetLeftPart(UriPartial.Authority) : "(not an absolute URL)");
         return null;
     }
@@ -53,27 +54,18 @@ internal static class HookRedirect
         && (url.Length == 1 || url[1] is not ('/' or '\\'))
         && !HasControlOrBackslash(url);
 
-    private static bool IsOnAllowedOrigin(string url, AuthStackOptions options)
+    private static bool IsOnTheAppsOrigin(string url, AuthStackOptions options)
     {
+        var appBase = string.IsNullOrEmpty(options.FrontendUrl) ? options.BackendUrl : options.FrontendUrl;
         if (HasControlOrBackslash(url)
             || !Uri.TryCreate(url, UriKind.Absolute, out var uri)
             || uri.Scheme is not ("http" or "https")
-            || uri.UserInfo.Length > 0)
+            || uri.UserInfo.Length > 0
+            || !Uri.TryCreate(appBase, UriKind.Absolute, out var app))
             return false;
 
-        var origin = uri.GetLeftPart(UriPartial.Authority);
-        return AllowedOrigins(options).Any(allowed => string.Equals(allowed, origin, StringComparison.OrdinalIgnoreCase));
-    }
-
-    /// <summary>The frontend's own origin, then the ones listed, each as <c>scheme://host[:port]</c>.</summary>
-    private static IEnumerable<string> AllowedOrigins(AuthStackOptions options)
-    {
-        var frontend = string.IsNullOrEmpty(options.FrontendUrl) ? options.BackendUrl : options.FrontendUrl;
-        foreach (var configured in options.RedirectOrigins.Prepend(frontend))
-        {
-            if (Uri.TryCreate(configured, UriKind.Absolute, out var uri))
-                yield return uri.GetLeftPart(UriPartial.Authority);
-        }
+        return string.Equals(
+            uri.GetLeftPart(UriPartial.Authority), app.GetLeftPart(UriPartial.Authority), StringComparison.OrdinalIgnoreCase);
     }
 
     private static bool HasControlOrBackslash(string url) =>

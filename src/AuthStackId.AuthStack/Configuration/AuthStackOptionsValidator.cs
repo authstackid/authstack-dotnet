@@ -59,8 +59,6 @@ public sealed class AuthStackOptionsValidator : IValidateOptions<AuthStackOption
                 $"AuthStackOptions.FrontendCallbackPath '{options.FrontendCallbackPath}' must be a path that " +
                 "starts with a single '/', with no query or fragment, such as '/auth/callback'.");
 
-        errors.AddRange(ValidateRedirectOrigins(options.RedirectOrigins));
-
         foreach (var (id, entry) in options.Providers)
             errors.AddRange(ValidateEmailTrust(id, entry));
 
@@ -104,31 +102,6 @@ public sealed class AuthStackOptionsValidator : IValidateOptions<AuthStackOption
             yield return
                 $"AuthStackOptions.{setting} '{value}' must not have a query or fragment. AuthStack adds " +
                 $"a path to it to build {use}, and a query or fragment would swallow that path.";
-    }
-
-    /// <summary>Refuses an origin a sign-in hook may redirect to that isn't one: an absolute http or https
-    /// URL with no path, query, fragment or credentials.</summary>
-    /// <remarks>
-    /// An origin is compared whole, so an entry with a path would never match and would only look like
-    /// it allowed something. Better to refuse it at startup than to leave the app wondering why its
-    /// redirect is ignored.
-    /// </remarks>
-    /// <param name="origins">The configured <see cref="AuthStackOptions.RedirectOrigins"/>.</param>
-    /// <returns>One message per refusal; empty when the list is usable.</returns>
-    private static IEnumerable<string> ValidateRedirectOrigins(IEnumerable<string> origins)
-    {
-        foreach (var origin in origins)
-        {
-            if (!Uri.TryCreate(origin, UriKind.Absolute, out var parsed)
-                || (parsed.Scheme != Uri.UriSchemeHttp && parsed.Scheme != Uri.UriSchemeHttps)
-                || parsed.UserInfo.Length > 0
-                || parsed.PathAndQuery != "/"
-                || origin.IndexOfAny(['?', '#']) >= 0)
-                yield return
-                    $"AuthStackOptions.RedirectOrigins entry '{origin}' must be an origin: an absolute http or " +
-                    "https URL with no path, query, fragment or credentials, such as https://app.example.com. " +
-                    "A destination from a sign-in hook is allowed only when its origin matches one exactly.";
-        }
     }
 
     /// <summary>Refuses the extension flow without a redirect URI to send its result to, or with one
