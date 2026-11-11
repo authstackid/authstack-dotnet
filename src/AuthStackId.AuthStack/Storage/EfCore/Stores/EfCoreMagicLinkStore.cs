@@ -24,17 +24,20 @@ internal class EfCoreMagicLinkStore(IDbContextFactory<AuthStackDbContext> factor
     public async Task<MagicLinkToken?> ConsumeAsync(string tokenHash)
     {
         await using var ctx = factory.CreateDbContext();
-        // Serializable: only one concurrent caller reads and deletes the token.
-        // Note: SQLite uses database-level locking rather than row-level locking for serializable
-        // isolation — concurrency tests against SQLite validate logic, not true isolation.
-        using var tx = await ctx.Database.BeginTransactionAsync(IsolationLevel.Serializable);
         var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         var row = await ctx.MagicLinkTokens
+            .AsNoTracking()
             .FirstOrDefaultAsync(t => t.TokenHash == tokenHash && t.ExpiresAt > now);
-        if (row is null) return null; // let using block rollback — avoids double-dispose
-        ctx.MagicLinkTokens.Remove(row);
-        await ctx.SaveChangesAsync();
-        await tx.CommitAsync();
+        if (row is null) return null;
+
+        // One DELETE statement, and only the caller whose statement removed the row owns the token.
+        // A read-then-delete in a serializable transaction made the loser of two concurrent calls fail
+        // with a serialization error on PostgreSQL and SQL Server, which reached the person as a 500.
+        var deleted = await ctx.MagicLinkTokens
+            .Where(t => t.TokenHash == tokenHash && t.ExpiresAt > now)
+            .ExecuteDeleteAsync();
+        if (deleted != 1) return null;
+
         return new MagicLinkToken
         {
             TokenHash = row.TokenHash,

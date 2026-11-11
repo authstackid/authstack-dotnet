@@ -25,16 +25,19 @@ internal class EfCoreChallengeStore(IDbContextFactory<AuthStackDbContext> factor
     public async Task<PasskeyChallenge?> ConsumeAsync(string challengeId)
     {
         await using var ctx = factory.CreateDbContext();
-        // Serializable: only one concurrent caller reads and deletes the challenge — the same
-        // shape as EfCoreMagicLinkStore.ConsumeAsync, with the same SQLite caveat.
-        using var tx = await ctx.Database.BeginTransactionAsync(IsolationLevel.Serializable);
         var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         var row = await ctx.PasskeyChallenges
+            .AsNoTracking()
             .FirstOrDefaultAsync(c => c.ChallengeId == challengeId && c.ExpiresAt >= now);
         if (row is null) return null;
-        ctx.PasskeyChallenges.Remove(row);
-        await ctx.SaveChangesAsync();
-        await tx.CommitAsync();
+
+        // One DELETE statement, and only the caller whose statement removed the row owns the challenge
+        // — the same shape as EfCoreMagicLinkStore.ConsumeAsync.
+        var deleted = await ctx.PasskeyChallenges
+            .Where(c => c.ChallengeId == challengeId && c.ExpiresAt >= now)
+            .ExecuteDeleteAsync();
+        if (deleted != 1) return null;
+
         return new PasskeyChallenge
         {
             ChallengeId = row.ChallengeId,
@@ -83,21 +86,20 @@ internal class EfCoreChallengeStore(IDbContextFactory<AuthStackDbContext> factor
     public async Task<bool> ConsumeEmailCodeAsync(string email, string codeHash)
     {
         await using var ctx = factory.CreateDbContext();
-        using var tx = await ctx.Database.BeginTransactionAsync(IsolationLevel.Serializable);
-        var row = await ctx.PasskeyEmailCodes.FirstOrDefaultAsync(c => c.Email == email);
-        if (row is null) return false;
+        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
 
-        var matched = row.CodeHash == codeHash
-            && row.Attempts < PasskeyEmailCodeLimits.MaxAttempts
-            && row.ExpiresAt >= DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        // A matching code is spent by one DELETE statement that only one caller can win.
+        var spent = await ctx.PasskeyEmailCodes
+            .Where(c => c.Email == email && c.CodeHash == codeHash
+                && c.Attempts < PasskeyEmailCodeLimits.MaxAttempts && c.ExpiresAt >= now)
+            .ExecuteDeleteAsync();
+        if (spent == 1) return true;
 
-        if (matched)
-            ctx.PasskeyEmailCodes.Remove(row);
-        else
-            row.Attempts++;
-
-        await ctx.SaveChangesAsync();
-        await tx.CommitAsync();
-        return matched;
+        // Any other answer is a miss against the code, counted in one statement so that misses made
+        // at once all count. No code for the address updates no row.
+        await ctx.PasskeyEmailCodes
+            .Where(c => c.Email == email)
+            .ExecuteUpdateAsync(set => set.SetProperty(c => c.Attempts, c => c.Attempts + 1));
+        return false;
     }
 }
