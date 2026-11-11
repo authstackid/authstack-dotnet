@@ -258,13 +258,15 @@ public static class ServiceCollectionExtensions
     /// Whitespace goes first: a value read from an environment variable or a mounted file often ends
     /// in a newline, which the URL parser ignores but which would hide the slash from the trim. A value
     /// of slashes alone is kept as written, so the validator refuses it by name rather than reading it
-    /// as unset.
+    /// as unset. A null, which the binder writes for a JSON <c>null</c> that blanks an inherited value,
+    /// is blank too.
     /// </remarks>
-    /// <param name="url">The configured BackendUrl or FrontendUrl.</param>
+    /// <param name="url">The configured BackendUrl or FrontendUrl; null despite the property's type
+    /// when the configuration holds a null.</param>
     /// <returns>The URL without surrounding whitespace or trailing slashes; blank stays blank.</returns>
-    private static string TrimBaseUrl(string url)
+    private static string TrimBaseUrl(string? url)
     {
-        var trimmed = url.Trim();
+        var trimmed = url?.Trim() ?? string.Empty;
         var withoutSlashes = trimmed.TrimEnd('/');
         return withoutSlashes.Length == 0 ? trimmed : withoutSlashes;
     }

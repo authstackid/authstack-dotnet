@@ -1,6 +1,13 @@
 using System.Net.Http.Json;
+using System.Text;
 using System.Web;
+using AuthStackId.AuthStack.Configuration;
+using AuthStackId.AuthStack.Extensions;
 using AuthStackId.AuthStack.Tests.TestSupport;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 
 namespace AuthStackId.AuthStack.Tests.Configuration;
@@ -128,6 +135,37 @@ public class BaseUrlSettingsTests
             "/authstack/oauth/login?provider=unknown", HttpCompletionOption.ResponseHeadersRead);
 
         Assert.Equal(expected, response.Headers.Location!.ToString());
+    }
+
+    [Theory]
+    [InlineData("\"https://api.example.com\"", "null", "https://api.example.com", "")]
+    [InlineData("null", "\"https://app.example.com/\"", "", "https://app.example.com")]
+    public async Task A_json_null_is_an_unset_url(
+        string backendJson, string frontendJson, string expectedBackend, string expectedFrontend)
+    {
+        // A null in an environment-specific appsettings file blanks an inherited value. The JSON goes
+        // straight into the host's configuration: TestWebApp chains its own, which drops null values.
+        var json = $$"""
+            {
+              "AuthStack": {
+                "JwtSecret": "test-secret-must-be-at-least-32-chars!!",
+                "JwtIssuer": "test-issuer",
+                "BackendUrl": {{backendJson}},
+                "FrontendUrl": {{frontendJson}}
+              }
+            }
+            """;
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseTestServer();
+        builder.Configuration.AddJsonStream(new MemoryStream(Encoding.UTF8.GetBytes(json)));
+        builder.Services.AddAuthStack(builder.Configuration).AddInMemoryStores();
+        await using var app = builder.Build();
+
+        await app.StartAsync();
+
+        var options = app.Services.GetRequiredService<IOptions<AuthStackOptions>>().Value;
+        Assert.Equal(expectedBackend, options.BackendUrl);
+        Assert.Equal(expectedFrontend, options.FrontendUrl);
     }
 
     [Theory]
