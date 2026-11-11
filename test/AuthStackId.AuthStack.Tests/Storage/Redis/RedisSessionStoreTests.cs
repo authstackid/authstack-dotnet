@@ -32,6 +32,11 @@ public class RedisSessionStoreTests
 
     private static string LoginAt() => DateTimeOffset.UtcNow.ToString("O");
 
+    /// <summary>A session is keyed by the hash of its id, and the user's index lists those hashes.</summary>
+    private static string SessionKey(string sessionId) => $"authstack:session:{SecretKey.Of(sessionId)}";
+
+    private static RedisValue Member(string sessionId) => SecretKey.Of(sessionId);
+
     [Fact]
     public async Task GetAsync_ReturnsSession()
     {
@@ -41,7 +46,7 @@ public class RedisSessionStoreTests
             LoginAt = LoginAt(), ExpiresAt = DateTimeOffset.UtcNow.AddDays(30).ToString("O"),
             CreatedAt = DateTimeOffset.UtcNow.ToString("O")
         };
-        _mockDb.Setup(d => d.StringGetAsync("authstack:session:session-1", CommandFlags.None))
+        _mockDb.Setup(d => d.StringGetAsync(SessionKey("session-1"), CommandFlags.None))
             .ReturnsAsync((RedisValue)JsonSerializer.Serialize(stored, JsonOptions));
 
         var result = await _sut.GetAsync("session-1");
@@ -60,7 +65,7 @@ public class RedisSessionStoreTests
             LoginAt = LoginAt(), ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(-1).ToString("O"),
             CreatedAt = DateTimeOffset.UtcNow.ToString("O")
         };
-        _mockDb.Setup(d => d.StringGetAsync("authstack:session:session-1", CommandFlags.None))
+        _mockDb.Setup(d => d.StringGetAsync(SessionKey("session-1"), CommandFlags.None))
             .ReturnsAsync((RedisValue)JsonSerializer.Serialize(expired, JsonOptions));
 
         var result = await _sut.GetAsync("session-1");
@@ -120,7 +125,7 @@ public class RedisSessionStoreTests
         };
 
         _mockDb.Setup(d => d.SetMembersAsync("authstack:user_sessions:user-1", CommandFlags.None))
-            .ReturnsAsync([(RedisValue)"s-older", (RedisValue)"s-newer"]);
+            .ReturnsAsync([Member("s-older"), Member("s-newer")]);
         _mockDb.Setup(d => d.StringGetAsync(It.IsAny<RedisKey[]>(), CommandFlags.None))
             .ReturnsAsync([
                 (RedisValue)JsonSerializer.Serialize(older, JsonOptions),
@@ -153,7 +158,7 @@ public class RedisSessionStoreTests
         };
 
         _mockDb.Setup(d => d.SetMembersAsync("authstack:user_sessions:user-1", CommandFlags.None))
-            .ReturnsAsync([(RedisValue)"s-live", (RedisValue)"s-rotated", (RedisValue)"s-expired"]);
+            .ReturnsAsync([Member("s-live"), Member("s-rotated"), Member("s-expired")]);
         _mockDb.Setup(d => d.StringGetAsync(It.IsAny<RedisKey[]>(), CommandFlags.None))
             .ReturnsAsync([
                 (RedisValue)JsonSerializer.Serialize(live, JsonOptions),

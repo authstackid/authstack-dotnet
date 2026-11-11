@@ -31,11 +31,12 @@ obj.expiresAt = ARGV[3]
 redis.call('SET', KEYS[1], cjson.encode(obj), 'EX', ARGV[4])
 return 1";
 
-    // The user's index is a set of their session ids, so "sign out everywhere" can find them. These
-    // scripts keep it in step with the sessions. They read and delete session keys named by the
-    // index, so a Redis node must hold both: Redis Cluster would put them in different slots.
+    // The user's index is a set of the hashes of their session ids (SecretKey), so "sign out
+    // everywhere" can find them. These scripts keep it in step with the sessions. They read and delete
+    // session keys named by the index, so a Redis node must hold both: Redis Cluster would put them in
+    // different slots.
 
-    // KEYS[1] session key, KEYS[2] the user's index. ARGV: session json, ttl (s), session id, key prefix.
+    // KEYS[1] session key, KEYS[2] the user's index. ARGV: session json, ttl (s), session id hash, key prefix.
     // Stores the session and indexes it in one step, so no session is ever live without being indexed,
     // and drops every id whose session is gone: deleted, expired, or a rotation tombstone that has
     // run out. The index lasts the idle timeout from the newest session, so no session outlives it.
@@ -48,8 +49,8 @@ redis.call('SADD', KEYS[2], ARGV[3])
 redis.call('EXPIRE', KEYS[2], ARGV[2])
 return 1";
 
-    // KEYS[1] session key. ARGV: key prefix, session id. Deletes the session and takes its id out of
-    // its user's index. A session already gone has no user to look up: its id leaves the index with
+    // KEYS[1] session key. ARGV: key prefix, session id hash. Deletes the session and takes its id
+    // out of its user's index. A session already gone has no user to look up: its id leaves the index with
     // the next create.
     private const string DeleteScript = @"
 local value = redis.call('GET', KEYS[1])
@@ -76,7 +77,10 @@ return 1";
         PropertyNameCaseInsensitive = true
     };
 
-    private string SessionKey(string sessionId) => $"{_prefix}session:{sessionId}";
+    // A key never holds the session id, which is the refresh cookie (see SecretKey). The index holds the
+    // hashes, so SessionKeyOf names a session from what the index lists.
+    private string SessionKey(string sessionId) => SessionKeyOf(SecretKey.Of(sessionId));
+    private string SessionKeyOf(string sessionIdHash) => $"{_prefix}session:{sessionIdHash}";
     private string UserSessionsKey(string userId) => $"{_prefix}user_sessions:{userId}";
 
     public async Task<AuthStackSession> CreateAsync(string userId, string sessionId, string provider, string loginAt, string? credentialId = null)
@@ -96,7 +100,7 @@ return 1";
         await _db.ScriptEvaluateAsync(
             CreateScript,
             [SessionKey(sessionId), UserSessionsKey(userId)],
-            [JsonSerializer.Serialize(session, JsonOptions), _sessionIdleMinutes * 60L, sessionId, _prefix]);
+            [JsonSerializer.Serialize(session, JsonOptions), _sessionIdleMinutes * 60L, SecretKey.Of(sessionId), _prefix]);
         return session;
     }
 
@@ -131,26 +135,26 @@ return 1";
         var ids = await _db.SetMembersAsync(UserSessionsKey(userId));
         if (ids.Length == 0) return;
 
-        var values = await _db.StringGetAsync(ids.Select(id => (RedisKey)SessionKey(id!)).ToArray());
+        var values = await _db.StringGetAsync(ids.Select(id => (RedisKey)SessionKeyOf(id!)).ToArray());
         for (var i = 0; i < ids.Length; i++)
         {
             if (values[i].IsNullOrEmpty) continue;
             var session = JsonSerializer.Deserialize<AuthStackSession>(values[i].ToString(), JsonOptions);
             if (session?.CredentialId != credentialId) continue;
-            await _db.KeyDeleteAsync(SessionKey(ids[i]!));
+            await _db.KeyDeleteAsync(SessionKeyOf(ids[i]!));
             await _db.SetRemoveAsync(UserSessionsKey(userId), ids[i]);
         }
     }
 
     public Task DeleteAsync(string sessionId) =>
-        _db.ScriptEvaluateAsync(DeleteScript, [SessionKey(sessionId)], [_prefix, sessionId]);
+        _db.ScriptEvaluateAsync(DeleteScript, [SessionKey(sessionId)], [_prefix, SecretKey.Of(sessionId)]);
 
     public async Task<IReadOnlyList<AuthStackSession>> GetActiveSessionsAsync(string userId)
     {
         var ids = await _db.SetMembersAsync(UserSessionsKey(userId));
         if (ids.Length == 0) return [];
 
-        var keys = ids.Select(id => (RedisKey)SessionKey(id!)).ToArray();
+        var keys = ids.Select(id => (RedisKey)SessionKeyOf(id!)).ToArray();
         var values = await _db.StringGetAsync(keys);
 
         var now = DateTimeOffset.UtcNow;

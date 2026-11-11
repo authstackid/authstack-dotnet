@@ -6,6 +6,7 @@ using AuthStackId.AuthStack.Storage.Dynamo;
 using AuthStackId.AuthStack.Storage.EfCore;
 using AuthStackId.AuthStack.Storage.EfCore.Stores;
 using AuthStackId.AuthStack.Storage.InMemory;
+using AuthStackId.AuthStack.Storage.Redis;
 using AuthStackId.AuthStack.Storage.Redis.Stores;
 using AuthStackId.AuthStack.Tests.Storage.EfCore;
 using Microsoft.EntityFrameworkCore;
@@ -107,7 +108,7 @@ internal sealed class StoreBackend : IAsyncDisposable
 
         async Task ExpireAsync(string stateToken)
         {
-            var key = $"{server.KeyPrefix}state:{stateToken}";
+            var key = $"{server.KeyPrefix}state:{SecretKey.Of(stateToken)}";
             var state = JsonNode.Parse((await server.Database.StringGetAsync(key)).ToString())!;
             state["expiresAt"] = DateTimeOffset.UtcNow.AddMinutes(-1).ToString("O");
             // Kept for a while longer than the state itself, so it is the store's own expiry check that refuses it.
