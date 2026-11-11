@@ -234,7 +234,7 @@ public static class AuthEndpoints
                     extIsNew = false;
                     extUser.LastLoginAt = DateTimeOffset.UtcNow.ToString("O");
                     RecordIdentity(logger, extUser, providerId, userInfo.Subject);
-                    await users.SaveAsync(extUser);
+                    await users.RecordSignInAsync(extUser);
                 }
                 else
                 {
@@ -249,7 +249,7 @@ public static class AuthEndpoints
                             return Fail(AuthStackErrorCodes.UserLocked, providerId);
                         extIsNew = false;
                         RecordIdentity(logger, extUser, providerId, userInfo.Subject);
-                        await users.SaveAsync(extUser);
+                        await users.RecordSignInAsync(extUser);
                     }
                 }
 
@@ -282,7 +282,7 @@ public static class AuthEndpoints
                 // Returning user — sign in directly.
                 existingUser.LastLoginAt = DateTimeOffset.UtcNow.ToString("O");
                 RecordIdentity(logger, existingUser, providerId, userInfo.Subject);
-                await users.SaveAsync(existingUser);
+                await users.RecordSignInAsync(existingUser);
 
                 var hookResult = await hooks.OnSignedInAsync(existingUser, providerId, isNew: false);
                 await SignInStatsRecorder.RecordAsync(stats, existingUser.UserId, isNew: false, logger);
@@ -641,7 +641,7 @@ public static class AuthEndpoints
                 existing.LastLoginAt = DateTimeOffset.UtcNow.ToString("O");
                 if (authState.Subject is not null)
                     ProviderIdentityRecorder.Record(existing, authState.Provider!, authState.Subject);
-                await users.SaveAsync(existing);
+                await users.RecordSignInAsync(existing);
 
                 var existingHookResult = await hooks.OnSignedInAsync(existing, authState.Provider!, isNew: false);
                 await SignInStatsRecorder.RecordAsync(stats, existing.UserId, isNew: false, logger);

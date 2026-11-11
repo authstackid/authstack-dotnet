@@ -265,7 +265,7 @@ internal static class PasskeyEndpoints
                 {
                     user = existing;
                     user.LastLoginAt = now;
-                    await users.SaveAsync(user);
+                    await users.RecordSignInAsync(user);
                 }
             }
             else
@@ -387,7 +387,7 @@ internal static class PasskeyEndpoints
             var now = DateTimeOffset.UtcNow.ToString("O");
             await credentials.UpdateSignCountAsync(credential.CredentialId, result.SignCount, now);
             user.LastLoginAt = now;
-            await users.SaveAsync(user);
+            await users.RecordSignInAsync(user);
 
             return await SignInAsync(
                 user, credential.CredentialId, isNew: false, hooks, stats, sessions, auth, options.Value, context, prefix, logger);

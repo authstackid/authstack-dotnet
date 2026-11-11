@@ -25,6 +25,41 @@ internal class DynamoUserStore(DynamoAuthDb db) : IAuthStackUserStore, IAuthStac
     public Task SaveAsync(AuthStackUser user) =>
         db.SaveAsync(ToEntity(user));
 
+    public async Task RecordSignInAsync(AuthStackUser user)
+    {
+        var values = new Dictionary<string, AttributeValue> { [":lastLoginAt"] = new() { S = user.LastLoginAt } };
+        var update = "SET lastLoginAt = :lastLoginAt";
+
+        // An absent attribute is how "no provider identity recorded" reads back (see UserToAttributeMap).
+        var identities = ProviderIdentitiesText.ToText(user.Identities);
+        if (identities is null)
+        {
+            update += " REMOVE identities";
+        }
+        else
+        {
+            update += ", identities = :identities";
+            values[":identities"] = new() { S = identities };
+        }
+
+        try
+        {
+            await db.RawClient.UpdateItemAsync(new UpdateItemRequest
+            {
+                TableName = db.TablePrefix + "authstack-users",
+                Key = new Dictionary<string, AttributeValue> { ["userId"] = new() { S = user.UserId } },
+                UpdateExpression = update,
+                ExpressionAttributeValues = values,
+                // Without the condition an update would create a row for an id that is not stored.
+                ConditionExpression = "attribute_exists(userId)"
+            });
+        }
+        catch (ConditionalCheckFailedException)
+        {
+            // No such user: nothing to record.
+        }
+    }
+
     public async Task<AuthStackUser> CreateAsync(AuthStackUser user)
     {
         var normalizedEmail = user.Email.ToLowerInvariant();

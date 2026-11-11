@@ -22,6 +22,17 @@ public class InMemoryUserStore : IAuthStackUserStore, IAuthStackUserQuery
         return Task.CompletedTask;
     }
 
+    public Task RecordSignInAsync(AuthStackUser user)
+    {
+        // The stored instance is the one callers hold, so assigning to it keeps its lock fields.
+        if (_byId.TryGetValue(user.UserId, out var stored))
+        {
+            stored.LastLoginAt = user.LastLoginAt;
+            stored.Identities = user.Identities;
+        }
+        return Task.CompletedTask;
+    }
+
     public Task<AuthStackUser> CreateAsync(AuthStackUser user)
     {
         var normalizedEmail = user.Email.ToLowerInvariant();
