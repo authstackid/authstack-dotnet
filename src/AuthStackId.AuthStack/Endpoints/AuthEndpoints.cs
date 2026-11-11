@@ -811,7 +811,7 @@ public static class AuthEndpoints
 
     // Must match the actual route: /{prefix}/oauth/callback (the oauth sub-group sits between prefix and callback)
     private static string BuildCallbackUri(AuthStackOptions options, string prefix) =>
-        $"{options.BackendUrl}/{prefix.Trim('/')}/oauth/callback";
+        $"{options.BackendUrl}{RoutePath.Of(prefix, "oauth/callback")}";
 
     /// <summary>Builds the URL that reports a failed extension sign-in: the extension's own redirect
     /// URI, carrying the same <c>error</c> and <c>provider</c> as the frontend's failure URL.</summary>
@@ -927,7 +927,7 @@ public static class AuthEndpoints
             HttpOnly = true,
             Secure = true,
             SameSite = SameSiteMode.Lax,
-            Path = $"/{prefix.Trim('/')}/",
+            Path = RoutePath.Of(prefix),
             MaxAge = TimeSpan.FromMinutes(opts.SessionIdleMinutes),
         });
 
@@ -937,7 +937,7 @@ public static class AuthEndpoints
             HttpOnly = true,
             Secure = true,
             SameSite = SameSiteMode.Lax,
-            Path = $"/{prefix.Trim('/')}/",
+            Path = RoutePath.Of(prefix),
         });
 
     internal static void AppendAccessTokenCookie(HttpContext ctx, AuthStackOptions opts, string token) =>
@@ -1018,7 +1018,7 @@ public static class AuthEndpoints
             SameSite = SameSiteMode.Lax,
             // Must match the actual callback route (/{prefix}/oauth/callback), not /{prefix}/callback —
             // cookie path matching requires the request path to start with Path, so the oauth/ segment is required.
-            Path = $"/{prefix.Trim('/')}/oauth/callback",
+            Path = RoutePath.Of(prefix, "oauth/callback"),
             MaxAge = TimeSpan.FromMinutes(10),
         });
 
@@ -1028,7 +1028,7 @@ public static class AuthEndpoints
             HttpOnly = true,
             Secure = true,
             SameSite = SameSiteMode.Lax,
-            Path = $"/{prefix.Trim('/')}/oauth/callback",
+            Path = RoutePath.Of(prefix, "oauth/callback"),
         });
 
     /// <summary>Hands the browser the secret that binds its pending registration to it (RegistrationBinding).
@@ -1040,7 +1040,7 @@ public static class AuthEndpoints
             HttpOnly = true,
             Secure = true,
             SameSite = SameSiteMode.Lax,
-            Path = $"/{prefix.Trim('/')}/",
+            Path = RoutePath.Of(prefix),
             MaxAge = RegistrationBinding.Lifetime,
         });
 
@@ -1050,6 +1050,6 @@ public static class AuthEndpoints
             HttpOnly = true,
             Secure = true,
             SameSite = SameSiteMode.Lax,
-            Path = $"/{prefix.Trim('/')}/",
+            Path = RoutePath.Of(prefix),
         });
 }
