@@ -33,7 +33,7 @@ public sealed class AuthStackOptionsValidator : IValidateOptions<AuthStackOption
                 "leaves for a limited time, after which a replay is no longer forwarded.");
 
         // Absolute cap shorter than the idle window makes the idle setting unreachable —
-        // the absolute always fires first. Warn early so the misconfiguration is caught at startup.
+        // the absolute always fires first. Refused at startup, so the misconfiguration is caught there.
         if (options.SessionAbsoluteMinutes.HasValue &&
             options.SessionAbsoluteMinutes.Value < options.SessionIdleMinutes)
             errors.Add(

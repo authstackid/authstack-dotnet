@@ -118,7 +118,18 @@ public class InMemoryStateStore : IAuthStackStateStore
     {
         // TryAdd is lock-free and atomic: only one caller wins the race, all others get false.
         // TTL matches the 5-min JWT lifetime (not the 10-min state TTL) — entries expire naturally.
-        var expiryUnix = DateTimeOffset.UtcNow.AddMinutes(5).ToUnixTimeSeconds();
+        var now = DateTimeOffset.UtcNow;
+
+        // A consumed id only has to be remembered while its token could still be replayed. Without
+        // this the dictionary kept every id for the life of the process.
+        var nowUnix = now.ToUnixTimeSeconds();
+        foreach (var (consumed, expiry) in _consumedJtis)
+        {
+            if (expiry < nowUnix)
+                _consumedJtis.TryRemove(consumed, out _);
+        }
+
+        var expiryUnix = now.AddMinutes(5).ToUnixTimeSeconds();
         return Task.FromResult(_consumedJtis.TryAdd(jti, expiryUnix));
     }
 }

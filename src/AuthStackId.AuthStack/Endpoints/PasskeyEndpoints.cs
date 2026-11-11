@@ -622,10 +622,12 @@ internal static class PasskeyEndpoints
 
     // Keyed, so a leaked code table can't be brute-forced offline: a 6-digit code has a million
     // values, and a plain hash of one protects nothing. The email is in the input so the same code
-    // for two addresses hashes differently.
+    // for two addresses hashes differently. The key is one of this purpose, derived from JwtSecret as
+    // the state token's is (AuthService), so a value anyone can learn that is keyed with JwtSecret
+    // itself, such as a token an app's own JWT setup accepts, tells nothing of this one.
     private static string HashCode(AuthStackOptions options, string email, string code) =>
         Convert.ToHexString(HMACSHA256.HashData(
-            Encoding.UTF8.GetBytes(options.JwtSecret),
+            HMACSHA256.HashData(Encoding.UTF8.GetBytes(options.JwtSecret), "authstack-passkey-email-code"u8),
             Encoding.UTF8.GetBytes($"passkey-email-code:{email}:{code}"))).ToLowerInvariant();
 
     private static JsonElement ToJsonElement(string json)

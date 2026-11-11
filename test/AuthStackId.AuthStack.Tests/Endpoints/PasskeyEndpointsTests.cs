@@ -276,15 +276,39 @@ public class PasskeyEndpointsTests
         Assert.Equal("user_locked", (await ReadJsonAsync(response)).GetProperty("error").GetString());
     }
 
+    private const string TestJwtSecret = "test-secret-must-be-at-least-32-chars!!";
+
+    // The code, hashed the way the endpoint hashes: with a key of its own, derived from JwtSecret.
+    private static string HashedCode(string email, string code, bool keyedWithTheSecretItself = false)
+    {
+        var secret = System.Text.Encoding.UTF8.GetBytes(TestJwtSecret);
+        var key = keyedWithTheSecretItself
+            ? secret
+            : System.Security.Cryptography.HMACSHA256.HashData(secret, "authstack-passkey-email-code"u8);
+        return Convert.ToHexString(System.Security.Cryptography.HMACSHA256.HashData(
+            key, System.Text.Encoding.UTF8.GetBytes($"passkey-email-code:{email}:{code}"))).ToLowerInvariant();
+    }
+
     // Stores a known code for an address the endpoint won't email, hashed the way the endpoint hashes.
-    private static async Task PutCodeAsync(TestWebApp web, string email, string code)
+    private static async Task PutCodeAsync(TestWebApp web, string email, string code, bool keyedWithTheSecretItself = false)
     {
         using var scope = web.GetServiceScope();
         var store = scope.ServiceProvider.GetRequiredService<IAuthStackChallengeStore>();
-        var hash = Convert.ToHexString(System.Security.Cryptography.HMACSHA256.HashData(
-            System.Text.Encoding.UTF8.GetBytes("test-secret-must-be-at-least-32-chars!!"),
-            System.Text.Encoding.UTF8.GetBytes($"passkey-email-code:{email}:{code}"))).ToLowerInvariant();
-        await store.PutEmailCodeAsync(email, hash, DateTimeOffset.UtcNow.AddMinutes(10), new PasskeyOptions().CodeSendLimit);
+        await store.PutEmailCodeAsync(
+            email, HashedCode(email, code, keyedWithTheSecretItself), DateTimeOffset.UtcNow.AddMinutes(10), new PasskeyOptions().CodeSendLimit);
+    }
+
+    [Fact]
+    public async Task Register_RefusesACodeHashedWithJwtSecretItself()
+    {
+        // The code table is keyed with a key derived for this purpose. A hash made with JwtSecret
+        // directly, the key an app's own JWT setup may use, does not match.
+        await using var web = await CreateAppAsync();
+        await PutCodeAsync(web, "a@example.com", "123456", keyedWithTheSecretItself: true);
+
+        var response = await web.Client.PostAsJsonAsync("/authstack/passkey/register/begin", new { email = "a@example.com", code = "123456" });
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
     }
 
     // ── Adding a passkey while signed in ─────────────────────────────────────

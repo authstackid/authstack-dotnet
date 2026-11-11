@@ -9,6 +9,25 @@ public class InMemoryStateStoreTests
     private readonly InMemoryStateStore _sut = new();
 
     [Fact]
+    public async Task TryMarkStateJtiConsumedAsync_ForgetsAnIdOnceItsTokenCouldNoLongerBeReplayed()
+    {
+        // An id only has to be remembered while its token is valid. Without pruning, the set kept every
+        // id for the life of the process.
+        var consumed = (System.Collections.Concurrent.ConcurrentDictionary<string, long>)typeof(InMemoryStateStore)
+            .GetField("_consumedJtis", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+            .GetValue(_sut)!;
+        consumed["old-jti"] = DateTimeOffset.UtcNow.AddMinutes(-1).ToUnixTimeSeconds();
+        consumed["live-jti"] = DateTimeOffset.UtcNow.AddMinutes(1).ToUnixTimeSeconds();
+
+        Assert.True(await _sut.TryMarkStateJtiConsumedAsync("new-jti"));
+
+        Assert.DoesNotContain("old-jti", consumed.Keys);
+        Assert.Contains("live-jti", consumed.Keys);
+        Assert.Contains("new-jti", consumed.Keys);
+        Assert.False(await _sut.TryMarkStateJtiConsumedAsync("live-jti"));
+    }
+
+    [Fact]
     public async Task GetAsync_NonExistent_ReturnsNull()
     {
         var result = await _sut.GetAsync("unknown");
