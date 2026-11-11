@@ -162,9 +162,8 @@ public static class AuthEndpoints
 
             // Retrieve the PKCE verifier that /login or /ext-connect stored under the state JWT
             // nonce. Single-use, like the nonce itself.
-            var loginEntry = await authStates.GetAsync(payload.Nonce);
+            var loginEntry = await authStates.ConsumeAsync(payload.Nonce);
             var codeVerifier = loginEntry?.CodeVerifier;
-            await authStates.DeleteAsync(payload.Nonce);
 
             // The provider sends error in place of code when the sign-in didn't happen there
             // (RFC 6749 §4.1.2.1). access_denied is the person cancelling, or the provider refusing;
@@ -327,16 +326,16 @@ public static class AuthEndpoints
             if (string.IsNullOrEmpty(incomingSessionId))
                 return RefreshRefused(AuthStackErrorCodes.SignInRequired);
 
-            var AuthStackSession = await sessions.GetAsync(incomingSessionId);
+            var session = await sessions.GetAsync(incomingSessionId);
             logger.LogDebug(
                 "[refresh] Session lookup: Found={Found} UserId={UserId} Provider={Provider} IsRotated={IsRotated} ExpiresAt={ExpiresAt} LoginAt={LoginAt}",
-                AuthStackSession is not null,
-                AuthStackSession?.UserId ?? "<null>",
-                AuthStackSession?.Provider ?? "<null>",
-                AuthStackSession?.IsRotated,
-                AuthStackSession?.ExpiresAt ?? "<null>",
-                AuthStackSession?.LoginAt ?? "<null>");
-            if (AuthStackSession is null)
+                session is not null,
+                session?.UserId ?? "<null>",
+                session?.Provider ?? "<null>",
+                session?.IsRotated,
+                session?.ExpiresAt ?? "<null>",
+                session?.LoginAt ?? "<null>");
+            if (session is null)
                 return RefreshRefused(AuthStackErrorCodes.SignInRequired);
 
             // A rotated tombstone here means the old cookie was replayed after rotation. Within the
@@ -344,77 +343,40 @@ public static class AuthEndpoints
             // dashboard tab both refreshing) rather than theft, so it is forwarded to the session that
             // replaced it. Only outside the window — or past the hop cap, or a pre-upgrade tombstone with
             // no recorded successor — is it treated as theft (RFC 6819 §5.2.2.3).
-            if (AuthStackSession.IsRotated)
-                return await ForwardOrRevokeAsync(sessions, users, auth, opts, context, logger, AuthStackSession, prefix);
+            if (session.IsRotated)
+                return await ForwardOrRevokeAsync(sessions, users, auth, opts, context, logger, session, prefix);
 
-            // Note: DynamoDB TTL eviction may have up to ~48h lag; we enforce expiry at the application level
-            // to ensure immediate revocation. InMemory store is redundant but harmless.
-            if (!DateTimeOffset.TryParse(AuthStackSession.ExpiresAt, out var expiresAt) || expiresAt < DateTimeOffset.UtcNow)
+            var admission = await SessionAdmission.CheckAsync(
+                session, opts, sessions, users, context.RequestServices.GetService<IAuthStackCredentialStore>(), logger, "refresh");
+            if (admission.User is not { } user)
             {
-                logger.LogInformation("[refresh] 401 reason=session_idle_expired UserId={UserId} ExpiresAt={ExpiresAt} Now={Now}", AuthStackSession.UserId, AuthStackSession.ExpiresAt, DateTimeOffset.UtcNow);
-                await sessions.DeleteAsync(incomingSessionId);
-                return RefreshRefused(AuthStackErrorCodes.SignInRequired);
-            }
-
-            var user = await users.GetAsync(AuthStackSession.UserId);
-            if (user is null)
-            {
-                logger.LogWarning("[refresh] 401 reason=user_not_found UserId={UserId}", AuthStackSession.UserId);
-                return RefreshRefused(AuthStackErrorCodes.SignInRequired);
-            }
-
-            if (user.LockedAt is not null)
-            {
-                logger.LogInformation("[refresh] 401 reason=user_locked UserId={UserId}", user.UserId);
-                await sessions.DeleteAllForUserAsync(user.UserId);
                 DeleteRefreshCookie(context, opts, prefix);
-                return RefreshRefused(AuthStackErrorCodes.UserLocked);
+                return RefreshRefused(admission.RefusalCode!);
             }
 
-            // A passkey session lives only as long as its passkey. Removing the passkey deletes the
-            // sessions it signed in, but a sign-in or refresh in flight at that moment can still write
-            // one afterwards — this is where that one ends.
-            if (AuthStackSession.CredentialId is { } credentialId
-                && context.RequestServices.GetService<IAuthStackCredentialStore>() is { } credentials
-                && await credentials.GetAsync(credentialId) is null)
-            {
-                logger.LogInformation("[refresh] 401 reason=passkey_removed UserId={UserId}", user.UserId);
-                await sessions.DeleteAllForCredentialAsync(user.UserId, credentialId);
-                DeleteRefreshCookie(context, opts, prefix);
-                return RefreshRefused(AuthStackErrorCodes.SessionRevoked);
-            }
-
-            // Enforce absolute session cap: if the original sign-in time plus the absolute limit has
-            // passed, the session is expired regardless of recent activity. Delete and sign the user out.
-            if (opts.SessionAbsoluteMinutes.HasValue
-                && DateTimeOffset.TryParse(AuthStackSession.LoginAt, out var loginAt)
-                && loginAt.AddMinutes(opts.SessionAbsoluteMinutes.Value) < DateTimeOffset.UtcNow)
-            {
-                logger.LogInformation("[refresh] 401 reason=absolute_cap_exceeded UserId={UserId} LoginAt={LoginAt} CapMinutes={Cap}", AuthStackSession.UserId, AuthStackSession.LoginAt, opts.SessionAbsoluteMinutes);
-                await sessions.DeleteAsync(incomingSessionId);
-                DeleteRefreshCookie(context, opts, prefix);
-                return RefreshRefused(AuthStackErrorCodes.SignInRequired);
-            }
-
-            // Generate the successor id before the CAS write so the tombstone can record it in the same
-            // conditional write — a tombstone never exists without already knowing its successor.
+            // The successor is made before the swap, not after it. The swap is what turns the old
+            // session into a tombstone, and from that moment a crossed request follows the tombstone
+            // to its successor: one that doesn't exist yet reads as theft, and every session the
+            // user has is revoked. Made first, the successor is always there to be found. It is
+            // known to nobody until the swap succeeds, so it is harmless in the meantime.
+            // LoginAt is carried forward so the absolute cap anchors to the original sign-in, not the
+            // rotation, and so is the passkey, so removing it still finds this session.
             var newSessionId = auth.CreateRefreshToken();
+            await sessions.CreateAsync(user.UserId, newSessionId, session.Provider, session.LoginAt, session.CredentialId);
 
-            // Rotate: atomically claim the session via CAS. A false return means a concurrent /refresh
-            // request already rotated this session — re-read to pick up its successor and forward to it
-            // the same way a direct replay would be, instead of creating a second new session.
+            // Rotate: atomically claim the session via CAS, recording the successor in the same
+            // conditional write. A false return means a concurrent /refresh request already rotated
+            // this session: its successor is the one to forward to, the same way a direct replay would
+            // be, and ours, which nobody holds, is deleted.
             if (!await sessions.MarkRotatedAsync(incomingSessionId, newSessionId))
             {
-                logger.LogInformation("[refresh] concurrent_rotation_lost UserId={UserId} — another request won the CAS, forwarding to its successor", AuthStackSession.UserId);
+                logger.LogInformation("[refresh] concurrent_rotation_lost UserId={UserId} — another request won the CAS, forwarding to its successor", session.UserId);
+                await sessions.DeleteAsync(newSessionId);
                 var raced = await sessions.GetAsync(incomingSessionId);
                 if (raced is { IsRotated: true })
                     return await ForwardOrRevokeAsync(sessions, users, auth, opts, context, logger, raced, prefix);
                 return RefreshRefused(AuthStackErrorCodes.SignInRequired);
             }
-
-            // Carry LoginAt forward so the absolute cap anchors to the original sign-in, not the rotation,
-            // and the passkey so removing it still finds this session.
-            await sessions.CreateAsync(user.UserId, newSessionId, AuthStackSession.Provider, AuthStackSession.LoginAt, AuthStackSession.CredentialId);
 
             AppendRefreshCookie(context, opts, newSessionId, prefix);
             var refreshedAccessToken = auth.IssueAccessToken(user);
@@ -439,26 +401,33 @@ public static class AuthEndpoints
             var opts = options.Value;
             var incomingSessionId = context.Request.Cookies[opts.RefreshCookieName];
 
-            var AuthStackSession = incomingSessionId is not null
+            var session = incomingSessionId is not null
                 ? await sessions.GetAsync(incomingSessionId)
                 : null;
 
-            if (AuthStackSession is not null)
+            if (session is not null)
             {
+                // The cookie can be one a refresh has since replaced: a tab that never received the
+                // response, or a refresh and this logout crossing. Ending only that session would
+                // leave its successor, and the person signed in after signing out. So every session
+                // it led to goes too, down to the live one. It goes before the hook runs, so the
+                // time a crossing refresh has to slip in is one store call, not a hook's worth.
+                foreach (var sessionId in await SessionAndSuccessorsAsync(sessions, session))
+                    await sessions.DeleteAsync(sessionId);
+
                 // OAuth provider refresh-token revocation is not performed here: the session store
                 // never held the provider's OAuth refresh token — only an internal session ID.
                 // Provider-side revocation would require storing the OAuth token separately (future work).
 
                 try
                 {
-                    await hooks.OnSignedOutAsync(AuthStackSession.UserId, AuthStackSession.Provider);
+                    await hooks.OnSignedOutAsync(session.UserId, session.Provider);
                 }
                 catch (Exception ex)
                 {
-                    // Hook failures should not prevent local logout — the session is still deleted.
-                    logger.LogWarning(ex, "OnSignedOutAsync hook threw during logout for user {UserId}", AuthStackSession.UserId);
+                    // Hook failures should not prevent local logout — the sessions are already deleted.
+                    logger.LogWarning(ex, "OnSignedOutAsync hook threw during logout for user {UserId}", session.UserId);
                 }
-                await sessions.DeleteAsync(incomingSessionId!);
             }
 
             DeleteRefreshCookie(context, opts, prefix);
@@ -536,9 +505,11 @@ public static class AuthEndpoints
             string? verifier,
             IAuthStackStateStore authStates,
             IAuthStackUserStore users,
+            IAuthStackSessionStore sessions,
             IAuthService auth,
             IOptions<AuthStackOptions> options,
-            HttpContext context) =>
+            HttpContext context,
+            ILogger<AuthService> logger) =>
         {
             if (string.IsNullOrEmpty(state))
                 return ContractResults.Error(
@@ -570,25 +541,40 @@ public static class AuthEndpoints
             if (authState.UserId is null || authState.SessionId is null)
                 return StateNotFound();
 
-            // Completed — issue tokens
-            var user = await users.GetAsync(authState.UserId);
-            if (user is null)
-                return ContractResults.ServerError("The signed-in user could not be found.");
+            // Completed. A nonce hands over tokens once, so it is taken before anything is issued, in
+            // one atomic step: of two requests that both read it above, only the one that removes
+            // it gets the sign-in, and the other is answered as for a nonce already redeemed.
+            if (await authStates.ConsumeAsync(key) is not { UserId: { } userId, SessionId: { } sessionId } redeemed)
+                return StateNotFound();
+
+            // The sign-in was made some time ago, between the callback and now. The user may have
+            // been locked since, or the session ended (a lock does that, as does signing out
+            // everywhere), and then it gets no token. The answer is the one for a nonce that is no
+            // use: there is nothing here to tell a caller which, and the nonce is spent either way.
+            var session = await sessions.GetAsync(sessionId);
+            if (session is null)
+            {
+                logger.LogInformation("[exchange] refused reason=session_gone UserId={UserId}", userId);
+                return StateNotFound();
+            }
+
+            var admission = await SessionAdmission.CheckAsync(
+                session, options.Value, sessions, users, context.RequestServices.GetService<IAuthStackCredentialStore>(), logger, "exchange");
+            if (admission.User is not { } user)
+                return StateNotFound();
 
             var accessToken = auth.IssueAccessToken(user);
-            var sessionId = authState.SessionId;
-            await authStates.DeleteAsync(key);
 
             // Prevent caching of tokens by browsers and intermediary proxies
             context.Response.Headers.CacheControl = "no-store";
 
-            AppendRefreshCookie(context, options.Value, sessionId!, prefix);
+            AppendRefreshCookie(context, options.Value, sessionId, prefix);
             if (options.Value.UseAccessTokenCookie)
             {
                 AppendAccessTokenCookie(context, options.Value, accessToken);
-                return ContractResults.Ok(new { status = "ok", accessTokenInCookie = true, redirectUrl = authState.RedirectUrl });
+                return ContractResults.Ok(new { status = "ok", accessTokenInCookie = true, redirectUrl = redeemed.RedirectUrl });
             }
-            return ContractResults.Ok(new { status = "ok", accessToken, redirectUrl = authState.RedirectUrl });
+            return ContractResults.Ok(new { status = "ok", accessToken, redirectUrl = redeemed.RedirectUrl });
         });
 
         // POST /register — confirm opt-in registration after a new user verifies via OAuth
@@ -814,11 +800,14 @@ public static class AuthEndpoints
             return RefreshRefused(AuthStackErrorCodes.SessionRevoked);
         }
 
-        var user = await users.GetAsync(successor.UserId);
-        if (user is null)
+        // The session it leads to is given a token only if it may have one, as at a plain refresh: a
+        // user locked in the meantime, or a passkey removed, is refused here too.
+        var admission = await SessionAdmission.CheckAsync(
+            successor, opts, sessions, users, context.RequestServices.GetService<IAuthStackCredentialStore>(), logger, "refresh");
+        if (admission.User is not { } user)
         {
-            logger.LogWarning("[refresh] 401 reason=user_not_found UserId={UserId}", successor.UserId);
-            return RefreshRefused(AuthStackErrorCodes.SignInRequired);
+            DeleteRefreshCookie(context, opts, prefix);
+            return RefreshRefused(admission.RefusalCode!);
         }
 
         AppendRefreshCookie(context, opts, successor.SessionId, prefix);
@@ -831,6 +820,27 @@ public static class AuthEndpoints
             return ContractResults.Ok(new { accessTokenInCookie = true });
         }
         return ContractResults.Ok(new { accessToken });
+    }
+
+    /// <summary>The session in a cookie and every session that replaced it, down to the live one: the
+    /// ones a sign-out has to end. Unlike <see cref="FollowRotationChainAsync"/> it ignores the grace
+    /// window, since signing out ends the session however long ago it rotated; it stops at the hop cap,
+    /// or at a successor that is already gone.</summary>
+    private static async Task<List<string>> SessionAndSuccessorsAsync(
+        IAuthStackSessionStore sessions, AuthStackSession first)
+    {
+        var ids = new List<string> { first.SessionId };
+        var current = first;
+        for (var hop = 0; hop < MaxRotationHops && current.IsRotated && !string.IsNullOrEmpty(current.SuccessorSessionId); hop++)
+        {
+            var successor = await sessions.GetAsync(current.SuccessorSessionId);
+            if (successor is null)
+                break;
+
+            ids.Add(successor.SessionId);
+            current = successor;
+        }
+        return ids;
     }
 
     /// <summary>Follows a rotation tombstone's SuccessorSessionId chain to the live session it leads to.
