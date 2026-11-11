@@ -24,6 +24,11 @@ internal class AuthStackUserAdmin(
         if (user is null)
             return UserAdminResult.NotFound;
 
+        // Locked already: nothing to do, and nothing to count. Locking again would count the user a
+        // second time and overwrite who locked them and when.
+        if (user.LockedAt is not null)
+            return UserAdminResult.Success;
+
         // A note for admins: the tail of one longer than the store can hold is not worth a failure.
         if (reason is not null)
             reason = AuthStackLimits.Clamp(reason, AuthStackLimits.LockReasonLength);
@@ -56,6 +61,10 @@ internal class AuthStackUserAdmin(
         var user = await users.GetAsync(userId);
         if (user is null)
             return UserAdminResult.NotFound;
+
+        // Not locked: nothing to undo. Unlocking would subtract a user who was never counted.
+        if (user.LockedAt is null)
+            return UserAdminResult.Success;
 
         user.LockedAt = null;
         user.LockedBy = null;
