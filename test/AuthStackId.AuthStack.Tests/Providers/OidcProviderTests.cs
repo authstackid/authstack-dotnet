@@ -378,9 +378,8 @@ public class OidcProviderTests
     }
 }
 
-/// <summary>OidcProvider subclass that uses a pre-built OpenIdConnectConfiguration injected
-/// directly into the ConfigurationManager's cache field, allowing unit tests to supply
-/// signing keys and endpoints without a live OIDC discovery server.</summary>
+/// <summary>OidcProvider subclass whose ConfigurationManager always answers with the configuration
+/// it is given, so unit tests can supply signing keys and endpoints without a discovery server.</summary>
 public sealed class TestableOidcProvider : OidcProvider
 {
     public TestableOidcProvider(
@@ -388,46 +387,36 @@ public sealed class TestableOidcProvider : OidcProvider
         IHttpClientFactory http,
         IOptionsMonitor<AuthStackOptions> options)
         : base(
-            configManager: BuildPrimedManager(fixedConfig),
+            configManager: BuildManager(fixedConfig),
             http: http,
             optionsMonitor: options)
     { }
 
     public override string Name => "test-oidc";
 
-    private static ConfigurationManager<OpenIdConnectConfiguration> BuildPrimedManager(
-        OpenIdConnectConfiguration fixedConfig)
-    {
-        // Serve a minimal discovery doc so the manager can initialise without network access.
-        var discoveryJson = JsonSerializer.Serialize(new
-        {
-            issuer                 = fixedConfig.Issuer ?? "https://stub.issuer",
-            token_endpoint         = fixedConfig.TokenEndpoint ?? "https://stub.issuer/token",
-            authorization_endpoint = fixedConfig.AuthorizationEndpoint ?? "https://stub.issuer/authorize",
-            jwks_uri               = "https://stub.issuer/.well-known/jwks.json"
-        });
-
-        var handler = new Mock<HttpMessageHandler>();
-        handler.Protected()
-            .Setup<Task<HttpResponseMessage>>("SendAsync",
-                ItExpr.IsAny<HttpRequestMessage>(), ItExpr.IsAny<CancellationToken>())
-            .ReturnsAsync(new HttpResponseMessage(HttpStatusCode.OK)
-            {
-                Content = new StringContent(discoveryJson, Encoding.UTF8, "application/json")
-            });
-
-        var mgr = new ConfigurationManager<OpenIdConnectConfiguration>(
+    // The manager fetches through its retriever whenever it decides its cache is stale, and it
+    // decides that from a clock the test does not control. A retriever that always returns the
+    // same configuration makes every fetch harmless. The earlier version wrote the configuration
+    // into the manager's private cache field, and a refresh that ran before the test validated
+    // its token replaced it with a configuration that had no signing keys (IDX10500).
+    private static ConfigurationManager<OpenIdConnectConfiguration> BuildManager(
+        OpenIdConnectConfiguration fixedConfig) =>
+        new(
             "https://stub.issuer/.well-known/openid-configuration",
-            new OpenIdConnectConfigurationRetriever(),
-            new HttpDocumentRetriever(new HttpClient(handler.Object)));
+            new FixedConfigurationRetriever(fixedConfig),
+            new NoDocumentRetriever());
 
-        // Prime the internal config cache with fixedConfig (which has the test signing key).
-        // This is a test-only workaround since ConfigurationManager doesn't expose direct cache injection.
-        typeof(ConfigurationManager<OpenIdConnectConfiguration>)
-            .GetField("_currentConfiguration",
-                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)
-            ?.SetValue(mgr, fixedConfig);
+    private sealed class FixedConfigurationRetriever(OpenIdConnectConfiguration fixedConfig)
+        : IConfigurationRetriever<OpenIdConnectConfiguration>
+    {
+        public Task<OpenIdConnectConfiguration> GetConfigurationAsync(
+            string address, IDocumentRetriever retriever, CancellationToken cancel) =>
+            Task.FromResult(fixedConfig);
+    }
 
-        return mgr;
+    private sealed class NoDocumentRetriever : IDocumentRetriever
+    {
+        public Task<string> GetDocumentAsync(string address, CancellationToken cancel) =>
+            Task.FromResult(string.Empty);
     }
 }
