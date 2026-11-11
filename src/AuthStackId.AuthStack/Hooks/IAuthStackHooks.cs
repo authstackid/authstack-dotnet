@@ -7,8 +7,9 @@ namespace AuthStackId.AuthStack.Hooks;
 public interface IAuthStackHooks
 {
     /// <summary>Called after a user successfully signs in via OAuth.
-    /// Return <see cref="AuthStackResult.Redirect"/> to send the user to a specific URL,
-    /// or <see cref="AuthStackResult.Default"/> to use the component's own redirect attribute.</summary>
+    /// Return <see cref="AuthStackResult.Redirect"/> to send the user to a path or a URL on your app
+    /// (any other destination is dropped), or <see cref="AuthStackResult.Default"/> to use the
+    /// component's own redirect attribute.</summary>
     Task<AuthStackResult> OnSignedInAsync(AuthStackUser user, string provider, bool isNew);
 
     /// <summary>Called when a user logs out and their refresh token is revoked.

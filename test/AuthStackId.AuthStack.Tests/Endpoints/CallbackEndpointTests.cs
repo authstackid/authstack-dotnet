@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using AuthStackId.AuthStack.Exceptions;
 using AuthStackId.AuthStack.Models;
+using AuthStackId.AuthStack.Providers;
 using AuthStackId.AuthStack.Services;
 using AuthStackId.AuthStack.Storage;
 using AuthStackId.AuthStack.Tests.TestSupport;
@@ -134,6 +135,138 @@ public class CallbackEndpointTests
         var json = await exchangeResponse.Content.ReadFromJsonAsync<JsonElement>();
         Assert.Equal("registration_required", json.GetProperty("status").GetString());
         Assert.Equal("test@example.com", json.GetProperty("email").GetString());
+    }
+
+    private static async Task<(string Nonce, HttpResponseMessage Callback)> CallbackAsNewUserAsync(TestWebApp web)
+    {
+        var state = GetStateToken(web);
+        var callback = await web.Client.GetAsync(
+            $"/authstack/oauth/callback?code=any&state={Uri.EscapeDataString(state)}",
+            HttpCompletionOption.ResponseHeadersRead);
+        return (TestWebApp.NonceFrom(callback), callback);
+    }
+
+    private static async Task<string?> ErrorCodeOfAsync(HttpResponseMessage response) =>
+        (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("error").GetString();
+
+    [Fact]
+    public async Task Callback_NewUser_SetsTheRegistrationCookie()
+    {
+        await using var web = await TestWebApp.CreateAsync();
+        var (_, newUser) = await CallbackAsNewUserAsync(web);
+
+        var cookie = newUser.Headers.GetValues("Set-Cookie").Single(c => c.StartsWith("auth_registration=", StringComparison.Ordinal));
+        Assert.Contains("httponly", cookie, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("secure", cookie, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("samesite=lax", cookie, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("path=/authstack/", cookie, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("max-age=600", cookie, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task Callback_ReturningUser_SetsNoRegistrationCookie()
+    {
+        await using var web = await TestWebApp.CreateAsync();
+        var (nonce, _) = await CallbackAsNewUserAsync(web);
+
+        // The same person, now registered, signs in again: nothing is pending, so nothing is bound.
+        await web.Client.PostAsJsonAsync("/authstack/register", new { state = nonce, name = "Test User" });
+        var again = await web.Client.GetAsync(
+            $"/authstack/oauth/callback?code=any&state={Uri.EscapeDataString(GetStateToken(web))}",
+            HttpCompletionOption.ResponseHeadersRead);
+        Assert.False(again.Headers.TryGetValues("Set-Cookie", out var cookies)
+            && cookies.Any(c => c.StartsWith("auth_registration=", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public async Task Exchange_does_not_hand_over_a_pending_registration_kept_under_the_bare_state()
+    {
+        // The callback keeps a pending registration under the derived key only. One found under the
+        // state itself did not come from the callback, so it is not handed over, cookie or no cookie.
+        await using var web = await TestWebApp.CreateAsync();
+        using (var scope = web.GetServiceScope())
+        {
+            var states = scope.ServiceProvider.GetRequiredService<IAuthStackStateStore>();
+            await states.CreateAsync("bare-state");
+            await states.PendAsync(
+                "bare-state", "test", new AuthStackUserInfo("seeded@example.com", "Seeded", EmailVerification.VerifiedClaim, "subject-seeded"));
+        }
+
+        var response = await web.ExchangeAsync("bare-state");
+
+        Assert.Equal(System.Net.HttpStatusCode.NotFound, response.StatusCode);
+        Assert.Equal("token_invalid", await ErrorCodeOfAsync(response));
+        Assert.DoesNotContain("seeded@example.com", await response.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
+    public async Task Exchange_of_a_pending_registration_from_another_browser_is_refused()
+    {
+        // The state is in a URL fragment, and a URL leaks. Whoever has it but not the cookie learns
+        // nothing, not even the address, and does not use the registration up for the person.
+        await using var web = await TestWebApp.CreateAsync();
+        var (nonce, _) = await CallbackAsNewUserAsync(web);
+        using var elsewhere = web.CreateBareClient();
+
+        var stolen = await elsewhere.PostAsJsonAsync("/authstack/exchange", new { state = nonce });
+
+        Assert.Equal(System.Net.HttpStatusCode.NotFound, stolen.StatusCode);
+        Assert.Equal("token_invalid", await ErrorCodeOfAsync(stolen));
+        Assert.DoesNotContain("test@example.com", await stolen.Content.ReadAsStringAsync());
+
+        var own = await web.ExchangeAsync(nonce);
+        Assert.Equal("test@example.com", (await own.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("email").GetString());
+    }
+
+    [Fact]
+    public async Task Register_from_another_browser_is_refused_and_leaves_the_registration_for_its_own()
+    {
+        await using var web = await TestWebApp.CreateAsync();
+        var (nonce, _) = await CallbackAsNewUserAsync(web);
+        using var elsewhere = web.CreateBareClient();
+
+        var withoutCookie = await elsewhere.PostAsJsonAsync("/authstack/register", new { state = nonce, name = "Mallory" });
+
+        Assert.Equal(System.Net.HttpStatusCode.BadRequest, withoutCookie.StatusCode);
+        Assert.Equal("token_invalid", await ErrorCodeOfAsync(withoutCookie));
+        Assert.Empty(web.Hooks.SignInCalls);
+
+        var real = await web.Client.PostAsJsonAsync("/authstack/register", new { state = nonce, name = "Test User" });
+        Assert.Equal(System.Net.HttpStatusCode.OK, real.StatusCode);
+        Assert.Equal("Test User", Assert.Single(web.Hooks.SignInCalls).user.Name);
+    }
+
+    [Fact]
+    public async Task Register_with_a_registration_cookie_of_ones_own_is_refused()
+    {
+        // Someone who signs up themselves holds a cookie of their own, which is not the one that
+        // belongs to the state they were handed.
+        await using var web = await TestWebApp.CreateAsync();
+        var (nonce, _) = await CallbackAsNewUserAsync(web);
+        using var elsewhere = web.CreateBareClient();
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/authstack/register")
+        {
+            Content = JsonContent.Create(new { state = nonce, name = "Mallory" }),
+        };
+        request.Headers.Add("Cookie", "auth_registration=made-up-by-the-attacker");
+
+        var response = await elsewhere.SendAsync(request);
+
+        Assert.Equal(System.Net.HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal("token_invalid", await ErrorCodeOfAsync(response));
+        Assert.Empty(web.Hooks.SignInCalls);
+    }
+
+    [Fact]
+    public async Task Register_ends_the_registration_cookie_with_the_state()
+    {
+        await using var web = await TestWebApp.CreateAsync();
+        var (nonce, _) = await CallbackAsNewUserAsync(web);
+        Assert.NotNull(web.GetRegistrationCookie());
+
+        (await web.Client.PostAsJsonAsync("/authstack/register", new { state = nonce, name = "Test User" })).EnsureSuccessStatusCode();
+
+        Assert.Null(web.GetRegistrationCookie());
     }
 
     [Fact]

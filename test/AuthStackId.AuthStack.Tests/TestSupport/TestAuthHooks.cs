@@ -14,10 +14,14 @@ public class TestAuthHooks : IAuthStackHooks
     /// clears the session even when the hook fails.</summary>
     public Exception? ThrowOnSignedOut { get; set; }
 
+    /// <summary>When set, OnSignedInAsync sends the person there, as an app's hook does with
+    /// <see cref="AuthStackResult.Redirect"/>.</summary>
+    public string? RedirectTo { get; set; }
+
     public Task<AuthStackResult> OnSignedInAsync(AuthStackUser user, string provider, bool isNew)
     {
         SignInCalls.Add((user, provider, isNew));
-        return Task.FromResult(AuthStackResult.Default());
+        return Task.FromResult(RedirectTo is null ? AuthStackResult.Default() : AuthStackResult.Redirect(RedirectTo));
     }
 
     public Task OnSignedOutAsync(string userId, string provider)

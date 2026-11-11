@@ -264,19 +264,20 @@ public static class AuthEndpoints
                 var extNonce = auth.CreateRefreshToken();
                 var exchangeKey = ExtensionExchange.StoreKey(extNonce, extension.Challenge);
                 await authStates.CreateAsync(exchangeKey);
-                await authStates.CompleteAsync(exchangeKey, extUser.UserId, extSessionId, extResult.RedirectUrl);
+                await authStates.CompleteAsync(exchangeKey, extUser.UserId, extSessionId, HookRedirect.Of(extResult, options.Value, logger));
                 // The nonce is a secret, so this redirect is one that logs nothing (SecretRedirect).
                 return new SecretRedirect(QueryHelpers.AddQueryString(extension.RedirectUri, "nonce", extNonce));
             }
 
             // Web flow: one-time nonce exchange — tokens are never placed in the browser URL.
             var nonce = auth.CreateRefreshToken();
-            await authStates.CreateAsync(nonce); // no codeVerifier — PKCE was already used above
 
             if (existingUser is not null)
             {
                 if (existingUser.LockedAt is not null)
                     return Fail(AuthStackErrorCodes.UserLocked, providerId);
+
+                await authStates.CreateAsync(nonce); // no codeVerifier — PKCE was already used above
 
                 // Returning user — sign in directly.
                 existingUser.LastLoginAt = DateTimeOffset.UtcNow.ToString("O");
@@ -287,14 +288,20 @@ public static class AuthEndpoints
                 await SignInStatsRecorder.RecordAsync(stats, existingUser.UserId, isNew: false, logger);
                 var sessionId = auth.CreateRefreshToken();
                 await sessions.CreateAsync(existingUser.UserId, sessionId, providerId, DateTimeOffset.UtcNow.ToString("O"));
-                await authStates.CompleteAsync(nonce, existingUser.UserId, sessionId, hookResult.RedirectUrl);
+                await authStates.CompleteAsync(nonce, existingUser.UserId, sessionId, HookRedirect.Of(hookResult, options.Value, logger));
             }
             else
             {
                 // New user — store the verified identity and wait for registration confirmation.
                 // The whole AuthStackUserInfo travels, so the basis and subject reach the user
-                // record rather than being lost between here and /register.
-                await authStates.PendAsync(nonce, providerId, userInfo);
+                // record rather than being lost between here and /register. It is kept under a key
+                // only this browser can derive, from the nonce and a secret in its own cookie: the
+                // nonce goes to the frontend in a URL, which can leak (RegistrationBinding).
+                var binding = auth.CreateRefreshToken();
+                var key = RegistrationBinding.StoreKey(nonce, binding);
+                await authStates.CreateAsync(key);
+                await authStates.PendAsync(key, providerId, userInfo);
+                AppendRegistrationCookie(context, options.Value, binding, prefix);
             }
 
             return new SecretRedirect(FrontendCallback.Success(options.Value, nonce));
@@ -526,6 +533,18 @@ public static class AuthEndpoints
                 ? state
                 : ExtensionExchange.StoreKey(state, ExtensionExchange.ChallengeOf(verifier));
             var authState = await authStates.GetAsync(key);
+
+            // A pending registration is kept under a key derived from the state and the secret in the
+            // browser's registration cookie (RegistrationBinding). Another browser has no such cookie,
+            // so for it the registration isn't there, and the state it holds is no use.
+            var isRegistration = false;
+            if (authState is null && string.IsNullOrEmpty(verifier)
+                && context.Request.Cookies[options.Value.RegistrationCookieName] is { Length: > 0 } binding)
+            {
+                key = RegistrationBinding.StoreKey(state, binding);
+                authState = await authStates.GetAsync(key);
+                isRegistration = authState is not null;
+            }
             if (authState is null)
                 return StateNotFound();
 
@@ -534,6 +553,10 @@ public static class AuthEndpoints
             // subsequent calls return the status flag only — the client already has the PII.
             if (authState.Email is not null && authState.UserId is null)
             {
+                // The callback keeps a pending registration under the derived key only. One found
+                // under the bare state didn't come from the callback, so it isn't handed over.
+                if (!isRegistration)
+                    return StateNotFound();
                 if (authState.IsEmailRevealed)
                     return ContractResults.Ok(new { status = "registration_required" });
                 await authStates.MarkEmailRevealedAsync(key);
@@ -594,11 +617,18 @@ public static class AuthEndpoints
             // The state is spent by the one request that takes it, before anything is made: two
             // confirmations of one state, such as a double click, make one sign-in and not two. It
             // stays spent when the sign-in is then refused, as a nonce does at /exchange.
-            var authState = await authStates.ConsumeAsync(body.State);
+            // Only the browser that signed in names the registration: the key is derived from the
+            // state and the secret in its registration cookie (RegistrationBinding). The cookie goes
+            // with the state, spent or refused.
+            var binding = context.Request.Cookies[options.Value.RegistrationCookieName];
+            var authState = string.IsNullOrEmpty(binding)
+                ? null
+                : await authStates.ConsumeAsync(RegistrationBinding.StoreKey(body.State, binding));
             if (authState is null || authState.Email is null || authState.Provider is null)
                 return ContractResults.Error(
                     StatusCodes.Status400BadRequest, AuthStackErrorCodes.TokenInvalid,
                     "Registration state not found or expired.");
+            DeleteRegistrationCookie(context, options.Value, prefix);
 
             // The address gained an account since the callback, made elsewhere: sign the person in to it.
             var existing = await users.GetByEmailAsync(authState.Email);
@@ -621,12 +651,13 @@ public static class AuthEndpoints
                 context.Response.Headers.CacheControl = "no-store";
                 AppendRefreshCookie(context, options.Value, existingSessionId, prefix);
                 var existingAt = auth.IssueAccessToken(existing);
+                var existingRedirect = HookRedirect.Of(existingHookResult, options.Value, logger);
                 if (options.Value.UseAccessTokenCookie)
                 {
                     AppendAccessTokenCookie(context, options.Value, existingAt);
-                    return ContractResults.Ok(new { accessTokenInCookie = true, redirectUrl = existingHookResult.RedirectUrl });
+                    return ContractResults.Ok(new { accessTokenInCookie = true, redirectUrl = existingRedirect });
                 }
-                return ContractResults.Ok(new { accessToken = existingAt, redirectUrl = existingHookResult.RedirectUrl });
+                return ContractResults.Ok(new { accessToken = existingAt, redirectUrl = existingRedirect });
             }
 
             var newUser = new AuthStackUser
@@ -659,12 +690,13 @@ public static class AuthEndpoints
             context.Response.Headers.CacheControl = "no-store";
             AppendRefreshCookie(context, options.Value, newSessionId, prefix);
             var newAt = auth.IssueAccessToken(newUser);
+            var newRedirect = HookRedirect.Of(newHookResult, options.Value, logger);
             if (options.Value.UseAccessTokenCookie)
             {
                 AppendAccessTokenCookie(context, options.Value, newAt);
-                return ContractResults.Ok(new { accessTokenInCookie = true, redirectUrl = newHookResult.RedirectUrl });
+                return ContractResults.Ok(new { accessTokenInCookie = true, redirectUrl = newRedirect });
             }
-            return ContractResults.Ok(new { accessToken = newAt, redirectUrl = newHookResult.RedirectUrl });
+            return ContractResults.Ok(new { accessToken = newAt, redirectUrl = newRedirect });
         });
 
         return app;
@@ -997,5 +1029,27 @@ public static class AuthEndpoints
             Secure = true,
             SameSite = SameSiteMode.Lax,
             Path = $"/{prefix.Trim('/')}/oauth/callback",
+        });
+
+    /// <summary>Hands the browser the secret that binds its pending registration to it (RegistrationBinding).
+    /// Lax, like the other cookies: the callback is a cross-site top-level navigation, and the cookie is
+    /// sent back to /exchange and /register.</summary>
+    private static void AppendRegistrationCookie(HttpContext ctx, AuthStackOptions opts, string binding, string prefix) =>
+        ctx.Response.Cookies.Append(opts.RegistrationCookieName, binding, new CookieOptions
+        {
+            HttpOnly = true,
+            Secure = true,
+            SameSite = SameSiteMode.Lax,
+            Path = $"/{prefix.Trim('/')}/",
+            MaxAge = RegistrationBinding.Lifetime,
+        });
+
+    private static void DeleteRegistrationCookie(HttpContext ctx, AuthStackOptions opts, string prefix) =>
+        ctx.Response.Cookies.Delete(opts.RegistrationCookieName, new CookieOptions
+        {
+            HttpOnly = true,
+            Secure = true,
+            SameSite = SameSiteMode.Lax,
+            Path = $"/{prefix.Trim('/')}/",
         });
 }
