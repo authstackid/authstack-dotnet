@@ -77,7 +77,9 @@ internal sealed class StoreBackend : IAsyncDisposable
 
     private static StoreBackend CreateEfCore()
     {
-        var (factory, connection) = EfCoreTestDb.CreateFactory();
+        // A database file and a connection per context, as in production: these tests send requests
+        // at the same moment, which one shared connection cannot take.
+        var (factory, cleanup) = EfCoreTestDb.CreateFileBackedFactory();
 
         async Task ExpireAsync(string stateToken)
         {
@@ -94,7 +96,7 @@ internal sealed class StoreBackend : IAsyncDisposable
             ExpireAsync,
             () =>
             {
-                connection.Dispose();
+                cleanup();
                 return ValueTask.CompletedTask;
             });
     }

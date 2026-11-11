@@ -599,13 +599,16 @@ public static class AuthEndpoints
                 return ContractResults.Error(
                     StatusCodes.Status400BadRequest, AuthStackErrorCodes.ValidationError, "name is required.");
 
-            var authState = await authStates.GetAsync(body.State);
+            // The state is spent by the one request that takes it, before anything is made: two
+            // confirmations of one state, such as a double click, make one sign-in and not two. It
+            // stays spent when the sign-in is then refused, as a nonce does at /exchange.
+            var authState = await authStates.ConsumeAsync(body.State);
             if (authState is null || authState.Email is null || authState.Provider is null)
                 return ContractResults.Error(
                     StatusCodes.Status400BadRequest, AuthStackErrorCodes.TokenInvalid,
                     "Registration state not found or expired.");
 
-            // Race condition: concurrent submission — treat as sign-in if already registered
+            // The address gained an account since the callback, made elsewhere: sign the person in to it.
             var existing = await users.GetByEmailAsync(authState.Email);
             if (existing is not null)
             {
@@ -622,7 +625,6 @@ public static class AuthEndpoints
                 await SignInStatsRecorder.RecordAsync(stats, existing.UserId, isNew: false, logger);
                 var existingSessionId = auth.CreateRefreshToken();
                 await sessions.CreateAsync(existing.UserId, existingSessionId, authState.Provider, DateTimeOffset.UtcNow.ToString("O"));
-                await authStates.DeleteAsync(body.State);
 
                 context.Response.Headers.CacheControl = "no-store";
                 AppendRefreshCookie(context, options.Value, existingSessionId, prefix);
@@ -661,7 +663,6 @@ public static class AuthEndpoints
             await SignInStatsRecorder.RecordAsync(stats, newUser.UserId, isNew: true, logger);
             var newSessionId = auth.CreateRefreshToken();
             await sessions.CreateAsync(newUser.UserId, newSessionId, authState.Provider, DateTimeOffset.UtcNow.ToString("O"));
-            await authStates.DeleteAsync(body.State);
 
             context.Response.Headers.CacheControl = "no-store";
             AppendRefreshCookie(context, options.Value, newSessionId, prefix);
