@@ -194,7 +194,8 @@ internal static class MagicLinkEndpoints
             var sessionId = auth.CreateRefreshToken();
             await sessions.CreateAsync(user.UserId, sessionId, "magic-link", DateTimeOffset.UtcNow.ToString("O"));
 
-            return AuthEndpoints.SignedIn(context, options.Value, auth, user, sessionId, hookResult.RedirectUrl, prefix);
+            return AuthEndpoints.SignedIn(
+                context, options.Value, auth, user, sessionId, HookRedirect.Of(hookResult, options.Value, logger), prefix);
         });
     }
 

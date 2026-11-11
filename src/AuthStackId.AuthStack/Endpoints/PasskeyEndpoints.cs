@@ -594,12 +594,13 @@ internal static class PasskeyEndpoints
         context.Response.Headers.CacheControl = "no-store";
         AuthEndpoints.AppendRefreshCookie(context, opts, sessionId, prefix);
         var accessToken = auth.IssueAccessToken(user);
+        var redirectUrl = HookRedirect.Of(hookResult, opts, logger);
         if (opts.UseAccessTokenCookie)
         {
             AuthEndpoints.AppendAccessTokenCookie(context, opts, accessToken);
-            return ContractResults.Ok(new { accessTokenInCookie = true, redirectUrl = hookResult.RedirectUrl });
+            return ContractResults.Ok(new { accessTokenInCookie = true, redirectUrl });
         }
-        return ContractResults.Ok(new { accessToken, redirectUrl = hookResult.RedirectUrl });
+        return ContractResults.Ok(new { accessToken, redirectUrl });
     }
 
     /// <summary>The user AuthStack's own access token names: a bearer header, or in cookie mode its

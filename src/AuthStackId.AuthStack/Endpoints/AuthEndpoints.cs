@@ -264,7 +264,7 @@ public static class AuthEndpoints
                 var extNonce = auth.CreateRefreshToken();
                 var exchangeKey = ExtensionExchange.StoreKey(extNonce, extension.Challenge);
                 await authStates.CreateAsync(exchangeKey);
-                await authStates.CompleteAsync(exchangeKey, extUser.UserId, extSessionId, extResult.RedirectUrl);
+                await authStates.CompleteAsync(exchangeKey, extUser.UserId, extSessionId, HookRedirect.Of(extResult, options.Value, logger));
                 // The nonce is a secret, so this redirect is one that logs nothing (SecretRedirect).
                 return new SecretRedirect(QueryHelpers.AddQueryString(extension.RedirectUri, "nonce", extNonce));
             }
@@ -288,7 +288,7 @@ public static class AuthEndpoints
                 await SignInStatsRecorder.RecordAsync(stats, existingUser.UserId, isNew: false, logger);
                 var sessionId = auth.CreateRefreshToken();
                 await sessions.CreateAsync(existingUser.UserId, sessionId, providerId, DateTimeOffset.UtcNow.ToString("O"));
-                await authStates.CompleteAsync(nonce, existingUser.UserId, sessionId, hookResult.RedirectUrl);
+                await authStates.CompleteAsync(nonce, existingUser.UserId, sessionId, HookRedirect.Of(hookResult, options.Value, logger));
             }
             else
             {
@@ -651,12 +651,13 @@ public static class AuthEndpoints
                 context.Response.Headers.CacheControl = "no-store";
                 AppendRefreshCookie(context, options.Value, existingSessionId, prefix);
                 var existingAt = auth.IssueAccessToken(existing);
+                var existingRedirect = HookRedirect.Of(existingHookResult, options.Value, logger);
                 if (options.Value.UseAccessTokenCookie)
                 {
                     AppendAccessTokenCookie(context, options.Value, existingAt);
-                    return ContractResults.Ok(new { accessTokenInCookie = true, redirectUrl = existingHookResult.RedirectUrl });
+                    return ContractResults.Ok(new { accessTokenInCookie = true, redirectUrl = existingRedirect });
                 }
-                return ContractResults.Ok(new { accessToken = existingAt, redirectUrl = existingHookResult.RedirectUrl });
+                return ContractResults.Ok(new { accessToken = existingAt, redirectUrl = existingRedirect });
             }
 
             var newUser = new AuthStackUser
@@ -689,12 +690,13 @@ public static class AuthEndpoints
             context.Response.Headers.CacheControl = "no-store";
             AppendRefreshCookie(context, options.Value, newSessionId, prefix);
             var newAt = auth.IssueAccessToken(newUser);
+            var newRedirect = HookRedirect.Of(newHookResult, options.Value, logger);
             if (options.Value.UseAccessTokenCookie)
             {
                 AppendAccessTokenCookie(context, options.Value, newAt);
-                return ContractResults.Ok(new { accessTokenInCookie = true, redirectUrl = newHookResult.RedirectUrl });
+                return ContractResults.Ok(new { accessTokenInCookie = true, redirectUrl = newRedirect });
             }
-            return ContractResults.Ok(new { accessToken = newAt, redirectUrl = newHookResult.RedirectUrl });
+            return ContractResults.Ok(new { accessToken = newAt, redirectUrl = newRedirect });
         });
 
         return app;

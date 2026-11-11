@@ -51,6 +51,14 @@ public class AuthStackOptions
     /// CORS policy, which takes the setting as written.</summary>
     public string FrontendUrl { get; set; } = string.Empty;
 
+    /// <summary>Origins besides the frontend's own that the destination a sign-in hook chooses
+    /// (<c>AuthStackResult.Redirect</c>) may be on, such as <c>https://app.example.com</c>. A path on the
+    /// app (<c>/onboarding</c>) and a URL on <see cref="FrontendUrl"/>'s origin always pass; any
+    /// other destination is dropped, and the person lands where the frontend's
+    /// <c>redirects.signedIn</c> sends them. Each entry is an absolute http or https URL with no path,
+    /// query or fragment.</summary>
+    public List<string> RedirectOrigins { get; set; } = [];
+
     /// <summary>When true, the redirects to <see cref="FrontendCallbackPath"/>, after an OAuth or
     /// magic-link email, put it after <c>/#</c> (e.g. <c>/#/auth/callback?nonce=...</c>) for
     /// hash-routed SPAs. When false (default), they use the path itself, with the nonce or token in
