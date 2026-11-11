@@ -197,13 +197,17 @@ public abstract class OidcProvider : IAuthStackOAuthProvider
         jwt.Claims.FirstOrDefault(c => c.Type == "sub")?.Value
         ?? throw new InvalidOperationException($"id_token from '{Name}' is missing the sub claim.");
 
-    /// <summary>Extracts the user email from the id_token.
-    /// Falls back to preferred_username, which covers Microsoft personal MSA and federated accounts
-    /// where email is absent but preferred_username holds the UPN/email.</summary>
+    /// <summary>Extracts the user email from the id_token: the <c>email</c> claim, and nothing else.</summary>
+    /// <remarks>
+    /// <c>email_verified</c> vouches for <c>email</c>. A username is not an address the provider
+    /// checked, and some providers let people choose theirs, so a generic provider never takes one for
+    /// an email. Microsoft overrides this: it sends no <c>email</c> for some accounts, and its
+    /// <c>preferred_username</c> is the sign-in name of an account in a tenant or on a personal account
+    /// it verified.
+    /// </remarks>
     protected virtual string ExtractEmail(JwtSecurityToken jwt) =>
         jwt.Claims.FirstOrDefault(c => c.Type == "email")?.Value
-        ?? jwt.Claims.FirstOrDefault(c => c.Type == "preferred_username")?.Value
-        ?? throw new InvalidOperationException($"id_token from '{Name}' is missing email and preferred_username claims.");
+        ?? throw new InvalidOperationException($"id_token from '{Name}' is missing the email claim.");
 
     /// <summary>Extracts the display name from the id_token.
     /// Fallback order: name → given_name + family_name → preferred_username → email.</summary>

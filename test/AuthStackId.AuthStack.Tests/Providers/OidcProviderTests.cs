@@ -209,6 +209,33 @@ public class OidcProviderTests
     }
 
     [Fact]
+    public async Task ExchangeCodeAsync_NoEmailClaim_IsRefusedEvenWithAPreferredUsername()
+    {
+        // email_verified vouches for the email claim. A username is not an address the provider
+        // checked, and a generic provider may let people pick theirs, so it is never taken for one.
+        var claims = new List<Claim>
+        {
+            new("email_verified",     "true"),
+            new("preferred_username", "victim@example.com"),
+            new("sub",                "u1")
+        };
+        var token = new JwtSecurityTokenHandler().CreateEncodedJwt(new SecurityTokenDescriptor
+        {
+            Subject            = new ClaimsIdentity(claims),
+            Issuer             = TestIssuer,
+            Audience           = TestAudience,
+            Expires            = DateTime.UtcNow.AddMinutes(5),
+            SigningCredentials = new SigningCredentials(TestKey, SecurityAlgorithms.RsaSha256)
+        });
+        var provider = CreateProvider(token);
+
+        var failure = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            provider.ExchangeCodeAsync("code", "https://example.com/cb"));
+
+        Assert.Contains("missing the email claim", failure.Message);
+    }
+
+    [Fact]
     public async Task ExchangeCodeAsync_IssuerOverride_AcceptsOverriddenIssuer()
     {
         var idToken = BuildIdToken("https://different.issuer", TestAudience, "user@example.com");

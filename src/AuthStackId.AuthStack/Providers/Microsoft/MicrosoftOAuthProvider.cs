@@ -93,6 +93,19 @@ public sealed class MicrosoftOAuthProvider : OidcProvider
         ClaimValue(jwt, "oid")
         ?? throw new InvalidOperationException($"id_token from '{Name}' is missing the oid claim.");
 
+    /// <summary>The <c>email</c> claim, or the <c>preferred_username</c> when there is none.</summary>
+    /// <remarks>
+    /// Microsoft personal and federated accounts can come without <c>email</c>, and then
+    /// <c>preferred_username</c> holds the UPN or address. The generic provider does not take this
+    /// fallback (<see cref="OidcProvider.ExtractEmail"/>), because for another provider a username
+    /// proves nothing about an address. Whether this one proves enough is decided by
+    /// <see cref="VerifyEmail"/>, which runs on every token before this is read.
+    /// </remarks>
+    protected override string ExtractEmail(JwtSecurityToken jwt) =>
+        ClaimValue(jwt, "email")
+        ?? ClaimValue(jwt, "preferred_username")
+        ?? throw new InvalidOperationException($"id_token from '{Name}' is missing email and preferred_username claims.");
+
     private static bool HasMicrosoftIssuerShape(string issuer) =>
         (issuer.StartsWith("https://login.microsoftonline.com/", StringComparison.OrdinalIgnoreCase) &&
          issuer.EndsWith("/v2.0", StringComparison.OrdinalIgnoreCase)) ||

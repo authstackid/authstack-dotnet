@@ -44,13 +44,16 @@ public class MicrosoftOAuthProviderTests
 
     private static string BuildIdToken(
         string tenantId,
-        string email        = "person@example.com",
+        string? email       = "person@example.com",
         string? domainOwnerVerified = null,
+        string? preferredUsername = null,
         string? objectId    = "oid-stable-id",
         string? subject     = "sub-pairwise-id",
         string? issuer      = null)
     {
-        var claims = new List<Claim> { new("email", email), new("tid", tenantId) };
+        var claims = new List<Claim> { new("tid", tenantId) };
+        if (email is not null) claims.Add(new("email", email));
+        if (preferredUsername is not null) claims.Add(new("preferred_username", preferredUsername));
         if (domainOwnerVerified is not null) claims.Add(new("xms_edov", domainOwnerVerified));
         if (objectId is not null) claims.Add(new("oid", objectId));
         if (subject  is not null) claims.Add(new("sub", subject));
@@ -194,6 +197,37 @@ public class MicrosoftOAuthProviderTests
         var info = await ExchangeAsync(provider);
 
         Assert.Equal(EmailVerification.TenantRestricted, info.VerifiedBy);
+    }
+
+    [Fact]
+    public async Task Takes_the_preferred_username_as_the_address_when_the_token_has_no_email()
+    {
+        // Personal and federated accounts can come without an email claim; the sign-in name is the address.
+        var provider = CreateProvider(
+            BuildIdToken(ConsumerTenant, email: null, preferredUsername: "person@outlook.com"));
+
+        var info = await ExchangeAsync(provider);
+
+        Assert.Equal("person@outlook.com", info.Email);
+    }
+
+    [Fact]
+    public async Task Prefers_the_email_claim_to_the_preferred_username()
+    {
+        var provider = CreateProvider(
+            BuildIdToken(ConsumerTenant, email: "person@outlook.com", preferredUsername: "alias@outlook.com"));
+
+        var info = await ExchangeAsync(provider);
+
+        Assert.Equal("person@outlook.com", info.Email);
+    }
+
+    [Fact]
+    public async Task Refuses_a_token_with_neither_an_email_nor_a_preferred_username()
+    {
+        var provider = CreateProvider(BuildIdToken(ConsumerTenant, email: null));
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => ExchangeAsync(provider));
     }
 
     [Fact]
