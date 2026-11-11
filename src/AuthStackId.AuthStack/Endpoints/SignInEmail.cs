@@ -17,14 +17,15 @@ internal static class SignInEmail
     /// identity, the whole string would be a user of its own, and changing the display name would be a
     /// new key for the per-address send limit, so one inbox could be flooded from the app's own sender
     /// domain. So the address <see cref="MailAddress"/> finds must be the input, character for
-    /// character.
+    /// character. A domain that ends in a dot (<c>victim@example.com.</c>) is the root of the same
+    /// domain to a mail server, and the same inbox under another spelling, so it is refused too.
     /// </remarks>
     /// <param name="raw">The address as the request carried it.</param>
     /// <param name="email">The address to use, empty when the method returns false.</param>
     internal static bool TryNormalize(string? raw, out string email)
     {
         email = raw?.Trim().ToLowerInvariant() ?? string.Empty;
-        if (email.Length is 0 or > MaxLength || !MailAddress.TryCreate(email, out var parsed)
+        if (email.Length is 0 or > MaxLength || email.EndsWith('.') || !MailAddress.TryCreate(email, out var parsed)
             || !string.Equals(parsed.Address, email, StringComparison.Ordinal))
         {
             email = string.Empty;

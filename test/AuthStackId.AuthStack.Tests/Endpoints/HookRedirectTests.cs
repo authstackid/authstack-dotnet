@@ -135,6 +135,25 @@ public class HookRedirectTests
     private static string? RedirectUrlOf(JsonElement body) =>
         body.TryGetProperty("redirectUrl", out var url) ? url.GetString() : null;
 
+    [Theory]
+    [InlineData("/welcome", "/welcome")]
+    [InlineData("https://evil.example/phish", null)]
+    public async Task Passkey_sign_in_returns_only_a_destination_that_passes(string chosen, string? expected)
+    {
+        await using var web = await PasskeyEndpointsTests.CreateAppAsync();
+        using var authenticator = new TestAuthenticator();
+        web.Hooks.RedirectTo = chosen;
+
+        // Sign-up by email code and sign-in by passkey end in the same code.
+        var registered = await PasskeyEndpointsTests.RegisterByCodeAsync(web, authenticator, "new@example.com");
+        registered.EnsureSuccessStatusCode();
+        Assert.Equal(expected, RedirectUrlOf(await registered.Content.ReadFromJsonAsync<JsonElement>()));
+
+        var signedIn = await PasskeyEndpointsTests.SignInAsync(web, authenticator);
+        signedIn.EnsureSuccessStatusCode();
+        Assert.Equal(expected, RedirectUrlOf(await signedIn.Content.ReadFromJsonAsync<JsonElement>()));
+    }
+
     private static async Task<JsonElement> VerifyMagicLinkAsync(TestWebApp web)
     {
         (await web.Client.PostAsJsonAsync("/authstack/magic-link/send", new { email = "new@example.com" })).EnsureSuccessStatusCode();

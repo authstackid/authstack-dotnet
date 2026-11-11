@@ -65,6 +65,23 @@ public class ExtensionFlowTests
     private static async Task<string?> ErrorCodeAsync(HttpResponseMessage response) =>
         (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("error").GetString();
 
+    [Theory]
+    [InlineData("/welcome", "/welcome")]
+    [InlineData("https://evil.example/phish", null)]
+    public async Task The_destination_a_hook_chose_reaches_the_extension_only_when_it_passes(string chosen, string? expected)
+    {
+        await using var web = await CreateAppAsync();
+        web.Hooks.RedirectTo = chosen;
+        var verifier = NewVerifier();
+        var nonce = Query(await SignInAsync(web, ChallengeOf(verifier)))["nonce"]!;
+
+        var response = await ExchangeAsync(web.CreateBareClient(), nonce, verifier);
+
+        response.EnsureSuccessStatusCode();
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(expected, body.TryGetProperty("redirectUrl", out var url) ? url.GetString() : null);
+    }
+
     // ── ext-connect ───────────────────────────────────────────────────────────
 
     [Fact]

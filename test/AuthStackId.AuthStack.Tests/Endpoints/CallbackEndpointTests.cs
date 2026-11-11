@@ -149,7 +149,7 @@ public class CallbackEndpointTests
         (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("error").GetString();
 
     [Fact]
-    public async Task Callback_NewUser_SetsTheRegistrationCookie_ReturningUserDoesNot()
+    public async Task Callback_NewUser_SetsTheRegistrationCookie()
     {
         await using var web = await TestWebApp.CreateAsync();
         var (_, newUser) = await CallbackAsNewUserAsync(web);
@@ -160,9 +160,16 @@ public class CallbackEndpointTests
         Assert.Contains("samesite=lax", cookie, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("path=/authstack/", cookie, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("max-age=600", cookie, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task Callback_ReturningUser_SetsNoRegistrationCookie()
+    {
+        await using var web = await TestWebApp.CreateAsync();
+        var (nonce, _) = await CallbackAsNewUserAsync(web);
 
         // The same person, now registered, signs in again: nothing is pending, so nothing is bound.
-        await web.Client.PostAsJsonAsync("/authstack/register", new { state = TestWebApp.NonceFrom(newUser), name = "Test User" });
+        await web.Client.PostAsJsonAsync("/authstack/register", new { state = nonce, name = "Test User" });
         var again = await web.Client.GetAsync(
             $"/authstack/oauth/callback?code=any&state={Uri.EscapeDataString(GetStateToken(web))}",
             HttpCompletionOption.ResponseHeadersRead);

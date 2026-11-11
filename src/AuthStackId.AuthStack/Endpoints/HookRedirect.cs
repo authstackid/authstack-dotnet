@@ -10,8 +10,8 @@ namespace AuthStackId.AuthStack.Endpoints;
 /// <c>OnSignedInAsync</c> can return <see cref="AuthStackResult.Redirect"/>, and the frontend navigates
 /// to it on its own. The hook is the app's own code, but it often builds the URL from something the
 /// person supplied, such as an invitation link or a <c>returnTo</c> parameter, and a URL on any other
-/// site would be a phishing page one click after a genuine sign-in. So the backend checks it, as the
-/// redesign requires, and the frontend checks it again.
+/// site would be a phishing page one click after a genuine sign-in. So the backend checks it before it
+/// answers with it, and the frontend checks it again.
 /// </para>
 /// <para>
 /// A URL passes when it is a path on the app (starts with one <c>/</c>), or an absolute http or https

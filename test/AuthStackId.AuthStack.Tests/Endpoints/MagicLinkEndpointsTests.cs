@@ -282,6 +282,30 @@ public class MagicLinkEndpointsTests
     }
 
     [Fact]
+    public async Task Send_refuses_a_domain_that_ends_in_a_dot()
+    {
+        // The root spelling of the same domain: the same inbox, as another identity and send-limit key.
+        await using var web = await TestWebApp.CreateAsync(includeMagicLink: true);
+
+        var response = await SendAsync(web, "victim@example.com.");
+
+        Assert.Equal("invalid_email", await ErrorCodeAsync(response));
+        Assert.Empty(web.EmailSender!.Sent);
+    }
+
+    [Fact]
+    public async Task Send_takes_an_address_of_exactly_254_characters()
+    {
+        await using var web = await TestWebApp.CreateAsync(includeMagicLink: true);
+        var longest = new string('a', 64) + "@" + new string('b', 63) + "." + new string('b', 63) + "." + new string('b', 61);
+        Assert.Equal(254, longest.Length);
+
+        (await SendAsync(web, longest)).EnsureSuccessStatusCode();
+
+        Assert.Equal(longest, Assert.Single(web.EmailSender!.Sent).To);
+    }
+
+    [Fact]
     public async Task Send_refuses_an_address_longer_than_254_characters()
     {
         await using var web = await TestWebApp.CreateAsync(includeMagicLink: true);
