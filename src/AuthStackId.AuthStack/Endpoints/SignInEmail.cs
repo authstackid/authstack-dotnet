@@ -18,7 +18,9 @@ internal static class SignInEmail
     /// new key for the per-address send limit, so one inbox could be flooded from the app's own sender
     /// domain. So the address <see cref="MailAddress"/> finds must be the input, character for
     /// character. A domain that ends in a dot (<c>victim@example.com.</c>) is the root of the same
-    /// domain to a mail server, and the same inbox under another spelling, so it is refused too.
+    /// domain to a mail server, so it is refused too. Other spellings of one inbox that the address
+    /// carries itself, a <c>+tag</c> or a quoted local part, stay open: limiting what one client can
+    /// send is the app's to do, in middleware or a gateway.
     /// </remarks>
     /// <param name="raw">The address as the request carried it.</param>
     /// <param name="email">The address to use, empty when the method returns false.</param>

@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using AuthStackId.AuthStack.Exceptions;
 using AuthStackId.AuthStack.Models;
+using AuthStackId.AuthStack.Providers;
 using AuthStackId.AuthStack.Services;
 using AuthStackId.AuthStack.Storage;
 using AuthStackId.AuthStack.Tests.TestSupport;
@@ -175,6 +176,27 @@ public class CallbackEndpointTests
             HttpCompletionOption.ResponseHeadersRead);
         Assert.False(again.Headers.TryGetValues("Set-Cookie", out var cookies)
             && cookies.Any(c => c.StartsWith("auth_registration=", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public async Task Exchange_does_not_hand_over_a_pending_registration_kept_under_the_bare_state()
+    {
+        // The callback keeps a pending registration under the derived key only. One found under the
+        // state itself did not come from the callback, so it is not handed over, cookie or no cookie.
+        await using var web = await TestWebApp.CreateAsync();
+        using (var scope = web.GetServiceScope())
+        {
+            var states = scope.ServiceProvider.GetRequiredService<IAuthStackStateStore>();
+            await states.CreateAsync("bare-state");
+            await states.PendAsync(
+                "bare-state", "test", new AuthStackUserInfo("seeded@example.com", "Seeded", EmailVerification.VerifiedClaim, "subject-seeded"));
+        }
+
+        var response = await web.ExchangeAsync("bare-state");
+
+        Assert.Equal(System.Net.HttpStatusCode.NotFound, response.StatusCode);
+        Assert.Equal("token_invalid", await ErrorCodeOfAsync(response));
+        Assert.DoesNotContain("seeded@example.com", await response.Content.ReadAsStringAsync());
     }
 
     [Fact]
