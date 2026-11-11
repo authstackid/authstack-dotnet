@@ -37,17 +37,25 @@ public static class AuthEndpoints
 
         // GET /providers — public; used by the authstack CLI and optionally by authstack-ui in dev mode.
         group.MapGet("providers", (
+            IEnumerable<IAuthStackOAuthProvider> registered,
             IOptions<AuthStackOptions> options,
             IOptions<MagicLinkOptions> magicLink,
             IOptions<PasskeyOptions> passkeys) =>
         {
-            // The type in lower case, as the contract lists it: configuration is read without regard
-            // to case, so "OIDC" there is a working provider and must not go out as "OIDC".
-            var configured = options.Value.Providers
-                .Where(kvp => !kvp.Key.Equals("magic-link", StringComparison.OrdinalIgnoreCase)
-                           && !kvp.Key.Equals(PasskeyEndpoints.ProviderName, StringComparison.OrdinalIgnoreCase)
-                           && kvp.Value.IsConfigured)
-                .Select(kvp => new { id = kvp.Key, type = kvp.Value.Type.ToLowerInvariant() });
+            // The providers /oauth/login can reach, which is the registered ones: a configured entry
+            // that nothing registered (an id the library doesn't know, a type it can't build) has no
+            // sign-in behind it, and a provider the app registered itself has no entry at all. The type
+            // in lower case, as the contract lists it: configuration is read without regard to case, so
+            // "OIDC" there is a working provider and must not go out as "OIDC". A provider with no entry
+            // says nothing of its protocol, and speaks OAuth 2.0 at least.
+            var configured = registered
+                .Select(provider => new
+                {
+                    id = provider.Name,
+                    type = options.Value.Providers.TryGetValue(provider.Name, out var entry) && entry.Type.Length > 0
+                        ? entry.Type.ToLowerInvariant()
+                        : "oauth"
+                });
 
             if (magicLink.Value.IsConfigured)
                 configured = configured.Append(new { id = "magic-link", type = "magic-link" });

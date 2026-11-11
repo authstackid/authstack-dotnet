@@ -91,7 +91,16 @@ public class AuthStackOptions
     /// browser. It lasts as long as the pending registration, ten minutes.</summary>
     public string RegistrationCookieName { get; set; } = "auth_registration";
 
+    private Dictionary<string, ProviderEntry> _providers = new(StringComparer.OrdinalIgnoreCase);
+
     // Keyed by provider id (e.g. "google", "github") so flat secret keys are stable
     // regardless of ordering: AuthStack:Providers:google:ClientSecret never shifts index.
-    public Dictionary<string, ProviderEntry> Providers { get; set; } = [];
+    // Compared without regard to case, as configuration keys are: "GitHub" there is the provider that
+    // looks itself up as "github", and with an ordinal dictionary it threw KeyNotFoundException and took
+    // down every OAuth route.
+    public Dictionary<string, ProviderEntry> Providers
+    {
+        get => _providers;
+        set => _providers = new Dictionary<string, ProviderEntry>(value, StringComparer.OrdinalIgnoreCase);
+    }
 }
