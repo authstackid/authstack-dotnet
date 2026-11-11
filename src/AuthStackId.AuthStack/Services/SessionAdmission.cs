@@ -6,10 +6,6 @@ using Microsoft.Extensions.Logging;
 
 namespace AuthStackId.AuthStack.Services;
 
-/// <summary>What <see cref="SessionAdmission"/> decided: the user the session may give a token to, or
-/// the code of the refusal.</summary>
-internal readonly record struct Admission(AuthStackUser? User, string? RefusalCode);
-
 /// <summary>
 /// The one answer to "may this session be given a token?", asked wherever a session that already
 /// exists gets one: <c>/refresh</c> for the session in the cookie, <c>/refresh</c> again for the
