@@ -133,27 +133,10 @@ internal class DynamoChallengeStore(DynamoAuthDb db) : IAuthStackChallengeStore
     {
         var key = new Dictionary<string, AttributeValue> { ["email"] = new() { S = email } };
 
-        try
-        {
-            await db.RawClient.DeleteItemAsync(new DeleteItemRequest
-            {
-                TableName = CodesTable,
-                Key = key,
-                ConditionExpression = "codeHash = :hash AND attempts < :max AND codeExpiresAt >= :now",
-                ExpressionAttributeValues = new Dictionary<string, AttributeValue>
-                {
-                    [":hash"] = new() { S = codeHash },
-                    [":max"]  = new() { N = PasskeyEmailCodeLimits.MaxAttempts.ToString() },
-                    [":now"]  = new() { N = DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString() },
-                },
-            });
-            return true;
-        }
-        catch (ConditionalCheckFailedException)
-        {
-            // Wrong, void or expired — count the try against whatever code is there.
-        }
-
+        // Take the try before looking at the guess. The condition counts the try only while the code
+        // exists, is unexpired and has tries left, so a guess that finds none is refused unseen. Checking
+        // the code first and counting a miss afterwards let every guess that started together see a count
+        // still under the limit, so a burst got more than MaxAttempts looks at the code.
         try
         {
             await db.RawClient.UpdateItemAsync(new UpdateItemRequest
@@ -161,17 +144,40 @@ internal class DynamoChallengeStore(DynamoAuthDb db) : IAuthStackChallengeStore
                 TableName = CodesTable,
                 Key = key,
                 UpdateExpression = "ADD attempts :one",
-                ConditionExpression = "attribute_exists(email)",
+                ConditionExpression = "attribute_exists(email) AND attempts < :max AND codeExpiresAt >= :now",
                 ExpressionAttributeValues = new Dictionary<string, AttributeValue>
                 {
                     [":one"] = new() { N = "1" },
+                    [":max"] = new() { N = PasskeyEmailCodeLimits.MaxAttempts.ToString() },
+                    [":now"] = new() { N = DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString() },
                 },
             });
         }
         catch (ConditionalCheckFailedException)
         {
-            // No code for this email at all.
+            // No code, an expired one, or no tries left.
+            return false;
         }
-        return false;
+
+        // With a try in hand, spend the code if the guess is right. Only one delete can succeed.
+        try
+        {
+            await db.RawClient.DeleteItemAsync(new DeleteItemRequest
+            {
+                TableName = CodesTable,
+                Key = key,
+                ConditionExpression = "codeHash = :hash",
+                ExpressionAttributeValues = new Dictionary<string, AttributeValue>
+                {
+                    [":hash"] = new() { S = codeHash },
+                },
+            });
+            return true;
+        }
+        catch (ConditionalCheckFailedException)
+        {
+            // A wrong guess, or the code was spent or replaced since the try was taken.
+            return false;
+        }
     }
 }
