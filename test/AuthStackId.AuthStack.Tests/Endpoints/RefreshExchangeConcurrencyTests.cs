@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text.Json;
+using AuthStackId.AuthStack.Endpoints;
 using AuthStackId.AuthStack.Models;
 using AuthStackId.AuthStack.Providers;
 using AuthStackId.AuthStack.Storage;
@@ -174,13 +175,13 @@ public class RefreshExchangeConcurrencyTests
     public async Task Concurrent_registrations_of_one_state_make_one_sign_in(StoreKind kind)
     {
         await using var harness = await Harness.StartAsync(kind, Slow);
-        var state = await harness.PendedRegistrationAsync();
+        var pended = await harness.PendedRegistrationAsync();
 
         // The second confirmation arrives while the first is still writing its session: the state
         // has been read by both, and with a read followed by a delete both would be let through.
-        var first = harness.RegisterAsync(state);
+        var first = harness.RegisterAsync(pended);
         await Task.Delay(TimeSpan.FromMilliseconds(100));
-        var second = harness.RegisterAsync(state);
+        var second = harness.RegisterAsync(pended);
         var responses = await Task.WhenAll(first, second);
 
         await AssertOneSignInAsync(harness, responses);
@@ -191,9 +192,9 @@ public class RefreshExchangeConcurrencyTests
     public async Task Registrations_sent_at_the_same_moment_make_one_sign_in(StoreKind kind)
     {
         await using var harness = await Harness.StartAsync(kind, Slow);
-        var state = await harness.PendedRegistrationAsync();
+        var pended = await harness.PendedRegistrationAsync();
 
-        var responses = await Task.WhenAll(harness.RegisterAsync(state), harness.RegisterAsync(state));
+        var responses = await Task.WhenAll(harness.RegisterAsync(pended), harness.RegisterAsync(pended));
 
         await AssertOneSignInAsync(harness, responses);
     }
@@ -203,18 +204,18 @@ public class RefreshExchangeConcurrencyTests
     public async Task A_registration_signs_the_person_in_and_spends_the_state(StoreKind kind)
     {
         await using var harness = await Harness.StartAsync(kind, StoreLatency.None);
-        var state = await harness.PendedRegistrationAsync();
+        var pended = await harness.PendedRegistrationAsync();
 
-        var response = await harness.RegisterAsync(state);
+        var response = await harness.RegisterAsync(pended);
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.NotNull(RefreshCookieOf(response));
-        Assert.Null(await harness.Backend.States.GetAsync(state));
+        Assert.Null(await harness.Backend.States.GetAsync(pended.Key));
         var created = await harness.Users.GetByEmailAsync(NewcomerEmail);
         Assert.Equal("Grace", created?.Name);
 
         // The state works once: a second confirmation is told it is gone, and makes no second session.
-        var again = await harness.RegisterAsync(state);
+        var again = await harness.RegisterAsync(pended);
         Assert.Equal(HttpStatusCode.BadRequest, again.StatusCode);
         Assert.Equal("token_invalid", (await again.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("error").GetString());
         Assert.Single(harness.SessionsMadeByTheApp);
@@ -225,7 +226,7 @@ public class RefreshExchangeConcurrencyTests
     public async Task A_registration_that_finds_the_account_locked_spends_the_state(StoreKind kind)
     {
         await using var harness = await Harness.StartAsync(kind, StoreLatency.None);
-        var state = await harness.PendedRegistrationAsync();
+        var pended = await harness.PendedRegistrationAsync();
 
         // The address gained an account, locked, between the callback and the confirmation.
         await harness.Users.CreateAsync(new AuthStackUser
@@ -237,11 +238,11 @@ public class RefreshExchangeConcurrencyTests
             LastLoginAt = DateTimeOffset.UtcNow.ToString("O"),
             LockedAt = DateTimeOffset.UtcNow.ToString("O"),
         });
-        var response = await harness.RegisterAsync(state);
+        var response = await harness.RegisterAsync(pended);
 
         Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
         Assert.Null(RefreshCookieOf(response));
-        Assert.Null(await harness.Backend.States.GetAsync(state));
+        Assert.Null(await harness.Backend.States.GetAsync(pended.Key));
         Assert.Empty(harness.SessionsMadeByTheApp);
     }
 
@@ -444,14 +445,15 @@ public class RefreshExchangeConcurrencyTests
         }
 
         /// <summary>A new user's verified sign-in waiting to be confirmed at /register, as the callback
-        /// leaves it: the state carries the verified address, and no account exists yet.</summary>
-        public async Task<string> PendedRegistrationAsync()
+        /// leaves it: the state carries the verified address, and no account exists yet. It is kept
+        /// under a key derived from the state and the browser's registration cookie.</summary>
+        public async Task<PendedRegistration> PendedRegistrationAsync()
         {
-            var state = RandomId();
-            await Backend.States.CreateAsync(state);
+            var pended = new PendedRegistration(RandomId(), RandomId());
+            await Backend.States.CreateAsync(pended.Key);
             await Backend.States.PendAsync(
-                state, "test", new AuthStackUserInfo(NewcomerEmail, "Grace H", EmailVerification.VerifiedClaim, "subject-grace"));
-            return state;
+                pended.Key, "test", new AuthStackUserInfo(NewcomerEmail, "Grace H", EmailVerification.VerifiedClaim, "subject-grace"));
+            return pended;
         }
 
         /// <summary>Locks the user without touching their sessions, which is where a lock stands for the
@@ -469,8 +471,10 @@ public class RefreshExchangeConcurrencyTests
         public Task<HttpResponseMessage> ExchangeAsync(string nonce) =>
             SendAsync(HttpMethod.Post, "/authstack/exchange", cookie: null, JsonContent.Create(new { state = nonce }));
 
-        public Task<HttpResponseMessage> RegisterAsync(string state, string name = "Grace") =>
-            SendAsync(HttpMethod.Post, "/authstack/register", cookie: null, JsonContent.Create(new { state, name }));
+        /// <summary>Confirms the registration from the browser it was pended for, which holds its cookie.</summary>
+        public Task<HttpResponseMessage> RegisterAsync(PendedRegistration pended, string name = "Grace") =>
+            SendAsync(HttpMethod.Post, "/authstack/register", cookie: null,
+                JsonContent.Create(new { state = pended.State, name }), registrationCookie: pended.Binding);
 
         public async ValueTask DisposeAsync()
         {
@@ -478,15 +482,25 @@ public class RefreshExchangeConcurrencyTests
             await Backend.DisposeAsync();
         }
 
-        private async Task<HttpResponseMessage> SendAsync(HttpMethod method, string path, string? cookie, HttpContent? content = null)
+        private async Task<HttpResponseMessage> SendAsync(
+            HttpMethod method, string path, string? cookie, HttpContent? content = null, string? registrationCookie = null)
         {
             using var client = Web.CreateBareClient();
             using var request = new HttpRequestMessage(method, path) { Content = content };
             if (cookie is not null)
                 request.Headers.Add("Cookie", $"auth_rt={cookie}");
+            if (registrationCookie is not null)
+                request.Headers.Add("Cookie", $"auth_registration={registrationCookie}");
             return await client.SendAsync(request);
         }
 
         private static string RandomId() => Convert.ToHexString(RandomNumberGenerator.GetBytes(16)).ToLowerInvariant();
+    }
+
+    /// <summary>A registration waiting for its person: the state their URL carries, the secret in their
+    /// registration cookie, and the key the two give in the state store.</summary>
+    private sealed record PendedRegistration(string State, string Binding)
+    {
+        public string Key => RegistrationBinding.StoreKey(State, Binding);
     }
 }

@@ -187,6 +187,9 @@ public class TestWebApp : IAsyncDisposable
     /// <summary>The CSRF binding cookie currently in the jar, or null — /callback deletes it.</summary>
     public string? GetCsrfCookie() => _cookieHandler.GetCookieValue("auth_state_csrf");
 
+    /// <summary>The registration cookie currently in the jar, or null — /register deletes it.</summary>
+    public string? GetRegistrationCookie() => _cookieHandler.GetCookieValue("auth_registration");
+
     /// <summary>Removes the CSRF binding cookie — use to simulate a missing-cookie scenario.</summary>
     public void ClearCsrfCookie() => _cookieHandler.ClearCookie("auth_state_csrf");
 
@@ -204,6 +207,14 @@ public class TestWebApp : IAsyncDisposable
         Assert.True(hash >= 0, $"The nonce must be in the URL fragment: {url}");
         Assert.DoesNotContain("nonce=", url[..hash]);
         return Uri.UnescapeDataString(Regex.Match(url[hash..], "nonce=([^&]+)").Groups[1].Value);
+    }
+
+    /// <summary>The secret in the registration cookie a callback sets for a new person: the browser's half
+    /// of the key their pending registration is kept under. For a client that has no cookie jar.</summary>
+    public static string RegistrationCookieFrom(HttpResponseMessage callback)
+    {
+        var header = callback.Headers.GetValues("Set-Cookie").Single(c => c.StartsWith("auth_registration=", StringComparison.Ordinal));
+        return header.Split(';')[0]["auth_registration=".Length..];
     }
 
     /// <summary>The token in the link of a magic-link email. It has to be in the URL fragment, for the

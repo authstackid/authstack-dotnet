@@ -36,7 +36,8 @@ public class LogHygieneTests
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)))[..8].ToLowerInvariant();
 
     /// <summary>OAuth sign-in as a new user, then register. Returns what the flow handed around:
-    /// the state token, the CSRF cookie, and the nonce. The refresh cookie ends up in the jar.</summary>
+    /// the state token, the CSRF cookie, the nonce, the refresh cookie, and the secret of the
+    /// registration cookie that bound the registration to this browser.</summary>
     private static async Task<List<string>> SignInAsync(TestWebApp web)
     {
         var state = web.CreateTestState("test");
@@ -46,6 +47,7 @@ public class LogHygieneTests
             $"/authstack/oauth/callback?code=any&state={Uri.EscapeDataString(state)}",
             HttpCompletionOption.ResponseHeadersRead);
         var nonce = TestWebApp.NonceFrom(callback);
+        var registrationBinding = web.GetRegistrationCookie()!;
 
         var exchange = await web.ExchangeAsync(nonce);
         exchange.EnsureSuccessStatusCode();
@@ -55,7 +57,7 @@ public class LogHygieneTests
                 .EnsureSuccessStatusCode();
 
         Assert.NotNull(web.GetRefreshToken());
-        return [state, csrf, nonce, web.GetRefreshToken()!];
+        return [state, csrf, nonce, web.GetRefreshToken()!, registrationBinding];
     }
 
     private static void AssertNoneLogged(CapturingLoggerProvider logs, IEnumerable<string?> secrets)

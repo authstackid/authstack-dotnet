@@ -119,8 +119,12 @@ public class OAuthConfigurationTests
 
         // Extract nonce and complete registration so the hook fires
         var nonce = TestWebApp.NonceFrom(callbackResponse);
-        await client.PostAsJsonAsync("/authstack/register",
-            new { state = nonce, name = "Test User" });
+        using var register = new HttpRequestMessage(HttpMethod.Post, "/authstack/register")
+        {
+            Content = JsonContent.Create(new { state = nonce, name = "Test User" }),
+        };
+        register.Headers.Add("Cookie", $"auth_registration={TestWebApp.RegistrationCookieFrom(callbackResponse)}");
+        await client.SendAsync(register);
 
         // Verify the custom hooks were called
         Assert.Single(hooks.SignInCalls);

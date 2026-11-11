@@ -78,6 +78,12 @@ public class AuthStackOptions
     /// Its SHA-256 hash is embedded in the signed state JWT so /callback can verify the two match.</summary>
     public string StateCsrfCookieName { get; set; } = "auth_state_csrf";
 
+    /// <summary>Name of the HttpOnly cookie that binds a pending registration to the browser that signed
+    /// in. /oauth/callback sets it when a new person has proved their address, and /exchange and
+    /// /register find the registration only with it, so the state in the URL is of no use in another
+    /// browser. It lasts as long as the pending registration, ten minutes.</summary>
+    public string RegistrationCookieName { get; set; } = "auth_registration";
+
     // Keyed by provider id (e.g. "google", "github") so flat secret keys are stable
     // regardless of ordering: AuthStack:Providers:google:ClientSecret never shifts index.
     public Dictionary<string, ProviderEntry> Providers { get; set; } = [];
