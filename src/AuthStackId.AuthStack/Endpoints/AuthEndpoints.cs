@@ -144,13 +144,13 @@ public static class AuthEndpoints
             // Verify the CSRF binding: the raw cookie value must hash to the value embedded in the JWT.
             // This prevents login-CSRF — an attacker who injects their own state into the victim's
             // browser cannot produce a cookie that matches the hash in the signed JWT.
-            var csrfCookieValue = context.Request.Cookies[options.Value.StateCsrfCookieName];
+            var csrfCookieValue = context.Request.Cookies[CsrfCookieName(options.Value, payload.Nonce)];
             if (string.IsNullOrEmpty(csrfCookieValue) || string.IsNullOrEmpty(payload.CsrfHash))
                 return Fail(AuthStackErrorCodes.CsrfMissing);
             if (!string.Equals(HashCsrfToken(csrfCookieValue), payload.CsrfHash, StringComparison.Ordinal))
                 return Fail(AuthStackErrorCodes.CsrfInvalid);
             // Delete the CSRF cookie — it's single-use and bound to this state JWT only.
-            DeleteCsrfCookie(context, options.Value, prefix);
+            DeleteCsrfCookie(context, options.Value, payload.Nonce, prefix);
 
             var oauthProvider = GetProvider(providers, payload.Provider);
             if (oauthProvider is null)
@@ -750,11 +750,13 @@ public static class AuthEndpoints
         ILogger logger)
     {
         var csrfToken = GenerateCsrfToken();
-        AppendCsrfCookie(context, options, csrfToken, prefix);
-
         var oidcNonce = GenerateOidcNonce();
         var (state, stateNonce) = auth.CreateStateToken(
             provider, extension, csrfHash: HashCsrfToken(csrfToken), oidcNonce: oidcNonce);
+
+        // Named after this sign-in's state, so a second sign-in started in the same browser, in
+        // another tab, has a cookie of its own and does not overwrite this one's.
+        AppendCsrfCookie(context, options, csrfToken, stateNonce, prefix);
 
         var (codeVerifier, codeChallenge) = PkceHelper.Generate();
         await authStates.CreateAsync(stateNonce, codeVerifier);
@@ -772,7 +774,7 @@ public static class AuthEndpoints
             // redirect as a failed code exchange, to where the sign-in was to end. The state saved
             // above expires on its own, and the cookie bound to it is no use.
             logger.LogWarning(ex, "Could not start a sign-in with provider {Provider}", oauthProvider.Name);
-            DeleteCsrfCookie(context, options, prefix);
+            DeleteCsrfCookie(context, options, stateNonce, prefix);
             return Results.Redirect(extension is null
                 ? FrontendCallback.Failure(options, AuthStackErrorCodes.ProviderError, oauthProvider.Name)
                 : BuildExtensionFailureUri(extension, AuthStackErrorCodes.ProviderError, oauthProvider.Name));
@@ -1024,8 +1026,22 @@ public static class AuthEndpoints
     private static string HashCsrfToken(string token) =>
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token))).ToLowerInvariant();
 
-    private static void AppendCsrfCookie(HttpContext ctx, AuthStackOptions opts, string csrfToken, string prefix) =>
-        ctx.Response.Cookies.Append(opts.StateCsrfCookieName, csrfToken, new CookieOptions
+    /// <summary>How many hex characters of a hash of a state's id name its CSRF cookie. 16 are 64 bits,
+    /// more than enough to keep one browser's concurrent sign-ins apart, and keep the name short.</summary>
+    private const int CsrfCookieSuffixLength = 16;
+
+    /// <summary>The name of the cookie that binds one sign-in's callback to the browser that began it:
+    /// <see cref="AuthStackOptions.StateCsrfCookieName"/>, then an underscore and a hash of the id of
+    /// the sign-in's state token. One cookie for every sign-in meant a second tab overwrote the first's,
+    /// and the first's callback then failed <c>csrf_invalid</c>. The id is base64 with <c>/</c> and
+    /// <c>=</c> in it, which a cookie name cannot hold, so its hash is used.</summary>
+    internal static string CsrfCookieName(AuthStackOptions opts, string stateNonce) =>
+        $"{opts.StateCsrfCookieName}_" +
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(stateNonce)))[..CsrfCookieSuffixLength].ToLowerInvariant();
+
+    private static void AppendCsrfCookie(
+        HttpContext ctx, AuthStackOptions opts, string csrfToken, string stateNonce, string prefix) =>
+        ctx.Response.Cookies.Append(CsrfCookieName(opts, stateNonce), csrfToken, new CookieOptions
         {
             HttpOnly = true,
             Secure = true,
@@ -1038,8 +1054,8 @@ public static class AuthEndpoints
             MaxAge = TimeSpan.FromMinutes(10),
         });
 
-    private static void DeleteCsrfCookie(HttpContext ctx, AuthStackOptions opts, string prefix) =>
-        ctx.Response.Cookies.Delete(opts.StateCsrfCookieName, new CookieOptions
+    private static void DeleteCsrfCookie(HttpContext ctx, AuthStackOptions opts, string stateNonce, string prefix) =>
+        ctx.Response.Cookies.Delete(CsrfCookieName(opts, stateNonce), new CookieOptions
         {
             HttpOnly = true,
             Secure = true,

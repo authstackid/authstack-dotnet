@@ -57,7 +57,7 @@ public class OAuthConfigurationTests
         // GetTestClient() has no cookie jar; set the CSRF binding cookie manually on the request.
         var callbackRequest = new HttpRequestMessage(HttpMethod.Get,
             $"/authstack/oauth/callback?code=any&state={Uri.EscapeDataString(state)}");
-        callbackRequest.Headers.Add("Cookie", $"auth_state_csrf={csrfRaw}");
+        callbackRequest.Headers.Add("Cookie", $"{TestWebApp.CsrfCookieNameFor(state)}={csrfRaw}");
         var response = await client.SendAsync(callbackRequest, HttpCompletionOption.ResponseHeadersRead);
 
         var location = response.Headers.Location?.ToString();
@@ -114,7 +114,7 @@ public class OAuthConfigurationTests
         // GetTestClient() has no cookie jar; set the CSRF binding cookie manually on the request.
         var callbackRequest = new HttpRequestMessage(HttpMethod.Get,
             $"/authstack/oauth/callback?code=any&state={Uri.EscapeDataString(state)}");
-        callbackRequest.Headers.Add("Cookie", $"auth_state_csrf={csrfRaw2}");
+        callbackRequest.Headers.Add("Cookie", $"{TestWebApp.CsrfCookieNameFor(state)}={csrfRaw2}");
         var callbackResponse = await client.SendAsync(callbackRequest, HttpCompletionOption.ResponseHeadersRead);
 
         // Extract nonce and complete registration so the hook fires

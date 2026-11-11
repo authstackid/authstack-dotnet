@@ -81,8 +81,10 @@ public class AuthStackOptions
     /// <summary>Name of the HttpOnly cookie used to carry the access token when UseAccessTokenCookie is true.</summary>
     public string AccessTokenCookieName { get; set; } = "auth_at";
 
-    /// <summary>Name of the HttpOnly cookie that carries the per-login CSRF binding token.
-    /// Its SHA-256 hash is embedded in the signed state JWT so /callback can verify the two match.</summary>
+    /// <summary>The start of the name of the HttpOnly cookie that carries the per-login CSRF binding token.
+    /// Each sign-in has a cookie of its own, named with this, an underscore and a hash of the id of its
+    /// state token, so sign-ins started in two tabs of one browser do not overwrite each other. The
+    /// token's SHA-256 hash is embedded in the signed state JWT so /callback can verify the two match.</summary>
     public string StateCsrfCookieName { get; set; } = "auth_state_csrf";
 
     /// <summary>Name of the HttpOnly cookie that binds a pending registration to the browser that signed
