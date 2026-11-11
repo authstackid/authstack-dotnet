@@ -52,6 +52,23 @@ public class UserAdminLockCountTests
     }
 
     [Fact]
+    public async Task Locking_a_locked_user_again_still_ends_a_session_made_since_the_first_lock()
+    {
+        var setup = await CreateAsync();
+        await using var _ = setup.Web;
+        using var __ = setup.Scope;
+        await setup.Admin.LockAsync("u1", "admin-1", null);
+        // A sign-in that was in flight when the lock was set finishes after it.
+        var sessions = setup.Scope.ServiceProvider.GetRequiredService<IAuthStackSessionStore>();
+        await sessions.CreateAsync("u1", "late-session", "test", DateTimeOffset.UtcNow.ToString("O"));
+
+        await setup.Admin.LockAsync("u1", "admin-1", null);
+
+        Assert.Null(await sessions.GetAsync("late-session"));
+        Assert.Equal(1, await setup.LockedAsync());
+    }
+
+    [Fact]
     public async Task Unlocking_an_unlocked_user_leaves_the_count_alone()
     {
         var setup = await CreateAsync();

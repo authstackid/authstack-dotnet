@@ -2,6 +2,7 @@ using AuthStackId.AuthStack.Storage;
 using AuthStackId.AuthStack.Storage.EfCore;
 using AuthStackId.AuthStack.Storage.EfCore.Stores;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 
 namespace AuthStackId.AuthStack.Extensions;
@@ -84,7 +85,9 @@ public static class AuthStackBuilderEfCoreExtensions
         else
             builder.Services.Configure<EfCoreOptions>(_ => { });
 
-        builder.Services.AddSingleton<IValidateOptions<EfCoreOptions>, EfCoreOptionsValidator>();
+        // Once however many of the store calls an app makes: a second registration would list the same
+        // startup failure twice.
+        builder.Services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<EfCoreOptions>, EfCoreOptionsValidator>());
         builder.Services.AddOptions<EfCoreOptions>().ValidateOnStart();
     }
 }

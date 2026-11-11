@@ -61,6 +61,20 @@ public class StoreOptionsWiringTests
     }
 
     [Fact]
+    public void A_host_that_calls_both_ef_core_registrations_gets_the_failure_once()
+    {
+        var services = Services();
+        var builder = services.AddAuthStack(ConfigOf(services));
+        builder.AddUserStoreEfCore(o => o.RotationTombstoneTtl = TimeSpan.FromSeconds(5));
+        builder.AddEphemeralStoresEfCore(o => o.RotationTombstoneTtl = TimeSpan.FromSeconds(5));
+        using var provider = services.BuildServiceProvider();
+
+        var failure = StartupFailure(provider);
+
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(failure, "EfCoreOptions.RotationTombstoneTtl"));
+    }
+
+    [Fact]
     public void The_default_marker_lifetimes_start()
     {
         var services = Services();

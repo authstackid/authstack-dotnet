@@ -24,10 +24,14 @@ internal class AuthStackUserAdmin(
         if (user is null)
             return UserAdminResult.NotFound;
 
-        // Locked already: nothing to do, and nothing to count. Locking again would count the user a
-        // second time and overwrite who locked them and when.
+        // Locked already: nothing to count or record. Locking again would count the user a second time and
+        // overwrite who locked them and when. The sessions go again, though: one made by a sign-in that
+        // finished after the first lock is still there, and locking is how an admin ends it.
         if (user.LockedAt is not null)
+        {
+            await sessions.DeleteAllForUserAsync(userId);
             return UserAdminResult.Success;
+        }
 
         // A note for admins: the tail of one longer than the store can hold is not worth a failure.
         if (reason is not null)
