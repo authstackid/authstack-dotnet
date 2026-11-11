@@ -148,6 +148,23 @@ public class PasskeyEndpointsTests
         Assert.Equal(2, web.EmailSender!.Sent.Count);
     }
 
+    [Theory]
+    [InlineData("x <victim@example.com>")]
+    [InlineData("\"x\" <victim@example.com>")]
+    [InlineData("victim@example.com (note)")]
+    public async Task Code_request_refuses_an_address_with_a_display_name_and_sends_nothing(string email)
+    {
+        // The same rule as the magic link: kept whole, each spelling would be another key for the
+        // per-address send limit, and so another code to the same inbox.
+        await using var web = await CreateAppAsync();
+
+        var response = await web.Client.PostAsJsonAsync("/authstack/passkey/register/code", new { email });
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal("invalid_email", (await ReadJsonAsync(response)).GetProperty("error").GetString());
+        Assert.Empty(web.EmailSender!.Sent);
+    }
+
     [Fact]
     public async Task RequestCode_FourthRequestWithinTenMinutes_IsRateLimited()
     {

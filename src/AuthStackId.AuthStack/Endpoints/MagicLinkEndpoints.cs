@@ -1,4 +1,3 @@
-using System.Net.Mail;
 using System.Security.Cryptography;
 using System.Text;
 using AuthStackId.AuthStack.Configuration;
@@ -37,12 +36,11 @@ internal static class MagicLinkEndpoints
             IOptions<AuthStackOptions> options,
             ILogger<AuthService> logger) =>
         {
-            if (string.IsNullOrWhiteSpace(body.Email) || !IsValidEmail(body.Email))
+            if (!SignInEmail.TryNormalize(body.Email, out var email))
                 return ContractResults.Error(
                     StatusCodes.Status400BadRequest, AuthStackErrorCodes.InvalidEmail, "A valid email address is required.");
 
-            var email = body.Email.Trim().ToLowerInvariant();
-            var opts  = mlOptions.Value;
+            var opts = mlOptions.Value;
 
             // Every address counts, known or not, so the 429 says nothing about an account. It comes
             // before the locked check so a locked address answers exactly like any other.
@@ -223,10 +221,4 @@ internal static class MagicLinkEndpoints
     // The same answer for a new address, a known one and a locked one, which gets no link.
     private static IResult LinkSent() =>
         ContractResults.Ok(new { message = "If the address can receive email, a sign-in link has been sent." });
-
-    private static bool IsValidEmail(string email)
-    {
-        try { _ = new MailAddress(email); return true; }
-        catch { return false; }
-    }
 }

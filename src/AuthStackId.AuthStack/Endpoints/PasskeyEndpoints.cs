@@ -1,4 +1,3 @@
-using System.Net.Mail;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -78,7 +77,7 @@ internal static class PasskeyEndpoints
                 IOptions<AuthStackOptions> options,
                 ILogger<AuthService> logger) =>
             {
-                if (!TryNormalizeEmail(body.Email, out var email))
+                if (!SignInEmail.TryNormalize(body.Email, out var email))
                     return Error(StatusCodes.Status400BadRequest, AuthStackErrorCodes.InvalidEmail, "A valid email address is required.");
 
                 var code      = RandomNumberGenerator.GetInt32(0, 1_000_000).ToString("D6");
@@ -148,7 +147,7 @@ internal static class PasskeyEndpoints
 
             if (body.Email is not null || body.Code is not null)
             {
-                if (!TryNormalizeEmail(body.Email, out var codeEmail) || string.IsNullOrWhiteSpace(body.Code))
+                if (!SignInEmail.TryNormalize(body.Email, out var codeEmail) || string.IsNullOrWhiteSpace(body.Code))
                     return CodeInvalid();
 
                 // People paste codes with spaces in them; the code itself is digits only.
@@ -627,15 +626,6 @@ internal static class PasskeyEndpoints
         Convert.ToHexString(HMACSHA256.HashData(
             Encoding.UTF8.GetBytes(options.JwtSecret),
             Encoding.UTF8.GetBytes($"passkey-email-code:{email}:{code}"))).ToLowerInvariant();
-
-    private static bool TryNormalizeEmail(string? raw, out string email)
-    {
-        email = raw?.Trim().ToLowerInvariant() ?? string.Empty;
-        if (email.Length == 0)
-            return false;
-        try { _ = new MailAddress(email); return true; }
-        catch (FormatException) { return false; }
-    }
 
     private static JsonElement ToJsonElement(string json)
     {

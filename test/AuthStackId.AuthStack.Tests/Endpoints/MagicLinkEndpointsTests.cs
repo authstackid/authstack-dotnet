@@ -248,6 +248,62 @@ public class MagicLinkEndpointsTests
         Assert.Equal(3, web.EmailSender!.Sent.Count);
     }
 
+    [Theory]
+    [InlineData("x <victim@example.com>")]
+    [InlineData("\"x\" <victim@example.com>")]
+    [InlineData("<victim@example.com>")]
+    [InlineData("victim@example.com (note)")]
+    public async Task Send_refuses_an_address_with_a_display_name_and_sends_nothing(string address)
+    {
+        // MailAddress reads these as the address inside, and a mail server would deliver to it. Kept
+        // whole as the identity, each spelling would be another user and another send-limit key.
+        await using var web = await TestWebApp.CreateAsync(includeMagicLink: true);
+
+        var response = await SendAsync(web, address);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal("invalid_email", await ErrorCodeAsync(response));
+        Assert.Empty(web.EmailSender!.Sent);
+    }
+
+    [Fact]
+    public async Task Send_with_display_names_does_not_get_past_the_limit_of_the_address()
+    {
+        await using var web = await TestWebApp.CreateAsync(includeMagicLink: true);
+
+        for (var i = 0; i < 6; i++)
+            await SendAsync(web, $"name{i} <victim@example.com>");
+        for (var i = 0; i < 3; i++)
+            (await SendAsync(web, "victim@example.com")).EnsureSuccessStatusCode();
+
+        // Only the three plain sends were counted and sent, and the fourth is over the limit.
+        Assert.Equal(3, web.EmailSender!.Sent.Count);
+        Assert.Equal(HttpStatusCode.TooManyRequests, (await SendAsync(web, "victim@example.com")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Send_refuses_an_address_longer_than_254_characters()
+    {
+        await using var web = await TestWebApp.CreateAsync(includeMagicLink: true);
+        var tooLong = new string('a', 64) + "@" + string.Join('.', Enumerable.Repeat(new string('b', 60), 4)) + ".com";
+        Assert.True(tooLong.Length > 254);
+
+        var response = await SendAsync(web, tooLong);
+
+        Assert.Equal("invalid_email", await ErrorCodeAsync(response));
+        Assert.Empty(web.EmailSender!.Sent);
+    }
+
+    [Fact]
+    public async Task Send_still_takes_a_plain_address_in_any_case_with_spaces_around_it()
+    {
+        await using var web = await TestWebApp.CreateAsync(includeMagicLink: true);
+
+        (await SendAsync(web, "  Victim@Example.COM ")).EnsureSuccessStatusCode();
+
+        Assert.Equal("victim@example.com", Assert.Single(web.EmailSender!.Sent).To);
+    }
+
     [Fact]
     public async Task Send_LimitIsPerAddress()
     {
