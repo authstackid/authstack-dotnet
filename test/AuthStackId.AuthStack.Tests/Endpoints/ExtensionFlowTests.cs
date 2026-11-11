@@ -19,9 +19,10 @@ public class ExtensionFlowTests
 {
     private const string RedirectUri = "https://abcdefghijklmnopabcdefghijklmnop.chromiumapp.org/";
 
-    private static Task<TestWebApp> CreateAppAsync(string redirectUri = RedirectUri) =>
+    private static Task<TestWebApp> CreateAppAsync(string redirectUri = RedirectUri, CapturingLoggerProvider? logs = null) =>
         TestWebApp.CreateAsync(
             flows: AuthFlows.Web | AuthFlows.Extension,
+            logs: logs,
             extraConfig: new Dictionary<string, string?> { ["AuthStack:ExtensionRedirectUris:0"] = redirectUri });
 
     /// <summary>A PKCE code verifier, made the way an extension makes one: 32 random bytes, base64url.</summary>
@@ -59,14 +60,29 @@ public class ExtensionFlowTests
     }
 
     private static Task<HttpResponseMessage> ExchangeAsync(HttpClient client, string state, string? verifier = null) =>
-        client.GetAsync(verifier is null
-            ? $"/authstack/exchange?state={Uri.EscapeDataString(state)}"
-            : $"/authstack/exchange?state={Uri.EscapeDataString(state)}&verifier={Uri.EscapeDataString(verifier)}");
+        client.PostAsJsonAsync("/authstack/exchange", new { state, verifier });
 
     private static async Task<string?> ErrorCodeAsync(HttpResponseMessage response) =>
         (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("error").GetString();
 
     // ── ext-connect ───────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task The_nonce_and_the_verifier_are_in_no_log_request_logging_included()
+    {
+        // Every category, so ASP.NET Core's request logging is on, as in a host that raises it to
+        // Information. The verifier is the secret half of the sign-in, and goes in the body of /exchange.
+        var logs = new CapturingLoggerProvider();
+        await using var web = await CreateAppAsync(logs: logs);
+        var verifier = NewVerifier();
+        var nonce = Query(await SignInAsync(web, ChallengeOf(verifier)))["nonce"]!;
+
+        (await ExchangeAsync(web.CreateBareClient(), nonce, verifier)).EnsureSuccessStatusCode();
+
+        Assert.Contains(logs.Entries, e => e.Message.Contains("Request starting") && e.Message.Contains("/authstack/exchange"));
+        foreach (var secret in new[] { nonce, verifier })
+            Assert.True(logs.FindLeak(secret) is null, $"A secret reached the log: {logs.FindLeak(secret)?.Text}");
+    }
 
     [Fact]
     public async Task ExtConnect_RedirectsToTheProvider()

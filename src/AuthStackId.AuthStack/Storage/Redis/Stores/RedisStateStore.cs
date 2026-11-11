@@ -27,7 +27,9 @@ internal class RedisStateStore(
         Converters = { new JsonStringEnumConverter() }
     };
 
-    private string StateKey(string stateToken) => $"{_prefix}state:{stateToken}";
+    // A state token is the nonce a browser redeems for a sign-in, so the key holds its hash (SecretKey).
+    // The jti is no secret: it is a claim of the state JWT, and names nothing by itself.
+    private string StateKey(string stateToken) => $"{_prefix}state:{SecretKey.Of(stateToken)}";
     private string JtiKey(string jti) => $"{_prefix}jti:{jti}";
 
     public async Task CreateAsync(string stateToken, string? codeVerifier = null)

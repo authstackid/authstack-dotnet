@@ -15,11 +15,20 @@ namespace AuthStackId.AuthStack.Tests.Endpoints;
 /// captured, then looks through all of it for the secrets that flow handled.</summary>
 public class LogHygieneTests
 {
-    /// <summary>What these tests are about is AuthStack's own logging. ASP.NET Core's request logging
-    /// is left out: it writes each request's URL with its query string, so a nonce, a state token or
-    /// a magic-link token that travels in a URL shows up there whenever the host app lets
-    /// Microsoft.AspNetCore log at Information. The default app template does not.</summary>
+    /// <summary>AuthStack's own logging, which is what most of these tests are about. ASP.NET Core's
+    /// request logging is left out of these: it writes each request's URL, and whether it runs at
+    /// all is the host app's logging configuration, which the default app template leaves off.
+    /// <see cref="NewLogsOfEverything"/> turns it all the way on.</summary>
     private static CapturingLoggerProvider NewLogs() => new("AuthStackId.AuthStack");
+
+    /// <summary>Every category, ASP.NET Core's request logging among them, as in a host that lets
+    /// Microsoft.AspNetCore log at Information or adds HTTP logging. Request logging writes the URL
+    /// of each request with its query string, so a secret in a URL the flows use would show up there.</summary>
+    private static CapturingLoggerProvider NewLogsOfEverything() => new();
+
+    /// <summary>A test of the host's request logging proves nothing unless that logging ran.</summary>
+    private static void AssertRequestsWereLogged(CapturingLoggerProvider logs, string path) =>
+        Assert.Contains(logs.Entries, e => e.Message.Contains("Request starting") && e.Message.Contains(path));
 
     /// <summary>The first 8 hex characters of the value's SHA-256: what the admin area shows for a
     /// session, so a line in the log can be matched to a row on the User page.</summary>
@@ -36,9 +45,9 @@ public class LogHygieneTests
         var callback = await web.Client.GetAsync(
             $"/authstack/oauth/callback?code=any&state={Uri.EscapeDataString(state)}",
             HttpCompletionOption.ResponseHeadersRead);
-        var nonce = Uri.UnescapeDataString(Regex.Match(callback.Headers.Location!.ToString(), "nonce=([^&]+)").Groups[1].Value);
+        var nonce = TestWebApp.NonceFrom(callback);
 
-        var exchange = await web.Client.GetAsync($"/authstack/exchange?state={Uri.EscapeDataString(nonce)}");
+        var exchange = await web.ExchangeAsync(nonce);
         exchange.EnsureSuccessStatusCode();
         var body = await exchange.Content.ReadFromJsonAsync<JsonElement>();
         if (body.GetProperty("status").GetString() == "registration_required")
@@ -183,24 +192,55 @@ public class LogHygieneTests
     }
 
     [Fact]
-    public async Task MagicLink_SendVerifyExchangeAndRefresh_LogsNoTokenNonceOrSessionId()
+    public async Task MagicLink_SendVerifyAndRefresh_LogsNoTokenOrSessionId()
     {
         var logs = NewLogs();
         await using var web = await TestWebApp.CreateAsync(includeMagicLink: true, logs: logs);
 
         (await web.Client.PostAsJsonAsync("/authstack/magic-link/send", new { email = "new@example.com" })).EnsureSuccessStatusCode();
-        var token = Uri.UnescapeDataString(Regex.Match(web.EmailSender!.Sent[0].Html, "token=([^&\"]+)").Groups[1].Value);
+        var token = TestWebApp.TokenFrom(web.EmailSender!.Sent[0].Html);
 
-        var verify = await web.Client.GetAsync(
-            $"/authstack/magic-link/verify?token={Uri.EscapeDataString(token)}", HttpCompletionOption.ResponseHeadersRead);
-        Assert.Equal(HttpStatusCode.Redirect, verify.StatusCode);
-        var nonce = Uri.UnescapeDataString(Regex.Match(verify.Headers.Location!.ToString(), "nonce=([^&]+)").Groups[1].Value);
-
-        (await web.Client.GetAsync($"/authstack/exchange?state={Uri.EscapeDataString(nonce)}")).EnsureSuccessStatusCode();
+        (await web.Client.PostAsJsonAsync("/authstack/magic-link/verify", new { token })).EnsureSuccessStatusCode();
         var session = web.GetRefreshToken()!;
         (await web.Client.PostAsync("/authstack/refresh", null)).EnsureSuccessStatusCode();
 
-        AssertNoneLogged(logs, [token, nonce, session, web.GetRefreshToken()]);
+        AssertNoneLogged(logs, [token, session, web.GetRefreshToken()]);
+    }
+
+    // ── What the host's own request logging writes ───────────────────────────
+
+    [Fact]
+    public async Task OAuthSignInRegistrationAndRefresh_PutNoSecretInAnyLog_RequestLoggingIncluded()
+    {
+        var logs = NewLogsOfEverything();
+        await using var web = await TestWebApp.CreateAsync(logs: logs);
+
+        var secrets = await SignInAsync(web);
+        // The first is the state token. /oauth/callback's URL is the provider's to build, so it carries
+        // the state token and the code, and the request that logs the state token spends it (its jti).
+        secrets.RemoveAt(0);
+        (await web.Client.PostAsync("/authstack/refresh", null)).EnsureSuccessStatusCode();
+        secrets.Add(web.GetRefreshToken()!);
+
+        AssertRequestsWereLogged(logs, "/authstack/exchange");
+        AssertRequestsWereLogged(logs, "/authstack/register");
+        AssertNoneLogged(logs, secrets);
+    }
+
+    [Fact]
+    public async Task MagicLinkSendVerifyAndRefresh_PutNoSecretInAnyLog_RequestLoggingIncluded()
+    {
+        var logs = NewLogsOfEverything();
+        await using var web = await TestWebApp.CreateAsync(includeMagicLink: true, logs: logs);
+
+        (await web.Client.PostAsJsonAsync("/authstack/magic-link/send", new { email = "new@example.com" })).EnsureSuccessStatusCode();
+        var token = TestWebApp.TokenFrom(web.EmailSender!.Sent[0].Html);
+        (await web.Client.PostAsJsonAsync("/authstack/magic-link/verify", new { token })).EnsureSuccessStatusCode();
+        var session = web.GetRefreshToken()!;
+        (await web.Client.PostAsync("/authstack/refresh", null)).EnsureSuccessStatusCode();
+
+        AssertRequestsWereLogged(logs, "/authstack/magic-link/verify");
+        AssertNoneLogged(logs, [token, session, web.GetRefreshToken()]);
     }
 
     [Fact]

@@ -6,7 +6,8 @@ using Microsoft.Extensions.Options;
 namespace AuthStackId.AuthStack.Tests.Configuration;
 
 /// <summary>Startup refuses a setup that would have to take the backend's own address from the
-/// request's Host header: magic links or an OAuth provider without BackendUrl.</summary>
+/// request's Host header: an OAuth provider without BackendUrl. A magic link opens the frontend, so
+/// it needs only FrontendUrl.</summary>
 public class BackendUrlValidatorTests
 {
     private static readonly Dictionary<string, string?> NoBackendUrl = new()
@@ -15,13 +16,16 @@ public class BackendUrlValidatorTests
     };
 
     [Fact]
-    public async Task Refuses_to_start_with_magic_links_and_no_backend_url()
+    public async Task Starts_with_magic_links_and_frontend_url_alone()
     {
-        var error = await Assert.ThrowsAsync<OptionsValidationException>(() => TestWebApp.CreateAsync(
-            includeTestProvider: false, includeMagicLink: true, extraConfig: NoBackendUrl));
+        // The link in the email opens the frontend, so there is no backend address for it to anchor.
+        await using var web = await TestWebApp.CreateAsync(
+            includeTestProvider: false, includeMagicLink: true, extraConfig: NoBackendUrl);
 
-        Assert.Contains("AuthStackOptions.BackendUrl must be configured when magic links are enabled", error.Message);
-        Assert.Contains("never from the request's Host header", error.Message);
+        (await web.Client.PostAsJsonAsync("/authstack/magic-link/send", new { email = "a@example.com" }))
+            .EnsureSuccessStatusCode();
+
+        Assert.Contains("http://localhost:5173/auth/callback#token=", web.EmailSender!.Sent[0].Html);
     }
 
     [Fact]
@@ -47,15 +51,6 @@ public class BackendUrlValidatorTests
             includeTestProvider: false, extraConfig: config));
 
         Assert.Contains("AuthStackOptions.BackendUrl must be configured when OAuth providers are enabled", error.Message);
-    }
-
-    [Fact]
-    public async Task Names_both_flows_when_both_are_enabled()
-    {
-        var error = await Assert.ThrowsAsync<OptionsValidationException>(() => TestWebApp.CreateAsync(
-            includeTestProvider: true, includeMagicLink: true, extraConfig: NoBackendUrl));
-
-        Assert.Contains("when magic links and OAuth providers are enabled", error.Message);
     }
 
     [Fact]

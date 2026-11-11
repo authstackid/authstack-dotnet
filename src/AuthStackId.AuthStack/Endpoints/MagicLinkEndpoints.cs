@@ -68,7 +68,7 @@ internal static class MagicLinkEndpoints
                 Ttl       = expiresAt.ToUnixTimeSeconds(),
             });
 
-            var link = BuildCallbackUrl(options.Value, prefix, rawToken);
+            var link = BuildCallbackUrl(options.Value, rawToken);
             var ctx  = new MagicLinkTemplateContext
             {
                 Link             = link,
@@ -108,35 +108,41 @@ internal static class MagicLinkEndpoints
             return LinkSent();
         });
 
-        // GET /magic-link/verify?token=... — validates the one-time token, finds or creates the
-        // user, and bridges into the existing /exchange flow by writing a completed state entry.
+        // POST /magic-link/verify { "token": "<raw token>" } — validates the one-time token, finds or
+        // creates the user, and answers as /exchange does for a completed sign-in: the refresh cookie
+        // and the access token. The link in the email opens the frontend's callback route with the
+        // token in the URL fragment, and the page posts it here, so no request log holds the token.
         // The email is already verified (user clicked the link), so new users are auto-created
         // without a separate registration step, mirroring the extension OAuth flow.
-        // Reached from an email by a navigation, so every outcome is a redirect to the frontend
-        // callback route. The token is nullable so that a link without one gets that redirect too,
-        // rather than the framework's bodyless 400.
-        ml.MapGet("verify", async (
-            string? token,
+        ml.MapPost("verify", async (
+            MagicLinkVerifyRequest? body,
             IAuthStackMagicLinkStore tokenStore,
             IAuthStackUserStore users,
             IAuthStackSessionStore sessions,
-            IAuthStackStateStore authStates,
             IAuthStackHooks hooks,
             IAuthStackStatsStore stats,
             IAuthService auth,
             IOptions<AuthStackOptions> options,
+            HttpContext context,
             ILogger<AuthService> logger) =>
         {
-            IResult Fail(string code) => Results.Redirect(FrontendCallback.Failure(options.Value, code));
+            static IResult Locked() =>
+                ContractResults.Error(
+                    StatusCodes.Status403Forbidden, AuthStackErrorCodes.UserLocked, "This account has been locked.");
 
+            var token = body?.Token;
             if (string.IsNullOrWhiteSpace(token))
-                return Fail(AuthStackErrorCodes.TokenInvalid);
+                return ContractResults.Error(
+                    StatusCodes.Status400BadRequest, AuthStackErrorCodes.ValidationError, "token is required.");
 
             var tokenHash   = HashToken(token);
             var magicToken  = await tokenStore.ConsumeAsync(tokenHash);
 
+            // One answer for a link that is unknown, expired or already used.
             if (magicToken is null)
-                return Fail(AuthStackErrorCodes.LinkExpired);
+                return ContractResults.Error(
+                    StatusCodes.Status404NotFound, AuthStackErrorCodes.LinkExpired,
+                    "This sign-in link has expired or was already used.");
 
             // Email verified — find or create the user. Magic-link is a passwordless flow;
             // the act of clicking the link constitutes both identity verification and consent.
@@ -147,7 +153,7 @@ internal static class MagicLinkEndpoints
             if (existing is not null)
             {
                 if (existing.LockedAt is not null)
-                    return Fail(AuthStackErrorCodes.UserLocked);
+                    return Locked();
 
                 user  = existing;
                 isNew = false;
@@ -171,7 +177,7 @@ internal static class MagicLinkEndpoints
                     // Race: concurrent clicks of the same link; the other request already created the user.
                     user  = (await users.GetByEmailAsync(magicToken.Email))!;
                     if (user.LockedAt is not null)
-                        return Fail(AuthStackErrorCodes.UserLocked);
+                        return Locked();
                     isNew = false;
                     user.LastLoginAt = DateTimeOffset.UtcNow.ToString("O");
                     await users.SaveAsync(user);
@@ -187,24 +193,17 @@ internal static class MagicLinkEndpoints
             }
             await SignInStatsRecorder.RecordAsync(stats, user.UserId, isNew, logger);
 
-            // Bridge into the existing /exchange flow: create a completed state entry so the
-            // frontend can exchange the nonce for tokens without tokens ever appearing in a URL.
-            var loginAt   = DateTimeOffset.UtcNow.ToString("O");
             var sessionId = auth.CreateRefreshToken();
-            await sessions.CreateAsync(user.UserId, sessionId, "magic-link", loginAt);
+            await sessions.CreateAsync(user.UserId, sessionId, "magic-link", DateTimeOffset.UtcNow.ToString("O"));
 
-            var nonce = auth.CreateRefreshToken();
-            await authStates.CreateAsync(nonce);
-            await authStates.CompleteAsync(nonce, user.UserId, sessionId, hookResult.RedirectUrl);
-
-            return Results.Redirect(FrontendCallback.Success(options.Value, nonce));
+            return AuthEndpoints.SignedIn(context, options.Value, auth, user, sessionId, hookResult.RedirectUrl, prefix);
         });
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────
 
     // 32 random bytes → URL-safe base64url (no padding).
-    // Only the hash is stored; the raw token is only in the email link and the callback URL.
+    // Only the hash is stored; the raw token is only in the email link, and in the request that posts it.
     private static string GenerateToken() =>
         Convert.ToBase64String(RandomNumberGenerator.GetBytes(32))
             .Replace("+", "-").Replace("/", "_").TrimEnd('=');
@@ -214,11 +213,12 @@ internal static class MagicLinkEndpoints
     private static string HashToken(string rawToken) =>
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(rawToken))).ToLowerInvariant();
 
-    // The link carries a live token, so its base comes from BackendUrl only: taken from the Host
-    // header, anyone could have a genuine email deliver a victim's token to a host of their own.
-    // Startup refuses magic links without BackendUrl (BackendUrlValidator).
-    private static string BuildCallbackUrl(AuthStackOptions options, string prefix, string rawToken) =>
-        $"{options.BackendUrl}/{prefix.Trim('/')}/magic-link/verify?token={Uri.EscapeDataString(rawToken)}";
+    // The link carries a live token, so its base comes from configuration only (FrontendUrl, or
+    // BackendUrl when that is empty): taken from the Host header, anyone could have a genuine email
+    // deliver a victim's token to a host of their own. It opens the frontend's callback route with the
+    // token in the URL fragment, which no server ever receives (FrontendCallback.MagicLink).
+    private static string BuildCallbackUrl(AuthStackOptions options, string rawToken) =>
+        FrontendCallback.MagicLink(options, rawToken);
 
     // The same answer for a new address, a known one and a locked one, which gets no link.
     private static IResult LinkSent() =>

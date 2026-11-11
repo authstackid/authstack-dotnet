@@ -6,6 +6,15 @@ public record RegisterRequest(string State, string Name);
 /// <summary>Request model for the /magic-link/request endpoint.</summary>
 public record MagicLinkRequestBody(string Email);
 
+/// <summary>Request model for /magic-link/verify: the token the page behind the email's link read from
+/// its URL fragment. It is in the body, not a query string, so no request log carries it.</summary>
+public record MagicLinkVerifyRequest(string? Token);
+
+/// <summary>Request model for /exchange: the nonce a sign-in ended with, and for an extension the PKCE
+/// code verifier it started the sign-in with. Both are in the body, not a query string, so no request
+/// log carries them.</summary>
+public record ExchangeRequest(string? State, string? Verifier);
+
 /// <summary>Request model for /passkey/register/code.</summary>
 public record PasskeyCodeRequest(string? Email);
 

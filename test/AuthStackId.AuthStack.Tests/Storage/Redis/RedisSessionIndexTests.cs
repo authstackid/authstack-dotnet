@@ -1,5 +1,6 @@
 using AuthStackId.AuthStack.Configuration;
 using AuthStackId.AuthStack.Models;
+using AuthStackId.AuthStack.Storage.Redis;
 using AuthStackId.AuthStack.Storage.Redis.Stores;
 using AuthStackId.AuthStack.Tests.TestSupport;
 using Microsoft.Extensions.Options;
@@ -30,7 +31,12 @@ public class RedisSessionIndexTests : IAsyncLifetime
         if (_server is not null) await _server.DisposeAsync();
     }
 
-    private string SessionKey(string sessionId) => $"{_server!.KeyPrefix}session:{sessionId}";
+    private string SessionKeyPrefix => $"{_server!.KeyPrefix}session:";
+
+    private string SessionKey(string sessionId) => SessionKeyPrefix + SecretKey.Of(sessionId);
+
+    /// <summary>What the user's index holds for these sessions: the hashes of their ids, in order.</summary>
+    private static string[] Indexed(params string[] sessionIds) => sessionIds.Select(SecretKey.Of).Order().ToArray();
 
     private string IndexKey(string userId = UserId) => $"{_server!.KeyPrefix}user_sessions:{userId}";
 
@@ -52,7 +58,7 @@ public class RedisSessionIndexTests : IAsyncLifetime
     {
         var session = await CreateAsync("s1");
 
-        Assert.Equal(["s1"], await IndexAsync());
+        Assert.Equal(Indexed("s1"), await IndexAsync());
         Assert.Equal("s1", (await _sut!.GetAsync("s1"))!.SessionId);
         Assert.Equal(session.ExpiresAt, (await _sut.GetAsync("s1"))!.ExpiresAt);
         foreach (var key in new[] { SessionKey("s1"), IndexKey() })
@@ -71,7 +77,7 @@ public class RedisSessionIndexTests : IAsyncLifetime
         await _sut!.DeleteAsync("s1");
 
         Assert.Null(await _sut.GetAsync("s1"));
-        Assert.Equal(["s2"], await IndexAsync());
+        Assert.Equal(Indexed("s2"), await IndexAsync());
     }
 
     [SkippableFact]
@@ -81,7 +87,7 @@ public class RedisSessionIndexTests : IAsyncLifetime
 
         await _sut!.DeleteAsync("nobody");
 
-        Assert.Equal(["s1"], await IndexAsync());
+        Assert.Equal(Indexed("s1"), await IndexAsync());
     }
 
     [SkippableFact]
@@ -91,7 +97,7 @@ public class RedisSessionIndexTests : IAsyncLifetime
 
         await RefreshAsync("s1", "s2");
 
-        Assert.Equal(["s1", "s2"], await IndexAsync());
+        Assert.Equal(Indexed("s1", "s2"), await IndexAsync());
     }
 
     [SkippableFact]
@@ -105,7 +111,7 @@ public class RedisSessionIndexTests : IAsyncLifetime
         await Task.Delay(TimeSpan.FromSeconds(2));
         await CreateAsync("other-device");
 
-        Assert.Equal(["other-device", "s25"], await IndexAsync());
+        Assert.Equal(Indexed("other-device", "s25"), await IndexAsync());
     }
 
     [SkippableFact]
@@ -121,7 +127,7 @@ public class RedisSessionIndexTests : IAsyncLifetime
         Assert.Null(await _sut.GetAsync("s2"));
         Assert.False(await _server!.Database.KeyExistsAsync(IndexKey()));
         Assert.NotNull(await _sut.GetAsync("s3"));
-        Assert.Equal(["s3"], await IndexAsync("user-2"));
+        Assert.Equal(Indexed("s3"), await IndexAsync("user-2"));
     }
 
     [SkippableFact]
@@ -155,7 +161,7 @@ public class RedisSessionIndexTests : IAsyncLifetime
 
         var indexed = await IndexAsync();
         var live = (await _server!.KeysAsync("session:*"))
-            .Select(key => key.ToString()[SessionKey(string.Empty).Length..])
+            .Select(key => key.ToString()[SessionKeyPrefix.Length..])
             .Order()
             .ToArray();
         Assert.Empty(live.Except(indexed));
