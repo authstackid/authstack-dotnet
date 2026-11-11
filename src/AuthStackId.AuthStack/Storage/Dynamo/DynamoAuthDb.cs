@@ -28,9 +28,13 @@ internal class DynamoAuthDb
 #pragma warning restore CS0618
     }
 
+    /// <summary>Reads one item by its key, consistently: a read an instant after a write to the same
+    /// item, such as a state completed right after it was created, sees the write. An eventually
+    /// consistent read may not, and a sign-in then fails on a row that exists. Costs twice the read
+    /// capacity, on items of a few hundred bytes.</summary>
     public async Task<T?> GetAsync<T>(string hashKey)
     {
-        var result = await Context.LoadAsync<T>(hashKey);
+        var result = await Context.LoadAsync<T>(hashKey, new DynamoDBOperationConfig { ConsistentRead = true });
         return result;
     }
 
