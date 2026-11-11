@@ -31,6 +31,15 @@ public static class ServiceCollectionExtensions
     {
         services.Configure<AuthStackOptions>(configuration.GetSection(AuthStackOptions.SectionName));
 
+        // AuthStack adds its routes to these two as they are, so a trailing slash would give
+        // https://api.example.com//authstack/oauth/callback, which no provider's registered redirect
+        // URI matches. Trimmed before validation and before anything reads the options.
+        services.PostConfigure<AuthStackOptions>(options =>
+        {
+            options.BackendUrl = options.BackendUrl.TrimEnd('/');
+            options.FrontendUrl = options.FrontendUrl.TrimEnd('/');
+        });
+
         // Fail fast at startup if required options are missing or insecure.
         services.AddSingleton<IValidateOptions<AuthStackOptions>, AuthStackOptionsValidator>();
         services.AddSingleton<IValidateOptions<AuthStackOptions>, BackendUrlValidator>();
