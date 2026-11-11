@@ -112,18 +112,21 @@ internal class EfCoreChallengeStore(IDbContextFactory<AuthStackDbContext> factor
         await using var ctx = factory.CreateDbContext();
         var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
 
-        // A matching code is spent by one DELETE statement that only one caller can win.
-        var spent = await ctx.PasskeyEmailCodes
-            .Where(c => c.Email == email && c.CodeHash == codeHash
-                && c.Attempts < PasskeyEmailCodeLimits.MaxAttempts && c.ExpiresAt >= now)
-            .ExecuteDeleteAsync();
-        if (spent == 1) return true;
-
-        // Any other answer is a miss against the code, counted in one statement so that misses made
-        // at once all count. No code for the address updates no row.
-        await ctx.PasskeyEmailCodes
-            .Where(c => c.Email == email)
+        // The try is taken first, in one statement that only succeeds while the code has tries left. However
+        // many guesses arrive at once, at most MaxAttempts of them get to look at the code: checking the
+        // code first and counting the miss afterwards would let every guess that started together see
+        // a count still below the limit. No code for the address, an expired one, or one with no tries
+        // left takes no try, and is refused without looking at the guess.
+        var taken = await ctx.PasskeyEmailCodes
+            .Where(c => c.Email == email && c.Attempts < PasskeyEmailCodeLimits.MaxAttempts && c.ExpiresAt >= now)
             .ExecuteUpdateAsync(set => set.SetProperty(c => c.Attempts, c => c.Attempts + 1));
-        return false;
+        if (taken != 1) return false;
+
+        // A matching code is spent by one DELETE statement that only one caller can win. A miss stays
+        // counted: it already took its try.
+        var spent = await ctx.PasskeyEmailCodes
+            .Where(c => c.Email == email && c.CodeHash == codeHash)
+            .ExecuteDeleteAsync();
+        return spent == 1;
     }
 }

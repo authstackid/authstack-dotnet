@@ -194,6 +194,34 @@ public class EfCoreSingleUseTests : IDisposable
     }
 
     [Fact]
+    public async Task Many_guesses_at_once_take_no_more_tries_than_the_attempt_limit_allows()
+    {
+        // 39 guesses start together. Each takes a try before it may look at the code, and only
+        // MaxAttempts tries exist, so only that many guesses are ever checked. Checking first and counting the
+        // miss afterwards let every guess that started together see a count still under the limit.
+        var store = new EfCoreChallengeStore(_factory);
+        var limit = new SendLimitOptions { MaxSends = 3, WindowMinutes = 60 };
+        await store.PutEmailCodeAsync("a@example.com", "code-hash", DateTimeOffset.UtcNow.AddMinutes(10), limit);
+
+        await Task.WhenAll(Enumerable.Range(0, 39).Select(_ => Task.Run(() => store.ConsumeEmailCodeAsync("a@example.com", "wrong"))));
+
+        using var context = _factory.CreateDbContext();
+        var row = context.PasskeyEmailCodes.AsNoTracking().Single(c => c.Email == "a@example.com");
+        Assert.Equal(PasskeyEmailCodeLimits.MaxAttempts, row.Attempts);
+        Assert.False(await store.ConsumeEmailCodeAsync("a@example.com", "code-hash"));
+    }
+
+    [Fact]
+    public async Task An_expired_email_code_takes_no_try_and_is_refused_even_when_right()
+    {
+        var store = new EfCoreChallengeStore(_factory);
+        var limit = new SendLimitOptions { MaxSends = 3, WindowMinutes = 60 };
+        await store.PutEmailCodeAsync("a@example.com", "code-hash", DateTimeOffset.UtcNow.AddMinutes(-1), limit);
+
+        Assert.False(await store.ConsumeEmailCodeAsync("a@example.com", "code-hash"));
+    }
+
+    [Fact]
     public async Task Wrong_email_codes_made_at_once_all_count_against_the_attempts()
     {
         var store = new EfCoreChallengeStore(_factory);
