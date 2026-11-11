@@ -21,9 +21,12 @@ public interface IAuthStackChallengeStore
     /// <param name="limit">How many codes the email may be sent, and in how long.</param>
     Task<bool> PutEmailCodeAsync(string email, string codeHash, DateTimeOffset expiresAt, SendLimitOptions limit);
 
-    /// <summary>Atomically consumes the email's code when <paramref name="codeHash"/> matches a live
-    /// code with fewer than <see cref="PasskeyEmailCodeLimits.MaxAttempts"/> wrong tries. Otherwise
-    /// counts a wrong try against the stored code, if there is one, and returns false.</summary>
+    /// <summary>Consumes the email's code when <paramref name="codeHash"/> matches it, and returns
+    /// false otherwise. Only one caller gets true for a code. A guess is checked only once it has
+    /// taken one of the code's <see cref="PasskeyEmailCodeLimits.MaxAttempts"/> tries, and a try is
+    /// taken only while the code exists, is unexpired and has a try left, so no more than
+    /// MaxAttempts guesses are ever checked, however many arrive together. A store that checks the
+    /// guess first and counts a miss afterwards lets such a burst through.</summary>
     Task<bool> ConsumeEmailCodeAsync(string email, string codeHash);
 }
 
