@@ -215,12 +215,23 @@ var AuthStackAdmin = (function (exports) {
             : '';
         const parts = rest.replace(/^\/+|\/+$/g, '').split('/').filter(Boolean);
         if (parts[0] === 'users' && parts[1])
-            return { page: 'user', userId: decodeURIComponent(parts[1]) };
+            return { page: 'user', userId: decodeSegment(parts[1]) };
         if (parts[0] === 'users')
             return { page: 'users' };
         if (parts[0] === 'config')
             return { page: 'config' };
         return { page: 'dashboard' };
+    }
+    // An address can be typed or mangled by hand. A stray `%` is not a valid escape and makes
+    // decodeURIComponent throw, which would leave the page blank. The segment then stays as it was, and
+    // the user page answers "No such user." for it like for any other unknown id.
+    function decodeSegment(segment) {
+        try {
+            return decodeURIComponent(segment);
+        }
+        catch {
+            return segment;
+        }
     }
     /** The real address of a path below the area's root, for a link's href. */
     function adminHref(path) {
@@ -536,8 +547,18 @@ var AuthStackAdmin = (function (exports) {
             this._cursorHistory = [null];
             void this._load(null);
         }
-        _openUser(userId) {
-            adminNavigate(`/users/${encodeURIComponent(userId)}`);
+        static _userPath(userId) {
+            return `/users/${encodeURIComponent(userId)}`;
+        }
+        // A click anywhere on the row opens the user, for a mouse. The email link inside it is what a
+        // keyboard or a screen reader reaches, and it handles its own click, so the row leaves that one alone.
+        _onRowClick(e) {
+            if (e.target.closest('a'))
+                return;
+            adminNavigate(AdminUsersPage_1._userPath(e.currentTarget.dataset.userId));
+        }
+        _onUserLinkClick(e) {
+            adminLinkClick(e, AdminUsersPage_1._userPath(e.currentTarget.dataset.userId));
         }
         static _formatDate(iso) {
             const d = new Date(iso);
@@ -549,6 +570,7 @@ var AuthStackAdmin = (function (exports) {
             <form class="admin-search rl-row rl-gap-s" @submit=${this._onSearchSubmit}>
                 <input
                     type="text"
+                    aria-label="Search by exact email or user id"
                     placeholder="Exact email or user id"
                     .value=${this._searchInput}
                     @input=${(e) => { this._searchInput = e.target.value; }} />
@@ -573,8 +595,12 @@ var AuthStackAdmin = (function (exports) {
                         </thead>
                         <tbody>
                             ${this._rows.map(row => b `
-                                <tr class="admin-table__row" @click=${() => this._openUser(row.userId)}>
-                                    <td>${row.email}</td>
+                                <tr class="admin-table__row" data-user-id=${row.userId} @click=${this._onRowClick}>
+                                    <td>
+                                        <a href=${adminHref(AdminUsersPage_1._userPath(row.userId))}
+                                           data-user-id=${row.userId}
+                                           @click=${this._onUserLinkClick}>${row.email}</a>
+                                    </td>
                                     <td>${row.name}</td>
                                     <td>${AdminUsersPage_1._formatDate(row.createdAt)}</td>
                                     <td>${AdminUsersPage_1._formatDate(row.lastLoginAt)}</td>
@@ -661,21 +687,29 @@ var AuthStackAdmin = (function (exports) {
         createRenderRoot() {
             return this;
         }
-        connectedCallback() {
-            super.connectedCallback();
-            void this._load();
+        // The next user's page starts empty: the previous user's data and actions must not show, and
+        // none of it be acted on, while the next one loads.
+        willUpdate(changed) {
+            if (changed.has('userId'))
+                this._user = null;
         }
+        // The only place a load starts from: the first render has `userId` among its changes, so a load
+        // in connectedCallback as well would ask for the same user twice.
         updated(changed) {
             if (changed.has('userId'))
                 void this._load();
         }
         async _load() {
-            if (!this.userId)
+            const userId = this.userId;
+            if (!userId)
                 return;
             this._loading = true;
             this._error = null;
             this._notFound = false;
-            const result = await adminApi.getJson(`/admin/api/users/${encodeURIComponent(this.userId)}`);
+            const result = await adminApi.getJson(`/admin/api/users/${encodeURIComponent(userId)}`);
+            // The page moved on to another user while this answer was on its way.
+            if (userId !== this.userId)
+                return;
             this._loading = false;
             if (!result.ok) {
                 if (result.status === 404)
@@ -689,7 +723,10 @@ var AuthStackAdmin = (function (exports) {
         async _onLock() {
             if (this._working)
                 return;
-            const reason = window.prompt('Reason (optional, shown to admins only):') ?? undefined;
+            const reason = window.prompt('Reason (optional, shown to admins only):');
+            // Cancel is a refusal to lock, not an empty reason: only OK goes ahead.
+            if (reason === null)
+                return;
             this._working = true;
             const result = await adminApi.postJson(`/admin/api/users/${encodeURIComponent(this.userId)}/lock`, { reason });
             this._working = false;
@@ -716,6 +753,8 @@ var AuthStackAdmin = (function (exports) {
         async _onSignOutEverywhere() {
             if (this._working)
                 return;
+            if (!window.confirm(`Sign ${this._user?.email ?? 'this user'} out of every session? They will have to sign in again.`))
+                return;
             this._working = true;
             const result = await adminApi.postJson(`/admin/api/users/${encodeURIComponent(this.userId)}/sessions/sign-out-everywhere`);
             this._working = false;
@@ -727,6 +766,8 @@ var AuthStackAdmin = (function (exports) {
         }
         async _onRevokeSession(fingerprint) {
             if (this._working)
+                return;
+            if (!window.confirm(`Revoke session ${fingerprint}? Whoever is using it will be signed out.`))
                 return;
             this._working = true;
             const result = await adminApi.deleteJson(`/admin/api/users/${encodeURIComponent(this.userId)}/sessions/${fingerprint}`);
@@ -1018,7 +1059,11 @@ var AuthStackAdmin = (function (exports) {
         t$1('admin-config-page')
     ], AdminConfigPage);
 
-    var _AdminApp_version_accessor_storage, _AdminApp__view_accessor_storage, _AdminApp__self_accessor_storage, _AdminApp__route_accessor_storage;
+    var _AdminApp_version_accessor_storage, _AdminApp_frontendUrl_accessor_storage, _AdminApp__view_accessor_storage, _AdminApp__self_accessor_storage, _AdminApp__route_accessor_storage;
+    // Where "Go to sign-in" leads when the page was served without the app's address: the origin's root,
+    // which is the app when the app and the backend share an origin, and where the library's own
+    // `signedOut` default puts the sign-in. The API prefix, which this link used to point at, is not a page.
+    const FALLBACK_SIGN_IN_URL = '/';
     // The mark is inlined rather than loaded by URL, so it renders under this page's own
     // `default-src 'self'` CSP with no img-src exception — the same reasoning authstack-sign-in.ts's
     // attribution credit carries, and the same generated markup from codesense/logos/bin.
@@ -1054,6 +1099,7 @@ var AuthStackAdmin = (function (exports) {
         constructor() {
             super(...arguments);
             _AdminApp_version_accessor_storage.set(this, '');
+            _AdminApp_frontendUrl_accessor_storage.set(this, '');
             _AdminApp__view_accessor_storage.set(this, { kind: 'loading' });
             _AdminApp__self_accessor_storage.set(this, null);
             _AdminApp__route_accessor_storage.set(this, { page: 'dashboard' });
@@ -1063,6 +1109,11 @@ var AuthStackAdmin = (function (exports) {
         // string already used to cache-bust the asset URLs, just also shown to a human here.
         get version() { return __classPrivateFieldGet(this, _AdminApp_version_accessor_storage, "f"); }
         set version(value) { __classPrivateFieldSet(this, _AdminApp_version_accessor_storage, value, "f"); }
+        // The app's own address (FrontendUrl, or BackendUrl when that is empty), filled in by the backend
+        // with the page. A page with no session cannot ask for it: the config that holds it sits behind
+        // the admin check. Empty when neither is set.
+        get frontendUrl() { return __classPrivateFieldGet(this, _AdminApp_frontendUrl_accessor_storage, "f"); }
+        set frontendUrl(value) { __classPrivateFieldSet(this, _AdminApp_frontendUrl_accessor_storage, value, "f"); }
         get _view() { return __classPrivateFieldGet(this, _AdminApp__view_accessor_storage, "f"); }
         set _view(value) { __classPrivateFieldSet(this, _AdminApp__view_accessor_storage, value, "f"); }
         get _self() { return __classPrivateFieldGet(this, _AdminApp__self_accessor_storage, "f"); }
@@ -1086,14 +1137,14 @@ var AuthStackAdmin = (function (exports) {
         }
         async _boot() {
             if (!await adminApi.refresh()) {
-                this._view = { kind: 'sign-in-required', signInUrl: adminApi.apiBase || '/' };
+                this._view = { kind: 'sign-in-required' };
                 return;
             }
             const result = await adminApi.getJson('/admin/api/self');
             if (!result.ok) {
                 this._view = result.status === 403
                     ? { kind: 'forbidden' }
-                    : { kind: 'sign-in-required', signInUrl: adminApi.apiBase || '/' };
+                    : { kind: 'sign-in-required' };
                 return;
             }
             this._self = result.data;
@@ -1107,7 +1158,7 @@ var AuthStackAdmin = (function (exports) {
             ${view.kind === 'sign-in-required' ? b `
                 <main class="admin-main">
                     <p>Sign in to the app first, then reopen this page.</p>
-                    <a href=${view.signInUrl}>Go to sign-in</a>
+                    <a href=${this.frontendUrl || FALLBACK_SIGN_IN_URL}>Go to sign-in</a>
                 </main>
             ` : A}
             ${view.kind === 'forbidden' ? b `
@@ -1177,12 +1228,16 @@ var AuthStackAdmin = (function (exports) {
         }
     };
     _AdminApp_version_accessor_storage = new WeakMap();
+    _AdminApp_frontendUrl_accessor_storage = new WeakMap();
     _AdminApp__view_accessor_storage = new WeakMap();
     _AdminApp__self_accessor_storage = new WeakMap();
     _AdminApp__route_accessor_storage = new WeakMap();
     __decorate([
         n({ type: String })
     ], exports.AdminApp.prototype, "version", null);
+    __decorate([
+        n({ type: String, attribute: 'frontend-url' })
+    ], exports.AdminApp.prototype, "frontendUrl", null);
     __decorate([
         r()
     ], exports.AdminApp.prototype, "_view", null);

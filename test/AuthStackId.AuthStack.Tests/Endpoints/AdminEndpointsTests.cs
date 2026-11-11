@@ -95,6 +95,42 @@ public class AdminEndpointsTests
     }
 
     [Fact]
+    public async Task AdminPage_CarriesTheAppAddressForTheSignInLink()
+    {
+        await using var web = await TestWebApp.CreateAsync(admin: a => a.AllowAccess(_ => ValueTask.FromResult(true)));
+
+        var html = await web.Client.GetStringAsync("/authstack/admin");
+
+        // The page has no session, so it can't ask the config (behind the admin check) for this.
+        Assert.Contains("frontend-url=\"http://localhost:5173\"", html);
+        Assert.DoesNotContain("%ADMIN_FRONTEND_URL%", html);
+    }
+
+    [Fact]
+    public async Task AdminPage_FallsBackToTheBackendAddressWhenThereIsNoFrontendUrl()
+    {
+        await using var web = await TestWebApp.CreateAsync(
+            admin: a => a.AllowAccess(_ => ValueTask.FromResult(true)),
+            extraConfig: new Dictionary<string, string?> { ["AuthStack:FrontendUrl"] = "" });
+
+        var html = await web.Client.GetStringAsync("/authstack/admin");
+
+        Assert.Contains("frontend-url=\"http://localhost\"", html);
+    }
+
+    [Fact]
+    public async Task AdminPage_EncodesTheAppAddressForTheAttribute()
+    {
+        await using var web = await TestWebApp.CreateAsync(
+            admin: a => a.AllowAccess(_ => ValueTask.FromResult(true)),
+            extraConfig: new Dictionary<string, string?> { ["AuthStack:FrontendUrl"] = "https://app.example.com/a&b\"c" });
+
+        var html = await web.Client.GetStringAsync("/authstack/admin");
+
+        Assert.Contains("frontend-url=\"https://app.example.com/a&amp;b&quot;c\"", html);
+    }
+
+    [Fact]
     public async Task AdminPage_ReturnsOkWithHtml()
     {
         await using var web = await TestWebApp.CreateAsync(admin: a => a.AllowAccess(_ => ValueTask.FromResult(true)));
@@ -116,7 +152,7 @@ public class AdminEndpointsTests
         // string as the asset paths above, but unescaped: it's an HTML attribute, not a URL, and
         // reusing the URL-escaped form here once turned a git-checkout build's "+sha" into a
         // literal "%2B" on screen.
-        var versionAttr = Regex.Match(html, "<admin-app version=\"([^\"]+)\">");
+        var versionAttr = Regex.Match(html, "<admin-app version=\"([^\"]+)\" frontend-url=\"[^\"]*\">");
         Assert.True(versionAttr.Success);
         Assert.DoesNotContain("%", versionAttr.Groups[1].Value);
 
