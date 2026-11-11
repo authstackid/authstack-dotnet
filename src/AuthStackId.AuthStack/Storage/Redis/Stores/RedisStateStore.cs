@@ -57,6 +57,17 @@ internal class RedisStateStore(
         return DateTimeOffset.Parse(state.ExpiresAt) > DateTimeOffset.UtcNow ? state : null;
     }
 
+    public async Task<AuthStackState?> ConsumeAsync(string stateToken)
+    {
+        // GETDEL reads and deletes in one command, so only the first caller gets the value.
+        // Requires Redis 6.2+, as the magic link store does.
+        var value = await _db.StringGetDeleteAsync(StateKey(stateToken));
+        if (value.IsNullOrEmpty) return null;
+        var state = JsonSerializer.Deserialize<AuthStackState>(value.ToString(), JsonOptions);
+        // The in-value expiry check guards against Redis TTL lag, as in GetAsync.
+        return state is not null && DateTimeOffset.Parse(state.ExpiresAt) > DateTimeOffset.UtcNow ? state : null;
+    }
+
     public async Task PendAsync(string stateToken, string provider, AuthStackUserInfo info)
     {
         var (state, ttl) = await ReadWithTtl(stateToken);

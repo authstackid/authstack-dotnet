@@ -56,7 +56,7 @@ public class InMemoryStateStore : IAuthStackStateStore
             return Task.FromResult<AuthStackState?>(null);
 
         // Check expiry using the ISO-8601 string format (consistent with AuthStackSession.ExpiresAt)
-        if (!DateTimeOffset.TryParse(state.ExpiresAt, out var expiresAt) || expiresAt < DateTimeOffset.UtcNow)
+        if (IsExpired(state))
         {
             _states.TryRemove(stateToken, out _);
             return Task.FromResult<AuthStackState?>(null);
@@ -64,6 +64,18 @@ public class InMemoryStateStore : IAuthStackStateStore
 
         return Task.FromResult<AuthStackState?>(state);
     }
+
+    public Task<AuthStackState?> ConsumeAsync(string stateToken)
+    {
+        // TryRemove hands the entry to exactly one caller; the others find nothing.
+        if (!_states.TryRemove(stateToken, out var state) || IsExpired(state))
+            return Task.FromResult<AuthStackState?>(null);
+
+        return Task.FromResult<AuthStackState?>(state);
+    }
+
+    private static bool IsExpired(AuthStackState state) =>
+        !DateTimeOffset.TryParse(state.ExpiresAt, out var expiresAt) || expiresAt < DateTimeOffset.UtcNow;
 
     public Task PendAsync(string stateToken, string provider, AuthStackUserInfo info)
     {
