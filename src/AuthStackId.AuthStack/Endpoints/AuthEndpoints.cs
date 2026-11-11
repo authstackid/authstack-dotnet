@@ -568,6 +568,10 @@ public static class AuthEndpoints
                 // under the bare state didn't come from the callback, so it isn't handed over.
                 if (!isRegistration)
                     return StateNotFound();
+
+                // The first answer carries the person's email and name, as the completed sign-in's
+                // carries a token: neither belongs in a browser or proxy cache.
+                context.Response.Headers.CacheControl = "no-store";
                 if (authState.IsEmailRevealed)
                     return ContractResults.Ok(new { status = "registration_required" });
                 await authStates.MarkEmailRevealedAsync(key);
