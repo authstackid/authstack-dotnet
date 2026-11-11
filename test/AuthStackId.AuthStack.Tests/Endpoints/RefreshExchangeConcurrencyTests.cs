@@ -37,8 +37,10 @@ public class RefreshExchangeConcurrencyTests
         var session = await harness.SignInAsync();
         var otherDevice = await harness.SignInAsync();
 
-        // The second tab's refresh arrives after the first one's swap has been written, and before
-        // the session that replaces the old one is visible, if it is made after the swap.
+        // The second tab's refresh arrives in the middle of the first one's: after its successor is
+        // written and before its swap lands. Both then make a successor and race for the swap, and
+        // the one that loses is forwarded to the winner's. Made after the swap, the winner's
+        // successor would not exist yet for it to be forwarded to: it arrives between the two writes.
         var first = harness.RefreshAsync(session);
         await Task.Delay(Slow.Write * 1.5);
         var second = harness.RefreshAsync(session);
@@ -53,6 +55,8 @@ public class RefreshExchangeConcurrencyTests
         var live = await harness.Backend.Sessions.GetAsync(cookieOfFirst!);
         Assert.NotNull(live);
         Assert.False(live.IsRotated);
+
+        await AssertOnlyTheWinnersSuccessorRemainsAsync(harness, cookieOfFirst!);
     }
 
     [SkippableTheory]
@@ -70,6 +74,8 @@ public class RefreshExchangeConcurrencyTests
         var cookieOfFirst = RefreshCookieOf(responses[0]);
         Assert.Equal(cookieOfFirst, RefreshCookieOf(responses[1]));
         Assert.NotNull(await harness.Backend.Sessions.GetAsync(cookieOfFirst!));
+
+        await AssertOnlyTheWinnersSuccessorRemainsAsync(harness, cookieOfFirst!);
     }
 
     [SkippableTheory]
@@ -223,6 +229,21 @@ public class RefreshExchangeConcurrencyTests
 
     // ── Helpers ───────────────────────────────────────────────────────────────
 
+    /// <summary>Each of two crossed refreshes made a successor, and the one that lost the swap deleted
+    /// its own: a successor nobody holds would otherwise stay live for the whole idle lifetime, once
+    /// for every lost race.</summary>
+    private static async Task AssertOnlyTheWinnersSuccessorRemainsAsync(Harness harness, string winnersSuccessor)
+    {
+        Assert.Equal(2, harness.SessionsMadeByTheApp.Count);
+
+        var remaining = new List<string>();
+        foreach (var sessionId in harness.SessionsMadeByTheApp)
+            if (await harness.Backend.Sessions.GetAsync(sessionId) is not null)
+                remaining.Add(sessionId);
+
+        Assert.Equal([winnersSuccessor], remaining);
+    }
+
     /// <summary>A refused refresh is a 401 whose body names why.</summary>
     private static async Task AssertRefusedAsync(HttpResponseMessage response, string expectedCode)
     {
@@ -250,15 +271,21 @@ public class RefreshExchangeConcurrencyTests
     /// to carry: two tabs of one browser.</summary>
     private sealed class Harness : IAsyncDisposable
     {
-        private Harness(TestWebApp web, StoreBackend backend, IAuthStackUserStore users, AuthStackUser user)
+        private readonly LatentSessionStore _appSessions;
+
+        private Harness(TestWebApp web, StoreBackend backend, LatentSessionStore appSessions, IAuthStackUserStore users, AuthStackUser user)
         {
             Web = web;
             Backend = backend;
+            _appSessions = appSessions;
             Users = users;
             User = user;
         }
 
         public TestWebApp Web { get; }
+
+        /// <summary>The ids of the sessions the endpoints made, as opposed to the ones a test seeded.</summary>
+        public IReadOnlyCollection<string> SessionsMadeByTheApp => _appSessions.CreatedSessionIds;
 
         /// <summary>The stores as the test sees them, without the latency.</summary>
         public StoreBackend Backend { get; }
@@ -270,9 +297,10 @@ public class RefreshExchangeConcurrencyTests
         public static async Task<Harness> StartAsync(StoreKind kind, StoreLatency latency)
         {
             var backend = await StoreBackend.CreateAsync(kind);
+            var appSessions = new LatentSessionStore(backend.Sessions, latency);
             var web = await TestWebApp.CreateAsync(services: services =>
             {
-                services.AddSingleton<IAuthStackSessionStore>(new LatentSessionStore(backend.Sessions, latency));
+                services.AddSingleton<IAuthStackSessionStore>(appSessions);
                 services.AddSingleton<IAuthStackStateStore>(new LatentStateStore(backend.States, latency));
             });
 
@@ -287,7 +315,7 @@ public class RefreshExchangeConcurrencyTests
                 CreatedAt = now,
                 LastLoginAt = now,
             });
-            return new Harness(web, backend, users, user);
+            return new Harness(web, backend, appSessions, users, user);
         }
 
         /// <summary>A live session of the user, as a sign-in leaves it. Made on the store itself, so it takes no time.</summary>

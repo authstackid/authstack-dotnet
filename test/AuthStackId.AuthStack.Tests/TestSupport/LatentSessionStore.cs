@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using AuthStackId.AuthStack.Models;
 using AuthStackId.AuthStack.Storage;
 
@@ -8,10 +9,18 @@ namespace AuthStackId.AuthStack.Tests.TestSupport;
 /// can happen.</summary>
 internal sealed class LatentSessionStore(IAuthStackSessionStore inner, StoreLatency latency) : IAuthStackSessionStore
 {
+    private readonly ConcurrentQueue<string> _created = new();
+
+    /// <summary>The ids of the sessions made through this store, in the order they were made: what the
+    /// app created, as opposed to what a test seeded on the wrapped store directly.</summary>
+    public IReadOnlyCollection<string> CreatedSessionIds => _created.ToArray();
+
     public async Task<AuthStackSession> CreateAsync(string userId, string sessionId, string provider, string loginAt, string? credentialId = null)
     {
         await latency.BeforeWriteAsync();
-        return await inner.CreateAsync(userId, sessionId, provider, loginAt, credentialId);
+        var session = await inner.CreateAsync(userId, sessionId, provider, loginAt, credentialId);
+        _created.Enqueue(sessionId);
+        return session;
     }
 
     public async Task<AuthStackSession?> GetAsync(string sessionId)

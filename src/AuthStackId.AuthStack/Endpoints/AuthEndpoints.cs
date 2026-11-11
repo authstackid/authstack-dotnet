@@ -162,8 +162,9 @@ public static class AuthEndpoints
 
             // Retrieve the PKCE verifier that /login or /ext-connect stored under the state JWT
             // nonce. Single-use, like the nonce itself.
-            var loginEntry = await authStates.ConsumeAsync(payload.Nonce);
+            var loginEntry = await authStates.GetAsync(payload.Nonce);
             var codeVerifier = loginEntry?.CodeVerifier;
+            await authStates.DeleteAsync(payload.Nonce);
 
             // The provider sends error in place of code when the sign-in didn't happen there
             // (RFC 6749 §4.1.2.1). access_denied is the person cancelling, or the provider refusing;
