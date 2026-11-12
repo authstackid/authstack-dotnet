@@ -6,7 +6,7 @@ using AuthStackId.AuthStack.Storage.Dynamo.Entities;
 
 namespace AuthStackId.AuthStack.Storage.Dynamo;
 
-/// <summary>The three kinds of state in one table, each under its own key prefix (<see cref="StateKeys"/>),
+/// <summary>The four kinds of state in one table, each under its own key prefix (<see cref="StateKeys"/>),
 /// with the attributes its kind uses. Spent state-token ids share the table under <c>jti:</c>.</summary>
 internal class DynamoStateStore(DynamoAuthDb db) : IAuthStackStateStore
 {
@@ -21,18 +21,16 @@ internal class DynamoStateStore(DynamoAuthDb db) : IAuthStackStateStore
         (await TakeAsync(StateKeys.CodeVerifier + stateId))?.CodeVerifier;
 
     public Task SaveSignInAsync(string key, CompletedSignIn signIn) =>
-        SaveAsync(new StateEntity
-        {
-            StateToken = StateKeys.SignIn + key,
-            UserId = signIn.UserId,
-            SessionId = signIn.SessionId,
-            RedirectUrl = signIn.RedirectUrl,
-        });
+        SaveAsync(SignInEntity(StateKeys.SignIn + key, signIn));
 
     public async Task<CompletedSignIn?> TakeSignInAsync(string key) =>
-        await TakeAsync(StateKeys.SignIn + key) is { UserId: { } userId, SessionId: { } sessionId } entity
-            ? new CompletedSignIn(userId, sessionId, entity.RedirectUrl)
-            : null;
+        ToSignIn(await TakeAsync(StateKeys.SignIn + key));
+
+    public Task SaveExtensionSignInAsync(string key, CompletedSignIn signIn) =>
+        SaveAsync(SignInEntity(StateKeys.ExtensionSignIn + key, signIn));
+
+    public async Task<CompletedSignIn?> TakeExtensionSignInAsync(string key) =>
+        ToSignIn(await TakeAsync(StateKeys.ExtensionSignIn + key));
 
     public Task SaveRegistrationAsync(string key, PendingRegistration registration) =>
         SaveAsync(new StateEntity
@@ -156,6 +154,17 @@ internal class DynamoStateStore(DynamoAuthDb db) : IAuthStackStateStore
     // 10 minutes. The expiry is enforced here, as in the other stores.
     private static bool IsExpired(StateEntity entity) =>
         !DateTimeOffset.TryParse(entity.ExpiresAt, out var expiresAt) || expiresAt <= DateTimeOffset.UtcNow;
+
+    private static StateEntity SignInEntity(string storedKey, CompletedSignIn signIn) => new()
+    {
+        StateToken = storedKey,
+        UserId = signIn.UserId,
+        SessionId = signIn.SessionId,
+        RedirectUrl = signIn.RedirectUrl,
+    };
+
+    private static CompletedSignIn? ToSignIn(StateEntity? entity) =>
+        entity is { UserId: { } userId, SessionId: { } sessionId } ? new CompletedSignIn(userId, sessionId, entity.RedirectUrl) : null;
 
     private static PendingRegistration? ToRegistration(StateEntity entity) =>
         entity is { Provider: { } provider, Email: { } email, Name: { } name, Subject: { } subject }

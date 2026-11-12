@@ -44,6 +44,12 @@ internal class RedisStateStore(
     public Task<CompletedSignIn?> TakeSignInAsync(string key) =>
         TakeAsync<CompletedSignIn>(StateKeys.SignIn + key);
 
+    public Task SaveExtensionSignInAsync(string key, CompletedSignIn signIn) =>
+        SaveAsync(StateKeys.ExtensionSignIn + key, signIn);
+
+    public Task<CompletedSignIn?> TakeExtensionSignInAsync(string key) =>
+        TakeAsync<CompletedSignIn>(StateKeys.ExtensionSignIn + key);
+
     public Task SaveRegistrationAsync(string key, PendingRegistration registration) =>
         SaveAsync(StateKeys.Registration + key, registration);
 
@@ -56,13 +62,15 @@ internal class RedisStateStore(
         var stored = Read<PendingRegistration>(await _db.StringGetAsync(redisKey));
         if (stored is null || Live(stored) is not { } registration) return;
 
-        // Written back with what is left of its lifetime, not a fresh one.
+        // Written back with what is left of its lifetime, not a fresh one, and only while the key is
+        // there: a take between the read and this write would otherwise be undone.
         var left = stored.ExpiresAt - DateTimeOffset.UtcNow;
         if (left <= TimeSpan.Zero) return;
         await _db.StringSetAsync(
             redisKey,
             JsonSerializer.Serialize(stored with { Value = registration with { IsEmailRevealed = true } }, JsonOptions),
-            left);
+            left,
+            When.Exists);
     }
 
     public Task<PendingRegistration?> TakeRegistrationAsync(string key) =>

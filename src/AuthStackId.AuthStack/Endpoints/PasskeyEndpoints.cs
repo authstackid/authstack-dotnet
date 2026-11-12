@@ -2,17 +2,13 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using AuthStackId.AuthStack.Configuration;
-using AuthStackId.AuthStack.Hooks;
 using AuthStackId.AuthStack.Models;
 using AuthStackId.AuthStack.Services;
-using AuthStackId.AuthStack.Statistics;
 using AuthStackId.AuthStack.Storage;
 using Fido2NetLib.Objects;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
-using Microsoft.Extensions.Logging;
-using Base64Url = System.Buffers.Text.Base64Url;
 
 namespace AuthStackId.AuthStack.Endpoints;
 

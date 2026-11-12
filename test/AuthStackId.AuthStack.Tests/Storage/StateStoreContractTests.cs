@@ -126,6 +126,43 @@ public class StateStoreContractTests
         Assert.Single(results, signIn => signIn is not null);
     }
 
+    // ── Extensions' completed sign-ins ────────────────────────────────────────
+
+    [SkippableTheory]
+    [MemberData(nameof(Backends))]
+    public async Task An_extension_sign_in_is_taken_whole_and_once(StoreKind kind)
+    {
+        await using var backend = await StoreBackend.CreateAsync(kind);
+        await backend.States.SaveExtensionSignInAsync("ext-key-1", new CompletedSignIn("user-1", "session-1", "/welcome"));
+
+        Assert.Equal(new CompletedSignIn("user-1", "session-1", "/welcome"), await backend.States.TakeExtensionSignInAsync("ext-key-1"));
+        Assert.Null(await backend.States.TakeExtensionSignInAsync("ext-key-1"));
+    }
+
+    [SkippableTheory]
+    [MemberData(nameof(Backends))]
+    public async Task An_extension_sign_in_past_its_expiry_is_not_handed_out(StoreKind kind)
+    {
+        await using var backend = await StoreBackend.CreateAsync(kind);
+        await backend.States.SaveExtensionSignInAsync("ext-key-1", new CompletedSignIn("user-1", "session-1", null));
+        await backend.ExpireStateAsync(StateKeys.ExtensionSignIn + "ext-key-1");
+
+        Assert.Null(await backend.States.TakeExtensionSignInAsync("ext-key-1"));
+    }
+
+    [SkippableTheory]
+    [MemberData(nameof(Backends))]
+    public async Task Concurrent_takers_of_one_extension_sign_in_give_it_to_exactly_one(StoreKind kind)
+    {
+        await using var backend = await StoreBackend.CreateAsync(kind);
+        await backend.States.SaveExtensionSignInAsync("ext-key-1", new CompletedSignIn("user-1", "session-1", null));
+
+        var results = await Task.WhenAll(
+            Enumerable.Range(0, 8).Select(_ => backend.States.TakeExtensionSignInAsync("ext-key-1")));
+
+        Assert.Single(results, signIn => signIn is not null);
+    }
+
     // ── Pending registrations ─────────────────────────────────────────────────
 
     [SkippableTheory]
@@ -204,16 +241,29 @@ public class StateStoreContractTests
 
     [SkippableTheory]
     [MemberData(nameof(Backends))]
-    public async Task One_key_saved_as_each_kind_is_three_states(StoreKind kind)
+    public async Task One_key_saved_as_each_kind_is_four_states(StoreKind kind)
     {
         await using var backend = await StoreBackend.CreateAsync(kind);
         await backend.States.SaveCodeVerifierAsync("key-1", "verifier-1");
         await backend.States.SaveSignInAsync("key-1", new CompletedSignIn("user-1", "session-1", null));
+        await backend.States.SaveExtensionSignInAsync("key-1", new CompletedSignIn("user-2", "session-2", null));
         await backend.States.SaveRegistrationAsync("key-1", Grace);
 
         Assert.Equal("verifier-1", await backend.States.TakeCodeVerifierAsync("key-1"));
         Assert.Equal("user-1", (await backend.States.TakeSignInAsync("key-1"))?.UserId);
+        Assert.Equal("user-2", (await backend.States.TakeExtensionSignInAsync("key-1"))?.UserId);
         Assert.Equal(Grace, await backend.States.TakeRegistrationAsync("key-1"));
+    }
+
+    [SkippableTheory]
+    [MemberData(nameof(Backends))]
+    public async Task An_extension_sign_in_is_never_found_as_a_web_sign_in(StoreKind kind)
+    {
+        await using var backend = await StoreBackend.CreateAsync(kind);
+        await backend.States.SaveExtensionSignInAsync("ext-key-1", new CompletedSignIn("user-1", "session-1", null));
+
+        Assert.Null(await backend.States.TakeSignInAsync("ext-key-1"));
+        Assert.NotNull(await backend.States.TakeExtensionSignInAsync("ext-key-1"));
     }
 
     [SkippableTheory]
@@ -224,6 +274,7 @@ public class StateStoreContractTests
         await backend.States.SaveRegistrationAsync("key-1", Grace);
 
         Assert.Null(await backend.States.TakeSignInAsync("key-1"));
+        Assert.Null(await backend.States.TakeExtensionSignInAsync("key-1"));
         Assert.Null(await backend.States.TakeCodeVerifierAsync("key-1"));
         Assert.Equal(Grace, await backend.States.GetRegistrationAsync("key-1"));
     }
@@ -238,6 +289,7 @@ public class StateStoreContractTests
         Assert.Null(await backend.States.GetRegistrationAsync("key-1"));
         Assert.Null(await backend.States.TakeRegistrationAsync("key-1"));
         Assert.Null(await backend.States.TakeCodeVerifierAsync("key-1"));
+        Assert.Null(await backend.States.TakeExtensionSignInAsync("key-1"));
         Assert.NotNull(await backend.States.TakeSignInAsync("key-1"));
     }
 

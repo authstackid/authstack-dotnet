@@ -1,9 +1,7 @@
 using AuthStackId.AuthStack.Configuration;
-using AuthStackId.AuthStack.Hooks;
 using AuthStackId.AuthStack.Models;
 using AuthStackId.AuthStack.Providers.Oidc;
 using AuthStackId.AuthStack.Services;
-using AuthStackId.AuthStack.Statistics;
 using AuthStackId.AuthStack.Storage;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
@@ -46,12 +44,13 @@ internal static class ExchangeEndpoints
             // A completed sign-in hands over tokens once, so it is taken before anything is issued, in
             // one atomic step: of two requests with the same nonce, only the one that removes it gets
             // the sign-in, and the other is answered as for a nonce already redeemed. An extension's
-            // sign-in is stored under a key derived from its nonce and its challenge (ExtensionExchange).
-            // Without the verifier, or with a wrong one, the key doesn't exist: the caller gets what an
-            // unknown state gets, and the sign-in stays for the extension.
+            // sign-in is a kind of its own, stored under a key derived from its nonce and its challenge
+            // (ExtensionExchange), and only a verifier reaches it: without one, even that key named as
+            // the state is no sign-in, and with a wrong one the key doesn't exist. Either way the caller
+            // gets what an unknown state gets, and the sign-in stays for the extension.
             var completed = string.IsNullOrEmpty(verifier)
                 ? await authStates.TakeSignInAsync(state)
-                : await authStates.TakeSignInAsync(ExtensionExchange.StoreKey(state, PkceHelper.ChallengeOf(verifier)));
+                : await authStates.TakeExtensionSignInAsync(ExtensionExchange.StoreKey(state, PkceHelper.ChallengeOf(verifier)));
 
             if (completed is null)
             {

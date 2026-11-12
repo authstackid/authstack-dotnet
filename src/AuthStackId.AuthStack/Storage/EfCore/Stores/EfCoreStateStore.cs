@@ -5,7 +5,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace AuthStackId.AuthStack.Storage.EfCore.Stores;
 
-/// <summary>The three kinds of state in one table, each under its own key prefix (<see cref="StateKeys"/>),
+/// <summary>The four kinds of state in one table, each under its own key prefix (<see cref="StateKeys"/>),
 /// with the columns its kind uses.</summary>
 internal class EfCoreStateStore(IDbContextFactory<AuthStackDbContext> factory) : IAuthStackStateStore
 {
@@ -19,18 +19,16 @@ internal class EfCoreStateStore(IDbContextFactory<AuthStackDbContext> factory) :
         (await TakeAsync(StateKeys.CodeVerifier + stateId))?.CodeVerifier;
 
     public Task SaveSignInAsync(string key, CompletedSignIn signIn) =>
-        AddAsync(new StateRow
-        {
-            StateToken = StateKeys.SignIn + key,
-            UserId = signIn.UserId,
-            SessionId = signIn.SessionId,
-            RedirectUrl = signIn.RedirectUrl,
-        });
+        AddAsync(SignInRow(StateKeys.SignIn + key, signIn));
 
     public async Task<CompletedSignIn?> TakeSignInAsync(string key) =>
-        await TakeAsync(StateKeys.SignIn + key) is { UserId: { } userId, SessionId: { } sessionId } row
-            ? new CompletedSignIn(userId, sessionId, row.RedirectUrl)
-            : null;
+        ToSignIn(await TakeAsync(StateKeys.SignIn + key));
+
+    public Task SaveExtensionSignInAsync(string key, CompletedSignIn signIn) =>
+        AddAsync(SignInRow(StateKeys.ExtensionSignIn + key, signIn));
+
+    public async Task<CompletedSignIn?> TakeExtensionSignInAsync(string key) =>
+        ToSignIn(await TakeAsync(StateKeys.ExtensionSignIn + key));
 
     public Task SaveRegistrationAsync(string key, PendingRegistration registration) =>
         AddAsync(new StateRow
@@ -111,6 +109,17 @@ internal class EfCoreStateStore(IDbContextFactory<AuthStackDbContext> factory) :
         var deleted = await ctx.States.Where(s => s.StateToken == storedKey).ExecuteDeleteAsync();
         return deleted == 1 ? row : null;
     }
+
+    private static StateRow SignInRow(string storedKey, CompletedSignIn signIn) => new()
+    {
+        StateToken = storedKey,
+        UserId = signIn.UserId,
+        SessionId = signIn.SessionId,
+        RedirectUrl = signIn.RedirectUrl,
+    };
+
+    private static CompletedSignIn? ToSignIn(StateRow? row) =>
+        row is { UserId: { } userId, SessionId: { } sessionId } ? new CompletedSignIn(userId, sessionId, row.RedirectUrl) : null;
 
     private static PendingRegistration? ToRegistration(StateRow? row) =>
         row is { Provider: { } provider, Email: { } email, Name: { } name, Subject: { } subject }

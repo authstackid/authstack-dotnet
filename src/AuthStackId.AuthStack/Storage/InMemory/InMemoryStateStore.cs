@@ -14,7 +14,7 @@ public class InMemoryStateStore : IAuthStackStateStore
     private const int MaxCapacity = 1_000;
 
     private readonly TimeProvider _time;
-    // One dictionary for all three kinds, each under its own prefix (StateKeys), so the cap counts them all.
+    // One dictionary for all four kinds, each under its own prefix (StateKeys), so the cap counts them all.
     private readonly ConcurrentDictionary<string, Entry> _states = new();
     private readonly ConcurrentDictionary<string, long> _consumedJtis = new();
 
@@ -36,6 +36,12 @@ public class InMemoryStateStore : IAuthStackStateStore
 
     public Task<CompletedSignIn?> TakeSignInAsync(string key) =>
         Task.FromResult(Take<CompletedSignIn>(StateKeys.SignIn + key));
+
+    public Task SaveExtensionSignInAsync(string key, CompletedSignIn signIn) =>
+        SaveAsync(StateKeys.ExtensionSignIn + key, signIn);
+
+    public Task<CompletedSignIn?> TakeExtensionSignInAsync(string key) =>
+        Task.FromResult(Take<CompletedSignIn>(StateKeys.ExtensionSignIn + key));
 
     public Task SaveRegistrationAsync(string key, PendingRegistration registration) =>
         SaveAsync(StateKeys.Registration + key, registration);

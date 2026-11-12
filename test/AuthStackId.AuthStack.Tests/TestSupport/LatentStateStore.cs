@@ -37,6 +37,18 @@ internal sealed class LatentStateStore(IAuthStackStateStore inner, StoreLatency 
         return await inner.TakeSignInAsync(key);
     }
 
+    public async Task SaveExtensionSignInAsync(string key, CompletedSignIn signIn)
+    {
+        await latency.BeforeWriteAsync();
+        await inner.SaveExtensionSignInAsync(key, signIn);
+    }
+
+    public async Task<CompletedSignIn?> TakeExtensionSignInAsync(string key)
+    {
+        await latency.BeforeWriteAsync();
+        return await inner.TakeExtensionSignInAsync(key);
+    }
+
     public async Task SaveRegistrationAsync(string key, PendingRegistration registration)
     {
         await latency.BeforeWriteAsync();

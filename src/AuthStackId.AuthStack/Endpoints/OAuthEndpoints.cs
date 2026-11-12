@@ -1,13 +1,9 @@
-using System.Security.Cryptography;
-using System.Text;
 using AuthStackId.AuthStack.Configuration;
 using AuthStackId.AuthStack.Exceptions;
-using AuthStackId.AuthStack.Hooks;
 using AuthStackId.AuthStack.Models;
 using AuthStackId.AuthStack.Providers;
 using AuthStackId.AuthStack.Providers.Oidc;
 using AuthStackId.AuthStack.Services;
-using AuthStackId.AuthStack.Statistics;
 using AuthStackId.AuthStack.Storage;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
@@ -203,7 +199,7 @@ internal static class OAuthEndpoints
                 // this sign-in in someone else's browser holds a verifier, but never sees the nonce.
                 var extNonce = auth.CreateRefreshToken();
                 var exchangeKey = ExtensionExchange.StoreKey(extNonce, extension.Challenge);
-                await authStates.SaveSignInAsync(
+                await authStates.SaveExtensionSignInAsync(
                     exchangeKey, new CompletedSignIn(extSignedIn.User.UserId, extSignedIn.SessionId, extSignedIn.RedirectUrl));
                 // The nonce is a secret, so this redirect is one that logs nothing (SecretRedirect).
                 return new SecretRedirect(QueryHelpers.AddQueryString(extension.RedirectUri, "nonce", extNonce));

@@ -2,14 +2,15 @@ using AuthStackId.AuthStack.Models;
 
 namespace AuthStackId.AuthStack.Storage;
 
-/// <summary>Persistence for the short-lived state of a redirect-based sign-in, in three kinds kept
+/// <summary>Persistence for the short-lived state of a redirect-based sign-in, in four kinds kept
 /// apart: the PKCE verifier of a sign-in sent to a provider, a completed sign-in waiting for
-/// <c>/exchange</c>, and a new person's registration waiting for <c>/register</c>. Also the ids of the
-/// state tokens the callback has spent.</summary>
+/// <c>/exchange</c>, the same for a browser extension, and a new person's registration waiting for
+/// <c>/register</c>. Also the ids of the state tokens the callback has spent.</summary>
 /// <remarks>
 /// <para>
 /// Every key is one the server made. A key saved as one kind is never found as another: a verifier is not
-/// a sign-in, and a registration is not one either, whatever key a caller names.
+/// a sign-in, an extension's sign-in is not the web flow's, and a registration is neither, whatever key a
+/// caller names.
 /// </para>
 /// <para>
 /// Each value lives 10 minutes and is not handed out after that, however late the store deletes it. The
@@ -32,13 +33,22 @@ public interface IAuthStackStateStore
     /// already, which is a replay. Kept for the 5 minutes the state token is valid.</summary>
     Task<bool> TryMarkStateJtiConsumedAsync(string jti);
 
-    /// <summary>Keeps a sign-in the callback completed until its client redeems it at <c>/exchange</c>.</summary>
-    /// <param name="key">The nonce the client holds, or for an extension a key derived from it.</param>
+    /// <summary>Keeps a sign-in the callback completed until the frontend redeems it at <c>/exchange</c>.</summary>
+    /// <param name="key">The nonce the frontend holds.</param>
     Task SaveSignInAsync(string key, CompletedSignIn signIn);
 
     /// <summary>Takes a completed sign-in, atomically: of two requests with the same nonce, only one is
     /// handed tokens. Null when it is unknown, expired or already taken.</summary>
     Task<CompletedSignIn?> TakeSignInAsync(string key);
+
+    /// <summary>Keeps a sign-in the callback completed for a browser extension until the extension redeems
+    /// it at <c>/exchange</c> with its PKCE verifier. A kind of its own, so that the key, which anyone with
+    /// the nonce and the challenge can work out, is never taken for a web sign-in's nonce.</summary>
+    /// <param name="key">Derived from the nonce sent to the extension and its challenge.</param>
+    Task SaveExtensionSignInAsync(string key, CompletedSignIn signIn);
+
+    /// <summary>Takes an extension's completed sign-in, atomically, as <see cref="TakeSignInAsync"/> does.</summary>
+    Task<CompletedSignIn?> TakeExtensionSignInAsync(string key);
 
     /// <summary>Keeps a new person's registration until they confirm it at <c>/register</c>.</summary>
     /// <param name="key">A key derived from the nonce and the secret in the browser's registration

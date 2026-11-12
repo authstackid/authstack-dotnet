@@ -2,7 +2,6 @@ using System.Security.Cryptography;
 using System.Text;
 using AuthStackId.AuthStack.Configuration;
 using AuthStackId.AuthStack.Email;
-using AuthStackId.AuthStack.Hooks;
 using AuthStackId.AuthStack.Models;
 using AuthStackId.AuthStack.Services;
 using AuthStackId.AuthStack.Storage;
