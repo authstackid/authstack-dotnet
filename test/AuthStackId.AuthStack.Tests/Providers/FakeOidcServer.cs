@@ -11,11 +11,14 @@ namespace AuthStackId.AuthStack.Tests.Providers;
 /// <summary>An OpenID Connect provider served from memory: its discovery document, its signing keys
 /// and its token endpoint, so a provider runs its real pipeline, discovery and key fetches included.
 /// </summary>
-/// <remarks>Every fetch of the discovery document gets the same answer, so a background refresh the
-/// configuration manager starts on its own clock changes nothing a test relies on.</remarks>
+/// <remarks>Unless a test sets <see cref="DiscoveryResponse"/> or <see cref="KeysResponse"/>, every
+/// fetch gets the same answer, so a background refresh the configuration manager starts on its own
+/// clock changes nothing a test relies on.</remarks>
 internal sealed class FakeOidcServer : HttpMessageHandler
 {
+    private readonly ConcurrentDictionary<int, TaskCompletionSource> _discoveryRequestArrived = new();
     private readonly ConcurrentDictionary<int, TaskCompletionSource> _keyRequestArrived = new();
+    private int _discoveryRequests;
     private int _keyRequests;
 
     /// <param name="issuer">The provider's issuer; its URLs are built on it.</param>
@@ -23,8 +26,9 @@ internal sealed class FakeOidcServer : HttpMessageHandler
     /// <see cref="KeysResponse"/> is set.</param>
     public FakeOidcServer(string issuer, params RsaSecurityKey[] keys)
     {
-        Issuer       = issuer;
-        KeysResponse = _ => Task.FromResult(Jwks(keys));
+        Issuer            = issuer;
+        DiscoveryResponse = _ => Discovery();
+        KeysResponse      = _ => Task.FromResult(Jwks(keys));
     }
 
     public string Issuer { get; }
@@ -35,6 +39,10 @@ internal sealed class FakeOidcServer : HttpMessageHandler
 
     private string TokenEndpoint => $"{Issuer}/token";
 
+    /// <summary>The answer to a request for the discovery document, by the request's number,
+    /// counted from 1.</summary>
+    public Func<int, HttpResponseMessage> DiscoveryResponse { get; set; }
+
     /// <summary>The answer to a request to the keys URL, by the request's number, counted from 1.</summary>
     public Func<int, Task<HttpResponseMessage>> KeysResponse { get; set; }
 
@@ -43,6 +51,9 @@ internal sealed class FakeOidcServer : HttpMessageHandler
 
     /// <summary>The body of the last request to the token endpoint.</summary>
     public string? LastTokenRequestBody { get; private set; }
+
+    /// <summary>How many requests the discovery document has had.</summary>
+    public int DiscoveryRequests => Volatile.Read(ref _discoveryRequests);
 
     /// <summary>How many requests the keys URL has had.</summary>
     public int KeyRequests => Volatile.Read(ref _keyRequests);
@@ -75,8 +86,24 @@ internal sealed class FakeOidcServer : HttpMessageHandler
             })
         });
 
+    /// <summary>The discovery document, naming this provider's URLs.</summary>
+    public HttpResponseMessage Discovery() =>
+        Json(new
+        {
+            issuer                 = Issuer,
+            authorization_endpoint = $"{Issuer}/authorize",
+            token_endpoint         = TokenEndpoint,
+            jwks_uri               = JwksUri,
+            response_types_supported              = new[] { "code" },
+            subject_types_supported               = new[] { "public" },
+            id_token_signing_alg_values_supported = new[] { "RS256" }
+        });
+
+    /// <summary>Completes once the discovery document has had its <paramref name="number"/>th request.</summary>
+    public Task DiscoveryRequestArrived(int number) => ArrivalOf(_discoveryRequestArrived, number).Task;
+
     /// <summary>Completes once the keys URL has had its <paramref name="number"/>th request.</summary>
-    public Task KeyRequestArrived(int number) => ArrivalOf(number).Task;
+    public Task KeyRequestArrived(int number) => ArrivalOf(_keyRequestArrived, number).Task;
 
     /// <summary>A factory whose every client, named or not, is served by this provider.</summary>
     public IHttpClientFactory ClientFactory()
@@ -92,21 +119,16 @@ internal sealed class FakeOidcServer : HttpMessageHandler
     {
         var url = request.RequestUri!.ToString();
         if (url == MetadataAddress)
-            return Json(new
-            {
-                issuer                 = Issuer,
-                authorization_endpoint = $"{Issuer}/authorize",
-                token_endpoint         = TokenEndpoint,
-                jwks_uri               = JwksUri,
-                response_types_supported              = new[] { "code" },
-                subject_types_supported               = new[] { "public" },
-                id_token_signing_alg_values_supported = new[] { "RS256" }
-            });
+        {
+            var number = Interlocked.Increment(ref _discoveryRequests);
+            ArrivalOf(_discoveryRequestArrived, number).TrySetResult();
+            return DiscoveryResponse(number);
+        }
 
         if (url == JwksUri)
         {
             var number = Interlocked.Increment(ref _keyRequests);
-            ArrivalOf(number).TrySetResult();
+            ArrivalOf(_keyRequestArrived, number).TrySetResult();
             return await KeysResponse(number);
         }
 
@@ -119,8 +141,8 @@ internal sealed class FakeOidcServer : HttpMessageHandler
         return new HttpResponseMessage(HttpStatusCode.NotFound);
     }
 
-    private TaskCompletionSource ArrivalOf(int number) =>
-        _keyRequestArrived.GetOrAdd(number, _ => new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously));
+    private static TaskCompletionSource ArrivalOf(ConcurrentDictionary<int, TaskCompletionSource> arrivals, int number) =>
+        arrivals.GetOrAdd(number, _ => new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously));
 
     private static HttpResponseMessage Json(object body) =>
         new(HttpStatusCode.OK)

@@ -437,6 +437,28 @@ public class OidcProviderTests
         Assert.IsType<SecurityTokenSignatureKeyNotFoundException>(failure.InnerException);
         Assert.Equal(3, server.KeyRequests);
     }
+
+    [Theory]
+    [InlineData("<html><body>Service unavailable</body></html>")]
+    [InlineData("[]")]
+    public async Task A_discovery_document_that_is_not_json_refuses_the_sign_in_and_is_not_fetched_again_within_five_minutes(
+        string body)
+    {
+        var server = RollingServer();
+        server.DiscoveryResponse = number => number == 1
+            ? server.Discovery()
+            : new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body) };
+        var provider = new TestableOidcProvider(server, CreateOptions());
+
+        var failure = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            provider.ExchangeCodeAsync("code", "https://example.com/cb"));
+        await server.DiscoveryRequestArrived(3).WaitAsync(BackgroundFetchWait);
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            provider.ExchangeCodeAsync("code", "https://example.com/cb"));
+
+        Assert.IsType<SecurityTokenSignatureKeyNotFoundException>(failure.InnerException);
+        Assert.Equal(3, server.DiscoveryRequests);
+    }
 }
 
 /// <summary>OidcProvider subclass served by a <see cref="FakeOidcServer"/>, with the clock that

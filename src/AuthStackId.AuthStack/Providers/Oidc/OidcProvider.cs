@@ -21,9 +21,9 @@ public abstract class OidcProvider : IAuthStackOAuthProvider
 {
     /// <summary>The shortest time between two fetches of the keys made because an id_token named a
     /// key the cached ones lack.</summary>
-    /// <remarks>Anyone can send a token that names any key, so without a floor each such token would
-    /// cost a request to the provider. A fetch within this time is shared: its result serves every
-    /// sign-in until the time is up.</remarks>
+    /// <remarks>A provider that signs with a key it doesn't publish would otherwise cost a request to
+    /// it on every sign-in. A fetch within this time is shared: its result serves every sign-in until
+    /// the time is up.</remarks>
     private static readonly TimeSpan KeyFetchInterval = TimeSpan.FromMinutes(5);
 
     private readonly ConfigurationManager<OpenIdConnectConfiguration> _configManager;
@@ -338,7 +338,10 @@ public abstract class OidcProvider : IAuthStackOAuthProvider
                 .GetAsync(_metadataAddress, _metadataRetriever, CancellationToken.None)
                 .ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is IOException or ArgumentException)
+        // IOException: the request failed or the provider answered with an error status.
+        // JsonException: the discovery document isn't JSON.
+        // ArgumentException: the keys aren't a key set, or the keys URL isn't HTTPS.
+        catch (Exception ex) when (ex is IOException or JsonException or ArgumentException)
         {
             _logger?.LogWarning(ex, "Fetching the signing keys again failed for provider {Provider}", Name);
             return null;
