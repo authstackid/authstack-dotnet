@@ -130,9 +130,7 @@ internal static class OAuthEndpoints
 
             // Retrieve the PKCE verifier that /login or /ext-connect stored under the state JWT
             // nonce. Single-use, like the nonce itself.
-            var loginEntry = await authStates.GetAsync(payload.Nonce);
-            var codeVerifier = loginEntry?.CodeVerifier;
-            await authStates.DeleteAsync(payload.Nonce);
+            var codeVerifier = await authStates.TakeCodeVerifierAsync(payload.Nonce);
 
             // The provider sends error in place of code when the sign-in didn't happen there
             // (RFC 6749 §4.1.2.1). access_denied is the person cancelling, or the provider refusing;
@@ -205,8 +203,8 @@ internal static class OAuthEndpoints
                 // this sign-in in someone else's browser holds a verifier, but never sees the nonce.
                 var extNonce = auth.CreateRefreshToken();
                 var exchangeKey = ExtensionExchange.StoreKey(extNonce, extension.Challenge);
-                await authStates.CreateAsync(exchangeKey);
-                await authStates.CompleteAsync(exchangeKey, extSignedIn.User.UserId, extSignedIn.SessionId, extSignedIn.RedirectUrl);
+                await authStates.SaveSignInAsync(
+                    exchangeKey, new CompletedSignIn(extSignedIn.User.UserId, extSignedIn.SessionId, extSignedIn.RedirectUrl));
                 // The nonce is a secret, so this redirect is one that logs nothing (SecretRedirect).
                 return new SecretRedirect(QueryHelpers.AddQueryString(extension.RedirectUri, "nonce", extNonce));
             }
@@ -218,11 +216,10 @@ internal static class OAuthEndpoints
 
             if (found.Account is { } account)
             {
-                await authStates.CreateAsync(nonce); // no codeVerifier — PKCE was already used above
-
                 // Returning user — sign in directly.
                 var signedIn = await signIn.SignInAsync(account);
-                await authStates.CompleteAsync(nonce, signedIn.User.UserId, signedIn.SessionId, signedIn.RedirectUrl);
+                await authStates.SaveSignInAsync(
+                    nonce, new CompletedSignIn(signedIn.User.UserId, signedIn.SessionId, signedIn.RedirectUrl));
             }
             else if (found.Refusal == SignInRefusal.UserLocked)
                 return Fail(AuthStackErrorCodes.UserLocked, providerId);
@@ -235,8 +232,7 @@ internal static class OAuthEndpoints
                 // nonce goes to the frontend in a URL, which can leak (RegistrationBinding).
                 var binding = auth.CreateRefreshToken();
                 var key = RegistrationBinding.StoreKey(nonce, binding);
-                await authStates.CreateAsync(key);
-                await authStates.PendAsync(key, providerId, userInfo);
+                await authStates.SaveRegistrationAsync(key, new PendingRegistration(providerId, userInfo));
                 AppendRegistrationCookie(context, options.Value, binding, prefix);
             }
 
@@ -335,7 +331,7 @@ internal static class OAuthEndpoints
         AppendCsrfCookie(context, options, csrfToken, stateNonce, prefix);
 
         var (codeVerifier, codeChallenge) = PkceHelper.Generate();
-        await authStates.CreateAsync(stateNonce, codeVerifier);
+        await authStates.SaveCodeVerifierAsync(stateNonce, codeVerifier);
 
         var callbackUri = BuildCallbackUri(options, prefix);
         string authorizationUrl;

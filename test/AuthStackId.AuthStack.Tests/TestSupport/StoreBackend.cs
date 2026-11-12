@@ -47,8 +47,11 @@ internal sealed class StoreBackend : IAsyncDisposable
 
     public IAuthStackStateStore States { get; }
 
-    /// <summary>Moves the state's expiry into the past, as the passing of its 10 minutes would.</summary>
-    public Task ExpireStateAsync(string stateToken) => _expireState(stateToken);
+    /// <summary>Moves a state's expiry into the past, as the passing of its 10 minutes would.</summary>
+    /// <param name="storedKey">The key as the store keeps it: its kind's prefix (<see cref="StateKeys"/>)
+    /// and the key the caller named. The in-memory store's clock moves on instead, which expires every
+    /// state it holds.</param>
+    public Task ExpireStateAsync(string storedKey) => _expireState(storedKey);
 
     public static Task<StoreBackend> CreateAsync(StoreKind kind) => kind switch
     {
@@ -63,17 +66,16 @@ internal sealed class StoreBackend : IAsyncDisposable
 
     private static StoreBackend CreateInMemory()
     {
-        var states = new InMemoryStateStore();
+        var clock = new TestTimeProvider();
 
-        // The store hands out the state it holds, so changing the copy it returns changes the stored one.
-        async Task ExpireAsync(string stateToken)
+        Task ExpireAsync(string storedKey)
         {
-            var state = await states.GetAsync(stateToken);
-            state!.ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(-1).ToString("O");
+            clock.Advance(TimeSpan.FromMinutes(11));
+            return Task.CompletedTask;
         }
 
         return new StoreBackend(
-            new InMemorySessionStore(AuthOptions), states, ExpireAsync, () => ValueTask.CompletedTask);
+            new InMemorySessionStore(AuthOptions), new InMemoryStateStore(clock), ExpireAsync, () => ValueTask.CompletedTask);
     }
 
     private static StoreBackend CreateEfCore()
@@ -82,12 +84,12 @@ internal sealed class StoreBackend : IAsyncDisposable
         // at the same moment, which one shared connection cannot take.
         var (factory, cleanup) = EfCoreTestDb.CreateFileBackedFactory();
 
-        async Task ExpireAsync(string stateToken)
+        async Task ExpireAsync(string storedKey)
         {
             var past = DateTimeOffset.UtcNow.AddMinutes(-1).ToUnixTimeSeconds();
             await using var context = factory.CreateDbContext();
             await context.States
-                .Where(s => s.StateToken == stateToken)
+                .Where(s => s.StateToken == storedKey)
                 .ExecuteUpdateAsync(s => s.SetProperty(e => e.ExpiresAt, past));
         }
 
@@ -106,9 +108,9 @@ internal sealed class StoreBackend : IAsyncDisposable
     {
         var server = await RedisTestServer.ConnectAsync();
 
-        async Task ExpireAsync(string stateToken)
+        async Task ExpireAsync(string storedKey)
         {
-            var key = $"{server.KeyPrefix}state:{SecretKey.Of(stateToken)}";
+            var key = $"{server.KeyPrefix}state:{SecretKey.Of(storedKey)}";
             var state = JsonNode.Parse((await server.Database.StringGetAsync(key)).ToString())!;
             state["expiresAt"] = DateTimeOffset.UtcNow.AddMinutes(-1).ToString("O");
             // Kept for a while longer than the state itself, so it is the store's own expiry check that refuses it.
@@ -126,13 +128,13 @@ internal sealed class StoreBackend : IAsyncDisposable
     {
         var server = await DynamoTestServer.CreateAsync(DynamoTestTable.States, DynamoTestTable.Sessions);
 
-        async Task ExpireAsync(string stateToken)
+        async Task ExpireAsync(string storedKey)
         {
             var past = DateTimeOffset.UtcNow.AddMinutes(-1);
             await server.Client.UpdateItemAsync(new UpdateItemRequest
             {
                 TableName = server.TableName(DynamoTestTable.States),
-                Key = new Dictionary<string, AttributeValue> { ["stateToken"] = new() { S = stateToken } },
+                Key = new Dictionary<string, AttributeValue> { ["stateToken"] = new() { S = storedKey } },
                 UpdateExpression = "SET expiresAt = :past, #ttl = :ttl",
                 ExpressionAttributeNames = new Dictionary<string, string> { ["#ttl"] = "ttl" },
                 ExpressionAttributeValues = new Dictionary<string, AttributeValue>

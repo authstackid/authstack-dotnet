@@ -187,9 +187,9 @@ public class CallbackEndpointTests
         using (var scope = web.GetServiceScope())
         {
             var states = scope.ServiceProvider.GetRequiredService<IAuthStackStateStore>();
-            await states.CreateAsync("bare-state");
-            await states.PendAsync(
-                "bare-state", "test", new AuthStackUserInfo("seeded@example.com", "Seeded", EmailVerification.VerifiedClaim, "subject-seeded"));
+            await states.SaveRegistrationAsync(
+                "bare-state",
+                new PendingRegistration("test", new AuthStackUserInfo("seeded@example.com", "Seeded", EmailVerification.VerifiedClaim, "subject-seeded")));
         }
 
         var response = await web.ExchangeAsync("bare-state");

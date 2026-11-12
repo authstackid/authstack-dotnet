@@ -55,31 +55,21 @@ public class InMemoryConcurrencyTests
     }
 
     [Fact]
-    public async Task InMemoryStateStore_ConcurrentCreateComplete_NoExceptions()
+    public async Task InMemoryStateStore_ConcurrentSaves_KeepEverySignIn()
     {
         var store = new InMemoryStateStore();
 
-        var states = Enumerable.Range(0, 50)
-            .Select(i => $"state-{i}")
+        var nonces = Enumerable.Range(0, 50)
+            .Select(i => $"nonce-{i}")
             .ToList();
 
-        // Concurrent creates
-        var createTasks = states.Select(s => store.CreateAsync(s));
-        await Task.WhenAll(createTasks);
+        // Concurrent saves
+        await Task.WhenAll(nonces.Select((nonce, i) =>
+            store.SaveSignInAsync(nonce, new CompletedSignIn($"user-{i}", $"session-{i}", null))));
 
-        // Concurrent completes
-        var completeTasks = states.Select((s, i) =>
-            store.CompleteAsync(s, $"user-{i}", $"session-{i}"));
-        await Task.WhenAll(completeTasks);
-
-        // Verify all completed
-        foreach (var state in states)
-        {
-            var retrieved = await store.GetAsync(state);
-            Assert.NotNull(retrieved);
-            Assert.NotNull(retrieved.UserId);
-            Assert.NotNull(retrieved.SessionId);
-        }
+        // Every one is there, whole
+        for (var i = 0; i < nonces.Count; i++)
+            Assert.Equal(new CompletedSignIn($"user-{i}", $"session-{i}", null), await store.TakeSignInAsync(nonces[i]));
     }
 
     [Fact]

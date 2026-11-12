@@ -1,4 +1,6 @@
 using AuthStackId.AuthStack.Configuration;
+using AuthStackId.AuthStack.Models;
+using AuthStackId.AuthStack.Storage;
 using AuthStackId.AuthStack.Storage.Redis;
 using AuthStackId.AuthStack.Storage.Redis.Stores;
 using AuthStackId.AuthStack.Tests.TestSupport;
@@ -72,16 +74,14 @@ public class RedisSecretKeyTests : IAsyncLifetime
     public async Task State_keys_hold_the_hash_of_the_nonce_not_the_nonce()
     {
         var sut = new RedisStateStore(_server!.Mux, _server.Options());
-        await sut.CreateAsync(Nonce);
-        await sut.CompleteAsync(Nonce, UserId, SessionId);
+        await sut.SaveSignInAsync(Nonce, new CompletedSignIn(UserId, SessionId, null));
         await sut.TryMarkStateJtiConsumedAsync("jti-1");
 
         var names = (await _server.KeysAsync()).Select(key => key.ToString()).ToList();
 
         Assert.DoesNotContain(names, name => name.Contains(Nonce) || name.Contains(SessionId));
-        Assert.Contains($"{_server.KeyPrefix}state:{SecretKey.Of(Nonce)}", names);
-        Assert.NotNull(await sut.GetAsync(Nonce));
-        Assert.NotNull(await sut.ConsumeAsync(Nonce));
-        Assert.Null(await sut.GetAsync(Nonce));
+        Assert.Contains($"{_server.KeyPrefix}state:{SecretKey.Of(StateKeys.SignIn + Nonce)}", names);
+        Assert.NotNull(await sut.TakeSignInAsync(Nonce));
+        Assert.Null(await sut.TakeSignInAsync(Nonce));
     }
 }

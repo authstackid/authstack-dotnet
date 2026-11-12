@@ -210,7 +210,7 @@ public class RefreshExchangeConcurrencyTests
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.NotNull(RefreshCookieOf(response));
-        Assert.Null(await harness.Backend.States.GetAsync(pended.Key));
+        Assert.Null(await harness.Backend.States.GetRegistrationAsync(pended.Key));
         var created = await harness.Users.GetByEmailAsync(NewcomerEmail);
         Assert.Equal("Grace", created?.Name);
 
@@ -242,7 +242,7 @@ public class RefreshExchangeConcurrencyTests
 
         Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
         Assert.Null(RefreshCookieOf(response));
-        Assert.Null(await harness.Backend.States.GetAsync(pended.Key));
+        Assert.Null(await harness.Backend.States.GetRegistrationAsync(pended.Key));
         Assert.Empty(harness.SessionsMadeByTheApp);
     }
 
@@ -439,8 +439,7 @@ public class RefreshExchangeConcurrencyTests
         public async Task<string> CompletedNonceAsync(string sessionId)
         {
             var nonce = RandomId();
-            await Backend.States.CreateAsync(nonce);
-            await Backend.States.CompleteAsync(nonce, User.UserId, sessionId);
+            await Backend.States.SaveSignInAsync(nonce, new CompletedSignIn(User.UserId, sessionId, null));
             return nonce;
         }
 
@@ -450,9 +449,9 @@ public class RefreshExchangeConcurrencyTests
         public async Task<PendedRegistration> PendedRegistrationAsync()
         {
             var pended = new PendedRegistration(RandomId(), RandomId());
-            await Backend.States.CreateAsync(pended.Key);
-            await Backend.States.PendAsync(
-                pended.Key, "test", new AuthStackUserInfo(NewcomerEmail, "Grace H", EmailVerification.VerifiedClaim, "subject-grace"));
+            await Backend.States.SaveRegistrationAsync(
+                pended.Key,
+                new PendingRegistration("test", new AuthStackUserInfo(NewcomerEmail, "Grace H", EmailVerification.VerifiedClaim, "subject-grace")));
             return pended;
         }
 

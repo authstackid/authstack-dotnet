@@ -43,66 +43,55 @@ internal static class ExchangeEndpoints
                 return ContractResults.Error(
                     StatusCodes.Status400BadRequest, AuthStackErrorCodes.ValidationError, "state is required.");
 
-            // An extension's sign-in is stored under a key derived from its nonce and its challenge
-            // (ExtensionExchange). Without the verifier, or with a wrong one, the key doesn't exist:
-            // the caller gets what an unknown state gets, and the sign-in stays for the extension.
-            var key = string.IsNullOrEmpty(verifier)
-                ? state
-                : ExtensionExchange.StoreKey(state, PkceHelper.ChallengeOf(verifier));
-            var authState = await authStates.GetAsync(key);
+            // A completed sign-in hands over tokens once, so it is taken before anything is issued, in
+            // one atomic step: of two requests with the same nonce, only the one that removes it gets
+            // the sign-in, and the other is answered as for a nonce already redeemed. An extension's
+            // sign-in is stored under a key derived from its nonce and its challenge (ExtensionExchange).
+            // Without the verifier, or with a wrong one, the key doesn't exist: the caller gets what an
+            // unknown state gets, and the sign-in stays for the extension.
+            var completed = string.IsNullOrEmpty(verifier)
+                ? await authStates.TakeSignInAsync(state)
+                : await authStates.TakeSignInAsync(ExtensionExchange.StoreKey(state, PkceHelper.ChallengeOf(verifier)));
 
-            // A pending registration is kept under a key derived from the state and the secret in the
-            // browser's registration cookie (RegistrationBinding). Another browser has no such cookie,
-            // so for it the registration isn't there, and the state it holds is no use.
-            var isRegistration = false;
-            if (authState is null && string.IsNullOrEmpty(verifier)
-                && context.Request.Cookies[options.Value.RegistrationCookieName] is { Length: > 0 } binding)
+            if (completed is null)
             {
-                key = RegistrationBinding.StoreKey(state, binding);
-                authState = await authStates.GetAsync(key);
-                isRegistration = authState is not null;
-            }
-            if (authState is null)
-                return StateNotFound();
-
-            // Pending registration — new user has authenticated but not yet confirmed their account.
-            // Email+displayName are only returned once (first call) to limit the exposure window;
-            // subsequent calls return the status flag only — the client already has the PII.
-            if (authState.Email is not null && authState.UserId is null)
-            {
-                // The callback keeps a pending registration under the derived key only. One found
-                // under the bare state didn't come from the callback, so it isn't handed over.
-                if (!isRegistration)
+                // A pending registration is kept under a key derived from the state and the secret in
+                // the browser's registration cookie (RegistrationBinding). Another browser has no such
+                // cookie, so for it the registration isn't there, and the state it holds is no use. An
+                // extension never registers: the callback signs it up.
+                if (!string.IsNullOrEmpty(verifier)
+                    || context.Request.Cookies[options.Value.RegistrationCookieName] is not { Length: > 0 } binding)
                     return StateNotFound();
 
-                // The first answer carries the person's email and name, as the completed sign-in's
-                // carries a token: neither belongs in a browser or proxy cache.
+                var registrationKey = RegistrationBinding.StoreKey(state, binding);
+                if (await authStates.GetRegistrationAsync(registrationKey) is not { } registration)
+                    return StateNotFound();
+
+                // A new user has authenticated but not yet confirmed their account. Email+displayName
+                // are only returned once (first call) to limit the exposure window; subsequent calls
+                // return the status flag only — the client already has the PII. The first answer
+                // carries the person's email and name, as the completed sign-in's carries a token:
+                // neither belongs in a browser or proxy cache.
                 context.Response.Headers.CacheControl = "no-store";
-                if (authState.IsEmailRevealed)
+                if (registration.IsEmailRevealed)
                     return ContractResults.Ok(new { status = "registration_required" });
-                await authStates.MarkEmailRevealedAsync(key);
-                return ContractResults.Ok(new { status = "registration_required", email = authState.Email, name = authState.Name });
+                await authStates.MarkEmailRevealedAsync(registrationKey);
+                return ContractResults.Ok(new
+                {
+                    status = "registration_required",
+                    email = registration.Identity.Email,
+                    name = registration.Identity.Name,
+                });
             }
-
-            // Not a completed sign-in: a provider redirect still in flight, whose entry holds only
-            // the PKCE verifier, or a nonce whose sign-in was refused. Nothing to hand over.
-            if (authState.UserId is null || authState.SessionId is null)
-                return StateNotFound();
-
-            // Completed. A nonce hands over tokens once, so it is taken before anything is issued, in
-            // one atomic step: of two requests that both read it above, only the one that removes
-            // it gets the sign-in, and the other is answered as for a nonce already redeemed.
-            if (await authStates.ConsumeAsync(key) is not { UserId: { } userId, SessionId: { } sessionId } redeemed)
-                return StateNotFound();
 
             // The sign-in was made some time ago, between the callback and now. The user may have
             // been locked since, or the session ended (a lock does that, as does signing out
             // everywhere), and then it gets no token. The answer is the one for a nonce that is no
             // use: there is nothing here to tell a caller which, and the nonce is spent either way.
-            var session = await sessions.GetAsync(sessionId);
+            var session = await sessions.GetAsync(completed.SessionId);
             if (session is null)
             {
-                logger.LogInformation("[exchange] refused reason=session_gone UserId={UserId}", userId);
+                logger.LogInformation("[exchange] refused reason=session_gone UserId={UserId}", completed.UserId);
                 return StateNotFound();
             }
 
@@ -112,7 +101,7 @@ internal static class ExchangeEndpoints
                 return StateNotFound();
 
             return TokenResponse.For(
-                context, options.Value, auth, user, sessionId, prefix, status: "ok", redirectUrl: redeemed.RedirectUrl);
+                context, options.Value, auth, user, completed.SessionId, prefix, status: "ok", redirectUrl: completed.RedirectUrl);
         });
 
         // POST /register — confirm opt-in registration after a new user verifies via OAuth
@@ -144,10 +133,10 @@ internal static class ExchangeEndpoints
             // state and the secret in its registration cookie (RegistrationBinding). The cookie goes
             // with the state, spent or refused.
             var binding = context.Request.Cookies[options.Value.RegistrationCookieName];
-            var authState = string.IsNullOrEmpty(binding)
+            var registration = string.IsNullOrEmpty(binding)
                 ? null
-                : await authStates.ConsumeAsync(RegistrationBinding.StoreKey(body.State, binding));
-            if (authState is null || authState.Email is null || authState.Provider is null)
+                : await authStates.TakeRegistrationAsync(RegistrationBinding.StoreKey(body.State, binding));
+            if (registration is null)
                 return ContractResults.Error(
                     StatusCodes.Status400BadRequest, AuthStackErrorCodes.TokenInvalid,
                     "Registration state not found or expired.");
@@ -157,7 +146,7 @@ internal static class ExchangeEndpoints
             // in to it, unless it is locked. One made between that lookup and the create is a conflict,
             // and the person starts again.
             var lookup = await signIn.FindOrCreateAsync(
-                authState.Email, authState.Provider, authState.Subject,
+                registration.Identity.Email, registration.Provider, registration.Identity.Subject,
                 new NewAccount(body.Name.Trim(), JoinIfMadeMeanwhile: false));
             if (lookup.Account is not { } account)
                 return lookup.Refusal == SignInRefusal.UserLocked
