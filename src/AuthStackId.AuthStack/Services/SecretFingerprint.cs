@@ -1,6 +1,3 @@
-using System.Security.Cryptography;
-using System.Text;
-
 namespace AuthStackId.AuthStack.Services;
 
 /// <summary>
@@ -16,5 +13,5 @@ internal static class SecretFingerprint
 {
     /// <summary>First 8 hex characters of the value's SHA-256, lower case.</summary>
     internal static string Of(string value) =>
-        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)))[..8].ToLowerInvariant();
+        SecretTokens.Sha256Hex(value)[..8];
 }

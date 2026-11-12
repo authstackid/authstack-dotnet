@@ -24,7 +24,7 @@ internal class EfCoreCredentialStore(IDbContextFactory<AuthStackDbContext> facto
         {
             await ctx.SaveChangesAsync();
         }
-        catch (DbUpdateException ex) when (EfCoreUserStore.IsUniqueConstraintViolation(ex))
+        catch (DbUpdateException ex) when (UniqueConstraint.IsViolation(ex))
         {
             throw new InvalidOperationException($"Passkey credential '{credential.CredentialId}' already exists.", ex);
         }

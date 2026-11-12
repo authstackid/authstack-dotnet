@@ -94,7 +94,7 @@ internal class EfCoreMagicLinkStore(IDbContextFactory<AuthStackDbContext> factor
                 await ctx.SaveChangesAsync();
                 return true;
             }
-            catch (DbUpdateException ex) when (EfCoreUserStore.IsUniqueConstraintViolation(ex))
+            catch (DbUpdateException ex) when (UniqueConstraint.IsViolation(ex))
             {
                 // Another send created the row first: count against it.
                 ctx.ChangeTracker.Clear();

@@ -47,6 +47,7 @@ public static class ServiceCollectionExtensions
 
         services.AddScoped<IAuthService, AuthService>();
         services.AddScoped<IAuthStackUserAdmin, AuthStackUserAdmin>();
+        services.AddScoped<SignInService>();
         services.AddHttpClient();
 
         // Backs UseAuthStackLockGate()'s per-request cache — registered unconditionally since it's

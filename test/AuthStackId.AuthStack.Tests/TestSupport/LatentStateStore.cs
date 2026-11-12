@@ -1,5 +1,4 @@
 using AuthStackId.AuthStack.Models;
-using AuthStackId.AuthStack.Providers;
 using AuthStackId.AuthStack.Storage;
 
 namespace AuthStackId.AuthStack.Tests.TestSupport;
@@ -8,51 +7,69 @@ namespace AuthStackId.AuthStack.Tests.TestSupport;
 /// store it wraps does. See <see cref="LatentSessionStore"/>.</summary>
 internal sealed class LatentStateStore(IAuthStackStateStore inner, StoreLatency latency) : IAuthStackStateStore
 {
-    public async Task CreateAsync(string stateToken, string? codeVerifier = null)
+    public async Task SaveCodeVerifierAsync(string stateId, string codeVerifier)
     {
         await latency.BeforeWriteAsync();
-        await inner.CreateAsync(stateToken, codeVerifier);
+        await inner.SaveCodeVerifierAsync(stateId, codeVerifier);
     }
 
-    public async Task<AuthStackState?> GetAsync(string stateToken)
-    {
-        await latency.BeforeReadAsync();
-        return await inner.GetAsync(stateToken);
-    }
-
-    public async Task<AuthStackState?> ConsumeAsync(string stateToken)
+    public async Task<string?> TakeCodeVerifierAsync(string stateId)
     {
         await latency.BeforeWriteAsync();
-        return await inner.ConsumeAsync(stateToken);
-    }
-
-    public async Task PendAsync(string stateToken, string provider, AuthStackUserInfo info)
-    {
-        await latency.BeforeWriteAsync();
-        await inner.PendAsync(stateToken, provider, info);
-    }
-
-    public async Task CompleteAsync(string stateToken, string userId, string sessionId, string? redirectUrl = null)
-    {
-        await latency.BeforeWriteAsync();
-        await inner.CompleteAsync(stateToken, userId, sessionId, redirectUrl);
-    }
-
-    public async Task DeleteAsync(string stateToken)
-    {
-        await latency.BeforeWriteAsync();
-        await inner.DeleteAsync(stateToken);
-    }
-
-    public async Task MarkEmailRevealedAsync(string stateToken)
-    {
-        await latency.BeforeWriteAsync();
-        await inner.MarkEmailRevealedAsync(stateToken);
+        return await inner.TakeCodeVerifierAsync(stateId);
     }
 
     public async Task<bool> TryMarkStateJtiConsumedAsync(string jti)
     {
         await latency.BeforeWriteAsync();
         return await inner.TryMarkStateJtiConsumedAsync(jti);
+    }
+
+    public async Task SaveSignInAsync(string key, CompletedSignIn signIn)
+    {
+        await latency.BeforeWriteAsync();
+        await inner.SaveSignInAsync(key, signIn);
+    }
+
+    public async Task<CompletedSignIn?> TakeSignInAsync(string key)
+    {
+        await latency.BeforeWriteAsync();
+        return await inner.TakeSignInAsync(key);
+    }
+
+    public async Task SaveExtensionSignInAsync(string key, CompletedSignIn signIn)
+    {
+        await latency.BeforeWriteAsync();
+        await inner.SaveExtensionSignInAsync(key, signIn);
+    }
+
+    public async Task<CompletedSignIn?> TakeExtensionSignInAsync(string key)
+    {
+        await latency.BeforeWriteAsync();
+        return await inner.TakeExtensionSignInAsync(key);
+    }
+
+    public async Task SaveRegistrationAsync(string key, PendingRegistration registration)
+    {
+        await latency.BeforeWriteAsync();
+        await inner.SaveRegistrationAsync(key, registration);
+    }
+
+    public async Task<PendingRegistration?> GetRegistrationAsync(string key)
+    {
+        await latency.BeforeReadAsync();
+        return await inner.GetRegistrationAsync(key);
+    }
+
+    public async Task MarkEmailRevealedAsync(string key)
+    {
+        await latency.BeforeWriteAsync();
+        await inner.MarkEmailRevealedAsync(key);
+    }
+
+    public async Task<PendingRegistration?> TakeRegistrationAsync(string key)
+    {
+        await latency.BeforeWriteAsync();
+        return await inner.TakeRegistrationAsync(key);
     }
 }

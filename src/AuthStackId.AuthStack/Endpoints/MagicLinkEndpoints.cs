@@ -1,11 +1,7 @@
-using System.Security.Cryptography;
-using System.Text;
 using AuthStackId.AuthStack.Configuration;
 using AuthStackId.AuthStack.Email;
-using AuthStackId.AuthStack.Hooks;
 using AuthStackId.AuthStack.Models;
 using AuthStackId.AuthStack.Services;
-using AuthStackId.AuthStack.Statistics;
 using AuthStackId.AuthStack.Storage;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
@@ -17,6 +13,9 @@ namespace AuthStackId.AuthStack.Endpoints;
 
 internal static class MagicLinkEndpoints
 {
+    /// <summary>The provider name magic-link sessions and sign-in hooks carry.</summary>
+    internal const string ProviderName = "magic-link";
+
     // group is the RouteGroupBuilder already scoped to the authstack prefix.
     internal static void MapMagicLinkRoutes(RouteGroupBuilder group, string prefix)
     {
@@ -54,8 +53,10 @@ internal static class MagicLinkEndpoints
             if (existingUser?.LockedAt is not null)
                 return LinkSent();
 
-            var rawToken  = GenerateToken();
-            var tokenHash = HashToken(rawToken);
+            // Only the hash is stored: the raw token is only in the email link, and in the request
+            // that posts it, so a leaked token table holds no link that works.
+            var rawToken  = SecretTokens.New();
+            var tokenHash = SecretTokens.Sha256Hex(rawToken);
             var expiresAt = DateTimeOffset.UtcNow.AddMinutes(opts.TokenTtlMinutes);
 
             await tokenStore.StoreAsync(new MagicLinkToken
@@ -115,25 +116,17 @@ internal static class MagicLinkEndpoints
         ml.MapPost("verify", async (
             MagicLinkVerifyRequest? body,
             IAuthStackMagicLinkStore tokenStore,
-            IAuthStackUserStore users,
-            IAuthStackSessionStore sessions,
-            IAuthStackHooks hooks,
-            IAuthStackStatsStore stats,
+            SignInService signIn,
             IAuthService auth,
             IOptions<AuthStackOptions> options,
-            HttpContext context,
-            ILogger<AuthService> logger) =>
+            HttpContext context) =>
         {
-            static IResult Locked() =>
-                ContractResults.Error(
-                    StatusCodes.Status403Forbidden, AuthStackErrorCodes.UserLocked, "This account has been locked.");
-
             var token = body?.Token;
             if (string.IsNullOrWhiteSpace(token))
                 return ContractResults.Error(
                     StatusCodes.Status400BadRequest, AuthStackErrorCodes.ValidationError, "token is required.");
 
-            var tokenHash   = HashToken(token);
+            var tokenHash   = SecretTokens.Sha256Hex(token);
             var magicToken  = await tokenStore.ConsumeAsync(tokenHash);
 
             // One answer for a link that is unknown, expired or already used.
@@ -143,74 +136,23 @@ internal static class MagicLinkEndpoints
                     "This sign-in link has expired or was already used.");
 
             // Email verified — find or create the user. Magic-link is a passwordless flow;
-            // the act of clicking the link constitutes both identity verification and consent.
-            AuthStackUser user;
-            bool isNew;
-            var existing = await users.GetByEmailAsync(magicToken.Email);
+            // the act of clicking the link constitutes both identity verification and consent, so a new
+            // address gets an account at once, named after the address until the app's hook renames it.
+            // Two clicks of one link that race to make it sign in to the same one.
+            var lookup = await signIn.FindOrCreateAsync(
+                magicToken.Email, ProviderName, subject: null, new NewAccount(magicToken.Email));
+            if (lookup.Account is not { } account)
+                return ContractResults.Error(
+                    StatusCodes.Status403Forbidden, AuthStackErrorCodes.UserLocked, "This account has been locked.");
 
-            if (existing is not null)
-            {
-                if (existing.LockedAt is not null)
-                    return Locked();
-
-                user  = existing;
-                isNew = false;
-                user.LastLoginAt = DateTimeOffset.UtcNow.ToString("O");
-                await users.RecordSignInAsync(user);
-            }
-            else
-            {
-                user = new AuthStackUser
-                {
-                    UserId      = Guid.NewGuid().ToString("N"),
-                    Email       = magicToken.Email,
-                    Name        = magicToken.Email, // placeholder — app can update via hooks
-                    CreatedAt   = DateTimeOffset.UtcNow.ToString("O"),
-                    LastLoginAt = DateTimeOffset.UtcNow.ToString("O"),
-                };
-                isNew = true;
-                try { await users.CreateAsync(user); }
-                catch (InvalidOperationException)
-                {
-                    // Race: concurrent clicks of the same link; the other request already created the user.
-                    user  = (await users.GetByEmailAsync(magicToken.Email))!;
-                    if (user.LockedAt is not null)
-                        return Locked();
-                    isNew = false;
-                    user.LastLoginAt = DateTimeOffset.UtcNow.ToString("O");
-                    await users.RecordSignInAsync(user);
-                }
-            }
-
-            AuthStackResult hookResult;
-            try { hookResult = await hooks.OnSignedInAsync(user, "magic-link", isNew); }
-            catch (Exception ex)
-            {
-                logger.LogWarning(ex, "OnSignedInAsync hook threw for magic-link user {UserId}", user.UserId);
-                hookResult = new AuthStackResult();
-            }
-            await SignInStatsRecorder.RecordAsync(stats, user.UserId, isNew, logger);
-
-            var sessionId = auth.CreateRefreshToken();
-            await sessions.CreateAsync(user.UserId, sessionId, "magic-link", DateTimeOffset.UtcNow.ToString("O"));
-
-            return AuthEndpoints.SignedIn(
-                context, options.Value, auth, user, sessionId, HookRedirect.Of(hookResult, options.Value, logger), prefix);
+            var signedIn = await signIn.SignInAsync(account);
+            return TokenResponse.For(
+                context, options.Value, auth, signedIn.User, signedIn.SessionId, prefix,
+                status: "ok", redirectUrl: signedIn.RedirectUrl);
         });
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────
-
-    // 32 random bytes → URL-safe base64url (no padding).
-    // Only the hash is stored; the raw token is only in the email link, and in the request that posts it.
-    private static string GenerateToken() =>
-        Convert.ToBase64String(RandomNumberGenerator.GetBytes(32))
-            .Replace("+", "-").Replace("/", "_").TrimEnd('=');
-
-    // SHA-256 hex of the raw token — stored in place of the raw value to limit exposure if the
-    // token table is breached.
-    private static string HashToken(string rawToken) =>
-        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(rawToken))).ToLowerInvariant();
 
     // The link carries a live token, so its base comes from configuration only (FrontendUrl, or
     // BackendUrl when that is empty): taken from the Host header, anyone could have a genuine email

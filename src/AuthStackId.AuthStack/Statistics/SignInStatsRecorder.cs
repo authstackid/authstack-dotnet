@@ -4,8 +4,8 @@ using Microsoft.Extensions.Logging;
 namespace AuthStackId.AuthStack.Statistics;
 
 /// <summary>Turns one sign-in into the counter updates <see cref="IAuthStackStatsStore"/> records —
-/// the only place that logic lives, so every sign-in path (OAuth callback, register, magic-link)
-/// calls this instead of building the bucket list itself.</summary>
+/// the only place that logic lives. <see cref="Services.SignInService"/> calls it for every sign-in
+/// path.</summary>
 internal static class SignInStatsRecorder
 {
     /// <param name="now">The sign-in's moment. Defaults to <see cref="DateTimeOffset.UtcNow"/>;

@@ -87,6 +87,65 @@ public class SignInRecordingTests
         await AssertSignedInAsync(seeded, web);
     }
 
+    // ── A provider identity that changed ─────────────────────────────────────
+
+    private static async Task<(TestWebApp Web, CapturingLoggerProvider Logs)> CreateWithLogsAsync()
+    {
+        var logs = new CapturingLoggerProvider("AuthStackId.AuthStack");
+        return (await TestWebApp.CreateAsync(logs: logs), logs);
+    }
+
+    /// <summary>An account for the test provider's address whose recorded identity there is another
+    /// provider account than the one the next sign-in brings.</summary>
+    private static async Task SeedWithAnotherSubjectAsync(TestWebApp web)
+    {
+        using var scope = web.GetServiceScope();
+        var users = scope.ServiceProvider.GetRequiredService<IAuthStackUserStore>();
+        var now = DateTimeOffset.UtcNow.ToString("O");
+        await users.CreateAsync(new AuthStackUser
+        {
+            UserId = Guid.NewGuid().ToString("N"),
+            Email = "test@example.com",
+            Name = "Seeded",
+            CreatedAt = now,
+            LastLoginAt = now,
+            Identities = { ["test"] = new ProviderIdentity { Subject = "an-earlier-subject", FirstSeenAt = now, LastSeenAt = now } },
+        });
+    }
+
+    private static void AssertIdentityChangeLogged(CapturingLoggerProvider logs) =>
+        Assert.Contains(logs.Entries, e => e.Level == Microsoft.Extensions.Logging.LogLevel.Warning
+                                           && e.Text.Contains("Provider identity changed"));
+
+    [Fact]
+    public async Task An_oauth_sign_in_with_another_provider_account_than_before_is_logged()
+    {
+        var (web, logs) = await CreateWithLogsAsync();
+        await using var _ = web;
+        await SeedWithAnotherSubjectAsync(web);
+
+        var nonce = TestWebApp.NonceFrom(await CallbackAsync(web));
+
+        Assert.Equal(HttpStatusCode.OK, (await web.ExchangeAsync(nonce)).StatusCode);
+        AssertIdentityChangeLogged(logs);
+    }
+
+    [Fact]
+    public async Task A_registration_that_meets_an_account_with_another_provider_account_is_logged()
+    {
+        var (web, logs) = await CreateWithLogsAsync();
+        await using var _ = web;
+        var nonce = TestWebApp.NonceFrom(await CallbackAsync(web));
+        (await web.ExchangeAsync(nonce)).EnsureSuccessStatusCode();
+        // The address gains an account after the callback, proved by another account at the provider.
+        await SeedWithAnotherSubjectAsync(web);
+
+        var register = await web.Client.PostAsJsonAsync("/authstack/register", new { state = nonce, name = "Test User" });
+
+        Assert.Equal(HttpStatusCode.OK, register.StatusCode);
+        AssertIdentityChangeLogged(logs);
+    }
+
     // ── The extension flow ────────────────────────────────────────────────────
 
     private static string ChallengeOf(string verifier) =>

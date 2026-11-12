@@ -130,10 +130,5 @@ public class AuthService(IOptions<AuthStackOptions> options) : IAuthService
         }
     }
 
-    public string CreateRefreshToken()
-    {
-        var bytes = RandomNumberGenerator.GetBytes(32);
-        return Convert.ToBase64String(bytes)
-            .Replace("+", "-").Replace("/", "_").TrimEnd('=');
-    }
+    public string CreateRefreshToken() => SecretTokens.New();
 }

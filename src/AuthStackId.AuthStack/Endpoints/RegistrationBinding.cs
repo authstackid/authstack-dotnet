@@ -1,5 +1,4 @@
-using System.Security.Cryptography;
-using System.Text;
+using AuthStackId.AuthStack.Services;
 
 namespace AuthStackId.AuthStack.Endpoints;
 
@@ -41,6 +40,5 @@ internal static class RegistrationBinding
     public static string StoreKey(string state, string binding) =>
         // The binding is base64url, so it holds no '.', and the joined string is unambiguous
         // whatever the caller's own state holds.
-        KeyPrefix + Convert.ToBase64String(SHA256.HashData(Encoding.UTF8.GetBytes($"{state}.{binding}")))
-            .TrimEnd('=').Replace('+', '-').Replace('/', '_');
+        KeyPrefix + SecretTokens.Sha256Base64Url($"{state}.{binding}");
 }

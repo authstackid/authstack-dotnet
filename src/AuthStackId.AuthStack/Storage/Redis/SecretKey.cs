@@ -1,5 +1,4 @@
-using System.Security.Cryptography;
-using System.Text;
+using AuthStackId.AuthStack.Services;
 
 namespace AuthStackId.AuthStack.Storage.Redis;
 
@@ -15,5 +14,5 @@ internal static class SecretKey
 {
     /// <summary>The SHA-256 of the secret in lower-case hex, 64 characters.</summary>
     internal static string Of(string secret) =>
-        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(secret))).ToLowerInvariant();
+        SecretTokens.Sha256Hex(secret);
 }

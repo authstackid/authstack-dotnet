@@ -82,6 +82,26 @@ public class ExtensionFlowTests
         Assert.Equal(expected, body.TryGetProperty("redirectUrl", out var url) ? url.GetString() : null);
     }
 
+    [Fact]
+    public async Task The_key_an_extension_sign_in_is_kept_under_redeems_nothing_without_the_verifier()
+    {
+        // The challenge is no secret: it is ext-connect's query, and inside the callback's state token,
+        // both in a host's request log. Someone who has the nonce as well can work out the key the
+        // sign-in is kept under. Named as the state, that key is no sign-in: only the verifier redeems it.
+        await using var web = await CreateAppAsync();
+        var verifier = NewVerifier();
+        var challenge = ChallengeOf(verifier);
+        var nonce = Query(await SignInAsync(web, challenge))["nonce"]!;
+        var storeKey = "ext:" + Base64Url(SHA256.HashData(Encoding.UTF8.GetBytes($"{nonce}.{challenge}")));
+
+        var response = await ExchangeAsync(web.CreateBareClient(), storeKey);
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        Assert.Equal("token_invalid", await ErrorCodeAsync(response));
+        // The sign-in is still there for the extension.
+        (await ExchangeAsync(web.CreateBareClient(), nonce, verifier)).EnsureSuccessStatusCode();
+    }
+
     // ── ext-connect ───────────────────────────────────────────────────────────
 
     [Fact]

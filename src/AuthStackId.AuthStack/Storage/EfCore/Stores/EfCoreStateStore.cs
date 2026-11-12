@@ -5,89 +5,65 @@ using Microsoft.EntityFrameworkCore;
 
 namespace AuthStackId.AuthStack.Storage.EfCore.Stores;
 
+/// <summary>The four kinds of state in one table, each under its own key prefix (<see cref="StateKeys"/>),
+/// with the columns its kind uses.</summary>
 internal class EfCoreStateStore(IDbContextFactory<AuthStackDbContext> factory) : IAuthStackStateStore
 {
     private const int StateTtlMinutes = 10;
-    private const int JtiTtlMinutes = 5; // matches the JWT lifetime used in InMemoryStateStore
+    private const int JtiTtlMinutes = 5; // the state token's lifetime
 
-    public async Task CreateAsync(string stateToken, string? codeVerifier = null)
-    {
-        var now = DateTimeOffset.UtcNow;
-        var expiresAt = now.AddMinutes(StateTtlMinutes);
-        await using var ctx = factory.CreateDbContext();
-        ctx.States.Add(new StateRow
+    public Task SaveCodeVerifierAsync(string stateId, string codeVerifier) =>
+        AddAsync(new StateRow { StateToken = StateKeys.CodeVerifier + stateId, CodeVerifier = codeVerifier });
+
+    public async Task<string?> TakeCodeVerifierAsync(string stateId) =>
+        (await TakeAsync(StateKeys.CodeVerifier + stateId))?.CodeVerifier;
+
+    public Task SaveSignInAsync(string key, CompletedSignIn signIn) =>
+        AddAsync(SignInRow(StateKeys.SignIn + key, signIn));
+
+    public async Task<CompletedSignIn?> TakeSignInAsync(string key) =>
+        ToSignIn(await TakeAsync(StateKeys.SignIn + key));
+
+    public Task SaveExtensionSignInAsync(string key, CompletedSignIn signIn) =>
+        AddAsync(SignInRow(StateKeys.ExtensionSignIn + key, signIn));
+
+    public async Task<CompletedSignIn?> TakeExtensionSignInAsync(string key) =>
+        ToSignIn(await TakeAsync(StateKeys.ExtensionSignIn + key));
+
+    public Task SaveRegistrationAsync(string key, PendingRegistration registration) =>
+        AddAsync(new StateRow
         {
-            StateToken = stateToken,
-            CodeVerifier = codeVerifier,
-            ExpiresAt = expiresAt.ToUnixTimeSeconds(),
-            CreatedAt = now.ToString("O")
+            StateToken = StateKeys.Registration + key,
+            Provider = registration.Provider,
+            Email = registration.Identity.Email,
+            Name = registration.Identity.Name,
+            Subject = registration.Identity.Subject,
+            VerifiedBy = EmailVerificationText.ToText(registration.Identity.VerifiedBy),
+            IsEmailRevealed = registration.IsEmailRevealed,
         });
-        await ctx.SaveChangesAsync();
-    }
 
-    public async Task<AuthStackState?> GetAsync(string stateToken)
+    public async Task<PendingRegistration?> GetRegistrationAsync(string key)
     {
-        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-        await using var ctx = factory.CreateDbContext();
-        var row = await ctx.States
-            .FirstOrDefaultAsync(s => s.StateToken == stateToken && s.ExpiresAt > now);
-        return row is null ? null : ToModel(row);
-    }
-
-    public async Task<AuthStackState?> ConsumeAsync(string stateToken)
-    {
+        var storedKey = StateKeys.Registration + key;
         var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         await using var ctx = factory.CreateDbContext();
         var row = await ctx.States
             .AsNoTracking()
-            .FirstOrDefaultAsync(s => s.StateToken == stateToken && s.ExpiresAt > now);
-        if (row is null) return null;
-
-        // Several callers can read the row; the delete decides which of them gets it. The database
-        // serialises the deletes, so exactly one of them removes the row and sees a count of 1.
-        var deleted = await ctx.States.Where(s => s.StateToken == stateToken).ExecuteDeleteAsync();
-        return deleted == 1 ? ToModel(row) : null;
+            .FirstOrDefaultAsync(s => s.StateToken == storedKey && s.ExpiresAt > now);
+        return ToRegistration(row);
     }
 
-    public async Task PendAsync(string stateToken, string provider, AuthStackUserInfo info)
+    public async Task MarkEmailRevealedAsync(string key)
     {
-        var verifiedBy = EmailVerificationText.ToText(info.VerifiedBy);
-
+        var storedKey = StateKeys.Registration + key;
         await using var ctx = factory.CreateDbContext();
         await ctx.States
-            .Where(s => s.StateToken == stateToken)
-            .ExecuteUpdateAsync(s => s
-                .SetProperty(e => e.Email, info.Email)
-                .SetProperty(e => e.Name, info.Name)
-                .SetProperty(e => e.Provider, provider)
-                .SetProperty(e => e.Subject, info.Subject)
-                .SetProperty(e => e.VerifiedBy, verifiedBy));
-    }
-
-    public async Task CompleteAsync(string stateToken, string userId, string sessionId, string? redirectUrl = null)
-    {
-        await using var ctx = factory.CreateDbContext();
-        await ctx.States
-            .Where(s => s.StateToken == stateToken)
-            .ExecuteUpdateAsync(s => s
-                .SetProperty(e => e.UserId, userId)
-                .SetProperty(e => e.SessionId, sessionId)
-                .SetProperty(e => e.RedirectUrl, redirectUrl));
-    }
-
-    public async Task DeleteAsync(string stateToken)
-    {
-        await using var ctx = factory.CreateDbContext();
-        await ctx.States.Where(s => s.StateToken == stateToken).ExecuteDeleteAsync();
-    }
-
-    public async Task MarkEmailRevealedAsync(string stateToken)
-    {
-        await using var ctx = factory.CreateDbContext();
-        await ctx.States
-            .Where(s => s.StateToken == stateToken)
+            .Where(s => s.StateToken == storedKey)
             .ExecuteUpdateAsync(s => s.SetProperty(e => e.IsEmailRevealed, true));
     }
+
+    public async Task<PendingRegistration?> TakeRegistrationAsync(string key) =>
+        ToRegistration(await TakeAsync(StateKeys.Registration + key));
 
     public async Task<bool> TryMarkStateJtiConsumedAsync(string jti)
     {
@@ -102,47 +78,52 @@ internal class EfCoreStateStore(IDbContextFactory<AuthStackDbContext> factory) :
             await ctx.SaveChangesAsync();
             return true;
         }
-        catch (DbUpdateException ex) when (IsUniqueConstraintViolation(ex))
+        catch (DbUpdateException ex) when (UniqueConstraint.IsViolation(ex))
         {
             return false;
         }
     }
 
-    private static bool IsUniqueConstraintViolation(DbUpdateException ex)
+    private async Task AddAsync(StateRow row)
     {
-        var inner = ex.InnerException;
-        if (inner is null) return false;
+        var now = DateTimeOffset.UtcNow;
+        row.ExpiresAt = now.AddMinutes(StateTtlMinutes).ToUnixTimeSeconds();
+        row.CreatedAt = now.ToString("O");
 
-        // SQLite: SQLITE_CONSTRAINT = 19. In concurrent scenarios the message may read
-        // "not an error" rather than "UNIQUE constraint failed: ..." so check the code directly.
-        if (inner.GetType().Name == "SqliteException")
-        {
-            var code = inner.GetType().GetProperty("SqliteErrorCode")?.GetValue(inner);
-            return code is 19;
-        }
-
-        var msg = inner.Message;
-        return msg.Contains("UNIQUE", StringComparison.OrdinalIgnoreCase) ||
-               msg.Contains("duplicate key", StringComparison.OrdinalIgnoreCase) ||
-               msg.Contains("Duplicate entry", StringComparison.OrdinalIgnoreCase) ||
-               msg.Contains("constraint failed", StringComparison.OrdinalIgnoreCase);
+        await using var ctx = factory.CreateDbContext();
+        ctx.States.Add(row);
+        await ctx.SaveChangesAsync();
     }
 
-    private static AuthStackState ToModel(StateRow row) => new()
+    private async Task<StateRow?> TakeAsync(string storedKey)
     {
-        StateToken = row.StateToken,
-        UserId = row.UserId,
-        SessionId = row.SessionId,
-        Email = row.Email,
-        Name = row.Name,
-        Provider = row.Provider,
-        Subject = row.Subject,
-        VerifiedBy = EmailVerificationText.FromText(row.VerifiedBy),
-        RedirectUrl = row.RedirectUrl,
-        CodeVerifier = row.CodeVerifier,
-        IsEmailRevealed = row.IsEmailRevealed,
-        ExpiresAt = DateTimeOffset.FromUnixTimeSeconds(row.ExpiresAt).ToString("O"),
-        Ttl = row.ExpiresAt,
-        CreatedAt = row.CreatedAt
+        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        await using var ctx = factory.CreateDbContext();
+        var row = await ctx.States
+            .AsNoTracking()
+            .FirstOrDefaultAsync(s => s.StateToken == storedKey && s.ExpiresAt > now);
+        if (row is null) return null;
+
+        // Several callers can read the row; the delete decides which of them gets it. The database
+        // serialises the deletes, so exactly one of them removes the row and sees a count of 1.
+        var deleted = await ctx.States.Where(s => s.StateToken == storedKey).ExecuteDeleteAsync();
+        return deleted == 1 ? row : null;
+    }
+
+    private static StateRow SignInRow(string storedKey, CompletedSignIn signIn) => new()
+    {
+        StateToken = storedKey,
+        UserId = signIn.UserId,
+        SessionId = signIn.SessionId,
+        RedirectUrl = signIn.RedirectUrl,
     };
+
+    private static CompletedSignIn? ToSignIn(StateRow? row) =>
+        row is { UserId: { } userId, SessionId: { } sessionId } ? new CompletedSignIn(userId, sessionId, row.RedirectUrl) : null;
+
+    private static PendingRegistration? ToRegistration(StateRow? row) =>
+        row is { Provider: { } provider, Email: { } email, Name: { } name, Subject: { } subject }
+        && EmailVerificationText.FromText(row.VerifiedBy) is { } verifiedBy
+            ? new PendingRegistration(provider, new AuthStackUserInfo(email, name, verifiedBy, subject), row.IsEmailRevealed)
+            : null;
 }

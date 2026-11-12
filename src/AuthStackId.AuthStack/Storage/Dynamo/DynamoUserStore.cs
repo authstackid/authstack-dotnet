@@ -1,7 +1,6 @@
-using System.Security.Cryptography;
-using System.Text;
 using Amazon.DynamoDBv2.Model;
 using AuthStackId.AuthStack.Models;
+using AuthStackId.AuthStack.Services;
 using AuthStackId.AuthStack.Storage.Dynamo.Entities;
 
 namespace AuthStackId.AuthStack.Storage.Dynamo;
@@ -129,7 +128,7 @@ internal class DynamoUserStore(DynamoAuthDb db) : IAuthStackUserStore, IAuthStac
     /// <summary>The key of the item that reserves an email address. The SHA-256 hash of the address
     /// guards the partition key against PII exposure in CloudTrail logs and DynamoDB Streams.</summary>
     private static string SentinelKey(string normalizedEmail) =>
-        "uhash#" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(normalizedEmail))).ToLowerInvariant();
+        "uhash#" + SecretTokens.Sha256Hex(normalizedEmail);
 
     private static Dictionary<string, AttributeValue> UserToAttributeMap(AuthStackUser u)
     {

@@ -98,7 +98,7 @@ internal class EfCoreChallengeStore(IDbContextFactory<AuthStackDbContext> factor
                 await ctx.SaveChangesAsync();
                 return true;
             }
-            catch (DbUpdateException ex) when (EfCoreUserStore.IsUniqueConstraintViolation(ex))
+            catch (DbUpdateException ex) when (UniqueConstraint.IsViolation(ex))
             {
                 ctx.ChangeTracker.Clear();
             }
