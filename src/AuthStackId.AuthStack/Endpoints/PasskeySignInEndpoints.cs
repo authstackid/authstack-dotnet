@@ -49,9 +49,7 @@ internal static class PasskeySignInEndpoints
             IAuthStackChallengeStore challenges,
             IAuthStackCredentialStore credentials,
             IAuthStackUserStore users,
-            IAuthStackSessionStore sessions,
-            IAuthStackHooks hooks,
-            IAuthStackStatsStore stats,
+            SignInService signIn,
             IAuthStackAuditStore audit,
             IAuthService auth,
             IOptions<AuthStackOptions> options,
@@ -71,7 +69,7 @@ internal static class PasskeySignInEndpoints
             if (credential is null || user is null)
                 return Error(StatusCodes.Status401Unauthorized, AuthStackErrorCodes.PasskeyUnknown,
                     "This passkey isn't registered here.");
-            if (user.LockedAt is not null)
+            if (signIn.ForUser(user, ProviderName).Account is not { } account)
                 return Locked();
 
             VerifyAssertionResult result;
@@ -105,13 +103,12 @@ internal static class PasskeySignInEndpoints
             if (credential.SignCount != 0 && result.SignCount <= credential.SignCount)
                 return await RefuseClonedAsync(audit, logger, credential);
 
-            var now = DateTimeOffset.UtcNow.ToString("O");
-            await credentials.UpdateSignCountAsync(credential.CredentialId, result.SignCount, now);
-            user.LastLoginAt = now;
-            await users.RecordSignInAsync(user);
+            await credentials.UpdateSignCountAsync(
+                credential.CredentialId, result.SignCount, DateTimeOffset.UtcNow.ToString("O"));
 
-            return await SignInAsync(
-                user, credential.CredentialId, isNew: false, hooks, stats, sessions, auth, options.Value, context, prefix, logger);
+            var signedIn = await signIn.SignInAsync(account, credential.CredentialId);
+            return TokenResponse.For(
+                context, options.Value, auth, signedIn.User, signedIn.SessionId, prefix, redirectUrl: signedIn.RedirectUrl);
         });
     }
 

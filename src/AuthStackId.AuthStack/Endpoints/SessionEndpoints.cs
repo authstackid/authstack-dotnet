@@ -102,16 +102,7 @@ internal static class SessionEndpoints
                 return RefreshRefused(AuthStackErrorCodes.SignInRequired);
             }
 
-            AppendRefreshCookie(context, opts, newSessionId, prefix);
-            var refreshedAccessToken = auth.IssueAccessToken(user);
-            // Prevent caching of tokens by browsers and intermediary proxies
-            context.Response.Headers.CacheControl = "no-store";
-            if (opts.UseAccessTokenCookie)
-            {
-                AppendAccessTokenCookie(context, opts, refreshedAccessToken);
-                return ContractResults.Ok(new { accessTokenInCookie = true });
-            }
-            return ContractResults.Ok(new { accessToken = refreshedAccessToken });
+            return TokenResponse.For(context, opts, auth, user, newSessionId, prefix);
         });
 
         // POST /logout
@@ -204,16 +195,7 @@ internal static class SessionEndpoints
             return RefreshRefused(admission.RefusalCode!);
         }
 
-        AppendRefreshCookie(context, opts, successor.SessionId, prefix);
-        var accessToken = auth.IssueAccessToken(user);
-        // Prevent caching of tokens by browsers and intermediary proxies
-        context.Response.Headers.CacheControl = "no-store";
-        if (opts.UseAccessTokenCookie)
-        {
-            AppendAccessTokenCookie(context, opts, accessToken);
-            return ContractResults.Ok(new { accessTokenInCookie = true });
-        }
-        return ContractResults.Ok(new { accessToken });
+        return TokenResponse.For(context, opts, auth, user, successor.SessionId, prefix);
     }
 
     /// <summary>The session in a cookie and every session that replaced it, down to the live one: the

@@ -111,21 +111,18 @@ internal static class ExchangeEndpoints
             if (admission.User is not { } user)
                 return StateNotFound();
 
-            return SignedIn(context, options.Value, auth, user, sessionId, redeemed.RedirectUrl, prefix);
+            return TokenResponse.For(
+                context, options.Value, auth, user, sessionId, prefix, status: "ok", redirectUrl: redeemed.RedirectUrl);
         });
 
         // POST /register — confirm opt-in registration after a new user verifies via OAuth
         group.MapPost("register", async (
             RegisterRequest body,
-            IAuthStackUserStore users,
-            IAuthStackSessionStore sessions,
             IAuthStackStateStore authStates,
-            IAuthStackHooks hooks,
-            IAuthStackStatsStore stats,
+            SignInService signIn,
             IAuthService auth,
             IOptions<AuthStackOptions> options,
-            HttpContext context,
-            ILogger<AuthService> logger) =>
+            HttpContext context) =>
         {
             if (string.IsNullOrWhiteSpace(body.State))
                 return ContractResults.Error(
@@ -156,95 +153,24 @@ internal static class ExchangeEndpoints
                     "Registration state not found or expired.");
             DeleteRegistrationCookie(context, options.Value, prefix);
 
-            // The address gained an account since the callback, made elsewhere: sign the person in to it.
-            var existing = await users.GetByEmailAsync(authState.Email);
-            if (existing is not null)
-            {
-                if (existing.LockedAt is not null)
-                    return ContractResults.Error(
-                        StatusCodes.Status403Forbidden, AuthStackErrorCodes.UserLocked, "This account has been locked.");
+            // The address may have gained an account since the callback, made elsewhere: the person signs
+            // in to it, unless it is locked. One made between that lookup and the create is a conflict,
+            // and the person starts again.
+            var lookup = await signIn.FindOrCreateAsync(
+                authState.Email, authState.Provider, authState.Subject,
+                new NewAccount(body.Name.Trim(), JoinIfMadeMeanwhile: false));
+            if (lookup.Account is not { } account)
+                return lookup.Refusal == SignInRefusal.UserLocked
+                    ? ContractResults.Error(
+                        StatusCodes.Status403Forbidden, AuthStackErrorCodes.UserLocked, "This account has been locked.")
+                    : ContractResults.Error(
+                        StatusCodes.Status409Conflict, AuthStackErrorCodes.RegistrationConflict,
+                        "An account with this email already exists.");
 
-                existing.LastLoginAt = DateTimeOffset.UtcNow.ToString("O");
-                if (authState.Subject is not null)
-                    ProviderIdentityRecorder.Record(existing, authState.Provider!, authState.Subject);
-                await users.RecordSignInAsync(existing);
-
-                var existingHookResult = await hooks.OnSignedInAsync(existing, authState.Provider!, isNew: false);
-                await SignInStatsRecorder.RecordAsync(stats, existing.UserId, isNew: false, logger);
-                var existingSessionId = auth.CreateRefreshToken();
-                await sessions.CreateAsync(existing.UserId, existingSessionId, authState.Provider, DateTimeOffset.UtcNow.ToString("O"));
-
-                context.Response.Headers.CacheControl = "no-store";
-                AppendRefreshCookie(context, options.Value, existingSessionId, prefix);
-                var existingAt = auth.IssueAccessToken(existing);
-                var existingRedirect = HookRedirect.Of(existingHookResult, options.Value, logger);
-                if (options.Value.UseAccessTokenCookie)
-                {
-                    AppendAccessTokenCookie(context, options.Value, existingAt);
-                    return ContractResults.Ok(new { accessTokenInCookie = true, redirectUrl = existingRedirect });
-                }
-                return ContractResults.Ok(new { accessToken = existingAt, redirectUrl = existingRedirect });
-            }
-
-            var newUser = new AuthStackUser
-            {
-                UserId = Guid.NewGuid().ToString("N"),
-                Email = authState.Email,
-                Name = body.Name.Trim(),
-                CreatedAt = DateTimeOffset.UtcNow.ToString("O"),
-                LastLoginAt = DateTimeOffset.UtcNow.ToString("O")
-            };
-
-            // The identity proved back at the callback, carried here on the state. Null only for a
-            // state written before this field existed, when there is nothing to record.
-            if (authState.Subject is not null)
-                ProviderIdentityRecorder.Record(newUser, authState.Provider!, authState.Subject);
-
-            try { await users.CreateAsync(newUser); }
-            catch (InvalidOperationException)
-            {
-                return ContractResults.Error(
-                    StatusCodes.Status409Conflict, AuthStackErrorCodes.RegistrationConflict,
-                    "An account with this email already exists.");
-            }
-
-            var newHookResult = await hooks.OnSignedInAsync(newUser, authState.Provider!, isNew: true);
-            await SignInStatsRecorder.RecordAsync(stats, newUser.UserId, isNew: true, logger);
-            var newSessionId = auth.CreateRefreshToken();
-            await sessions.CreateAsync(newUser.UserId, newSessionId, authState.Provider, DateTimeOffset.UtcNow.ToString("O"));
-
-            context.Response.Headers.CacheControl = "no-store";
-            AppendRefreshCookie(context, options.Value, newSessionId, prefix);
-            var newAt = auth.IssueAccessToken(newUser);
-            var newRedirect = HookRedirect.Of(newHookResult, options.Value, logger);
-            if (options.Value.UseAccessTokenCookie)
-            {
-                AppendAccessTokenCookie(context, options.Value, newAt);
-                return ContractResults.Ok(new { accessTokenInCookie = true, redirectUrl = newRedirect });
-            }
-            return ContractResults.Ok(new { accessToken = newAt, redirectUrl = newRedirect });
+            var signedIn = await signIn.SignInAsync(account);
+            return TokenResponse.For(
+                context, options.Value, auth, signedIn.User, signedIn.SessionId, prefix, redirectUrl: signedIn.RedirectUrl);
         });
-    }
-
-    /// <summary>The answer to a sign-in that is complete, for /exchange and /magic-link/verify alike: the
-    /// refresh cookie is set, and the access token goes in the body, or in its cookie when
-    /// <see cref="AuthStackOptions.UseAccessTokenCookie"/> is set.</summary>
-    internal static IResult SignedIn(
-        HttpContext context, AuthStackOptions options, IAuthService auth, AuthStackUser user,
-        string sessionId, string? redirectUrl, string prefix)
-    {
-        var accessToken = auth.IssueAccessToken(user);
-
-        // Prevent caching of tokens by browsers and intermediary proxies
-        context.Response.Headers.CacheControl = "no-store";
-
-        AppendRefreshCookie(context, options, sessionId, prefix);
-        if (options.UseAccessTokenCookie)
-        {
-            AppendAccessTokenCookie(context, options, accessToken);
-            return ContractResults.Ok(new { status = "ok", accessTokenInCookie = true, redirectUrl });
-        }
-        return ContractResults.Ok(new { status = "ok", accessToken, redirectUrl });
     }
 
     /// <summary>The answer to an /exchange that has nothing to hand over: the state is unknown,

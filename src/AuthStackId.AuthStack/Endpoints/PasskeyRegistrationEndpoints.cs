@@ -189,9 +189,7 @@ internal static class PasskeyRegistrationEndpoints
             IAuthStackChallengeStore challenges,
             IAuthStackCredentialStore credentials,
             IAuthStackUserStore users,
-            IAuthStackSessionStore sessions,
-            IAuthStackHooks hooks,
-            IAuthStackStatsStore stats,
+            SignInService signIn,
             IAuthService auth,
             IOptions<AuthStackOptions> options,
             IOptions<PasskeyOptions> passkeyOptions,
@@ -224,36 +222,21 @@ internal static class PasskeyRegistrationEndpoints
 
             var now = DateTimeOffset.UtcNow.ToString("O");
             AuthStackUser user;
-            var isNew = false;
+            SignInAccount? account = null;
 
             if (challenge.Email is not null)
             {
-                var existing = await users.GetByEmailAsync(challenge.Email);
-                if (existing is null)
-                {
-                    user = new AuthStackUser
-                    {
-                        UserId      = challenge.UserId,
-                        Email       = challenge.Email,
-                        Name        = challenge.Email, // placeholder, as at magic link — app can update via hooks
-                        CreatedAt   = now,
-                        LastLoginAt = now,
-                    };
-                    try { await users.CreateAsync(user); isNew = true; }
-                    catch (InvalidOperationException) { return RegistrationConflict(); }
-                }
                 // The passkey's user handle is the user ID chosen at begin. An account created for
-                // this email since then has another ID, and the passkey would never sign into it.
-                else if (existing.UserId != challenge.UserId)
-                    return RegistrationConflict();
-                else if (existing.LockedAt is not null)
-                    return Locked();
-                else
-                {
-                    user = existing;
-                    user.LastLoginAt = now;
-                    await users.RecordSignInAsync(user);
-                }
+                // this email since then has another ID, and the passkey would never sign into it, so
+                // it is a conflict, as is losing the race to make the account. A new account is named
+                // after its address, as at magic link, until the app's hook renames it.
+                var lookup = await signIn.FindOrCreateAsync(
+                    challenge.Email, ProviderName, subject: null,
+                    new NewAccount(challenge.Email, challenge.UserId, JoinIfMadeMeanwhile: false));
+                if (lookup.Account is not { } found)
+                    return lookup.Refusal == SignInRefusal.UserLocked ? Locked() : RegistrationConflict();
+                account = found;
+                user = found.User;
             }
             else
             {
@@ -286,11 +269,13 @@ internal static class PasskeyRegistrationEndpoints
                 return PasskeyInvalid();
             }
 
-            if (challenge.Email is null)
+            // A signed-in user only added a passkey, and already has a session.
+            if (account is null)
                 return Results.NoContent();
 
-            return await SignInAsync(
-                user, Base64Url.EncodeToString(registered.Id), isNew, hooks, stats, sessions, auth, options.Value, context, prefix, logger);
+            var result = await signIn.SignInAsync(account, Base64Url.EncodeToString(registered.Id));
+            return TokenResponse.For(
+                context, options.Value, auth, result.User, result.SessionId, prefix, redirectUrl: result.RedirectUrl);
         });
     }
 

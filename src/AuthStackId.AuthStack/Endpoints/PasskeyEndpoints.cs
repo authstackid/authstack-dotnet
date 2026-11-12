@@ -70,38 +70,6 @@ internal static class PasskeyEndpoints
     internal static byte[] PrfSalt(string relyingPartyId) =>
         SHA256.HashData(Encoding.UTF8.GetBytes("authstack-prf-v1:" + relyingPartyId));
 
-    /// <summary>Issues the session and the access token, as /register does for an OAuth sign-up. The
-    /// session records the passkey that signed it in, so removing that passkey can end it.</summary>
-    internal static async Task<IResult> SignInAsync(
-        AuthStackUser user, string credentialId, bool isNew, IAuthStackHooks hooks, IAuthStackStatsStore stats,
-        IAuthStackSessionStore sessions, IAuthService auth, AuthStackOptions opts, HttpContext context,
-        string prefix, ILogger logger)
-    {
-        AuthStackResult hookResult;
-        try { hookResult = await hooks.OnSignedInAsync(user, ProviderName, isNew); }
-        catch (Exception ex)
-        {
-            logger.LogWarning(ex, "OnSignedInAsync hook threw for passkey user {UserId}", user.UserId);
-            hookResult = new AuthStackResult();
-        }
-        await SignInStatsRecorder.RecordAsync(stats, user.UserId, isNew, logger);
-
-        var sessionId = auth.CreateRefreshToken();
-        await sessions.CreateAsync(user.UserId, sessionId, ProviderName, DateTimeOffset.UtcNow.ToString("O"), credentialId);
-
-        // Prevent caching of tokens by browsers and intermediary proxies
-        context.Response.Headers.CacheControl = "no-store";
-        AuthCookies.AppendRefreshCookie(context, opts, sessionId, prefix);
-        var accessToken = auth.IssueAccessToken(user);
-        var redirectUrl = HookRedirect.Of(hookResult, opts, logger);
-        if (opts.UseAccessTokenCookie)
-        {
-            AuthCookies.AppendAccessTokenCookie(context, opts, accessToken);
-            return ContractResults.Ok(new { accessTokenInCookie = true, redirectUrl });
-        }
-        return ContractResults.Ok(new { accessToken, redirectUrl });
-    }
-
     /// <summary>The user AuthStack's own access token names: a bearer header, or in cookie mode its
     /// cookie. The same validation the admin API uses — no dependency on the app's JWT setup.</summary>
     internal static async Task<AuthStackUser?> GetSignedInUserAsync(

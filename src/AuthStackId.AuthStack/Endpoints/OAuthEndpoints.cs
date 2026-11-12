@@ -63,11 +63,8 @@ internal static class OAuthEndpoints
             string? error,
             IEnumerable<IAuthStackOAuthProvider> providers,
             IAuthService auth,
-            IAuthStackUserStore users,
-            IAuthStackSessionStore sessions,
             IAuthStackStateStore authStates,
-            IAuthStackHooks hooks,
-            IAuthStackStatsStore stats,
+            SignInService signIn,
             IOptions<AuthStackOptions> options,
             HttpContext context,
             ILogger<AuthService> logger) =>
@@ -192,45 +189,16 @@ internal static class OAuthEndpoints
             // A provider's name for the person is theirs to choose and not bounded by anything of ours.
             userInfo = userInfo with { Name = AuthStackLimits.Clamp(userInfo.Name, AuthStackLimits.NameLength) };
 
-            var existingUser = await users.GetByEmailAsync(userInfo.Email);
-
             // Extension flow: auto-create new users (extensions need tokens immediately)
             if (payload.Extension is { } extension)
             {
-                AuthStackUser extUser;
-                bool extIsNew;
-                if (existingUser is not null)
-                {
-                    if (existingUser.LockedAt is not null)
-                        return Fail(AuthStackErrorCodes.UserLocked, providerId);
-
-                    extUser = existingUser;
-                    extIsNew = false;
-                    extUser.LastLoginAt = DateTimeOffset.UtcNow.ToString("O");
-                    RecordIdentity(logger, extUser, providerId, userInfo.Subject);
-                    await users.RecordSignInAsync(extUser);
-                }
-                else
-                {
-                    extUser = NewUser(userInfo, providerId);
-                    try { await users.CreateAsync(extUser); extIsNew = true; }
-                    catch (InvalidOperationException)
-                    {
-                        // Race: a concurrent sign-in created the account first. It is the same
-                        // verified address, so record against the row that won.
-                        extUser = (await users.GetByEmailAsync(userInfo.Email))!;
-                        if (extUser.LockedAt is not null)
-                            return Fail(AuthStackErrorCodes.UserLocked, providerId);
-                        extIsNew = false;
-                        RecordIdentity(logger, extUser, providerId, userInfo.Subject);
-                        await users.RecordSignInAsync(extUser);
-                    }
-                }
-
-                var extResult = await hooks.OnSignedInAsync(extUser, providerId, extIsNew);
-                await SignInStatsRecorder.RecordAsync(stats, extUser.UserId, extIsNew, logger);
-                var extSessionId = auth.CreateRefreshToken();
-                await sessions.CreateAsync(extUser.UserId, extSessionId, providerId, DateTimeOffset.UtcNow.ToString("O"));
+                var lookup = await signIn.FindOrCreateAsync(
+                    userInfo.Email, providerId, userInfo.Subject, new NewAccount(userInfo.Name));
+                // A lock is the one refusal when an account may be made, and joined if another sign-in
+                // made it first.
+                if (lookup.Account is not { } extAccount)
+                    return Fail(AuthStackErrorCodes.UserLocked, providerId);
+                var extSignedIn = await signIn.SignInAsync(extAccount);
 
                 // The nonce goes only to the extension's redirect URI, and the sign-in is stored under
                 // a key only the holder of the extension's verifier can derive from it. Whoever started
@@ -238,32 +206,26 @@ internal static class OAuthEndpoints
                 var extNonce = auth.CreateRefreshToken();
                 var exchangeKey = ExtensionExchange.StoreKey(extNonce, extension.Challenge);
                 await authStates.CreateAsync(exchangeKey);
-                await authStates.CompleteAsync(exchangeKey, extUser.UserId, extSessionId, HookRedirect.Of(extResult, options.Value, logger));
+                await authStates.CompleteAsync(exchangeKey, extSignedIn.User.UserId, extSignedIn.SessionId, extSignedIn.RedirectUrl);
                 // The nonce is a secret, so this redirect is one that logs nothing (SecretRedirect).
                 return new SecretRedirect(QueryHelpers.AddQueryString(extension.RedirectUri, "nonce", extNonce));
             }
 
-            // Web flow: one-time nonce exchange — tokens are never placed in the browser URL.
+            // Web flow: one-time nonce exchange — tokens are never placed in the browser URL. A new
+            // person confirms at /register first, so no account is made here.
             var nonce = auth.CreateRefreshToken();
+            var found = await signIn.FindOrCreateAsync(userInfo.Email, providerId, userInfo.Subject, newAccount: null);
 
-            if (existingUser is not null)
+            if (found.Account is { } account)
             {
-                if (existingUser.LockedAt is not null)
-                    return Fail(AuthStackErrorCodes.UserLocked, providerId);
-
                 await authStates.CreateAsync(nonce); // no codeVerifier — PKCE was already used above
 
                 // Returning user — sign in directly.
-                existingUser.LastLoginAt = DateTimeOffset.UtcNow.ToString("O");
-                RecordIdentity(logger, existingUser, providerId, userInfo.Subject);
-                await users.RecordSignInAsync(existingUser);
-
-                var hookResult = await hooks.OnSignedInAsync(existingUser, providerId, isNew: false);
-                await SignInStatsRecorder.RecordAsync(stats, existingUser.UserId, isNew: false, logger);
-                var sessionId = auth.CreateRefreshToken();
-                await sessions.CreateAsync(existingUser.UserId, sessionId, providerId, DateTimeOffset.UtcNow.ToString("O"));
-                await authStates.CompleteAsync(nonce, existingUser.UserId, sessionId, HookRedirect.Of(hookResult, options.Value, logger));
+                var signedIn = await signIn.SignInAsync(account);
+                await authStates.CompleteAsync(nonce, signedIn.User.UserId, signedIn.SessionId, signedIn.RedirectUrl);
             }
+            else if (found.Refusal == SignInRefusal.UserLocked)
+                return Fail(AuthStackErrorCodes.UserLocked, providerId);
             else
             {
                 // New user — store the verified identity and wait for registration confirmation.
@@ -415,36 +377,4 @@ internal static class OAuthEndpoints
     /// </remarks>
     private static string BuildExtensionFailureUri(ExtensionRequest extension, string code, string? provider) =>
         QueryHelpers.AddQueryString(extension.RedirectUri, FrontendCallback.FailureQuery(code, provider));
-
-    private static AuthStackUser NewUser(AuthStackUserInfo info, string provider)
-    {
-        var now = DateTimeOffset.UtcNow.ToString("O");
-        var user = new AuthStackUser
-        {
-            UserId = Guid.NewGuid().ToString("N"),
-            Email = info.Email,
-            Name = info.Name,
-            CreatedAt = now,
-            LastLoginAt = now
-        };
-
-        // First sign-in, so this can never be an anomaly — there is nothing recorded to disagree
-        // with. The return value is meaningless here and deliberately ignored.
-        ProviderIdentityRecorder.Record(user, provider, info.Subject);
-        return user;
-    }
-
-    /// <summary>Records the provider identity behind this sign-in and logs a disagreement with what
-    /// was recorded before. Never refuses — see <see cref="ProviderIdentityRecorder"/>.</summary>
-    private static void RecordIdentity(ILogger logger, AuthStackUser user, string provider, string subject)
-    {
-        if (!ProviderIdentityRecorder.Record(user, provider, subject))
-            return;
-
-        logger.LogWarning(
-            "Provider identity changed for user {UserId} on {Provider} — the address is verified, but " +
-            "by a different provider account than before. Either the account was recreated there, or " +
-            "the address has changed hands.",
-            user.UserId, provider);
-    }
 }

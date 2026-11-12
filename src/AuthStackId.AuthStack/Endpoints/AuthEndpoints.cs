@@ -50,7 +50,7 @@ public static class AuthEndpoints
                 });
 
             if (magicLink.Value.IsConfigured)
-                configured = configured.Append(new { id = "magic-link", type = "magic-link" });
+                configured = configured.Append(new { id = MagicLinkEndpoints.ProviderName, type = MagicLinkEndpoints.ProviderName });
 
             if (passkeys.Value.IsConfigured)
                 configured = configured.Append(new { id = PasskeyEndpoints.ProviderName, type = PasskeyEndpoints.ProviderName });
