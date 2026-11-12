@@ -131,7 +131,6 @@ public sealed class MicrosoftOAuthProvider : OidcProvider
             new OpenIdConnectConfigurationRetriever(),
             new HttpDocumentRetriever(client))
         {
-            AutomaticRefreshInterval = TimeSpan.FromHours(entry.MetadataRefreshIntervalHours),
-            RefreshInterval          = TimeSpan.FromHours(entry.MetadataCacheHours)
+            AutomaticRefreshInterval = TimeSpan.FromHours(entry.MetadataRefreshIntervalHours)
         };
 }

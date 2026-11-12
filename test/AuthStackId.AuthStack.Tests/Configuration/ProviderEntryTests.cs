@@ -43,7 +43,6 @@ public class ProviderEntryTests
         Assert.Null(entry.Tenant);
         Assert.Null(entry.MetadataAddress);
         Assert.Null(entry.EmailTrust);
-        Assert.Equal(24, entry.MetadataCacheHours);
         Assert.Equal(12, entry.MetadataRefreshIntervalHours);
         Assert.Equal(60, entry.HttpTimeoutSeconds);
         Assert.Equal("openid email profile", entry.Scopes);

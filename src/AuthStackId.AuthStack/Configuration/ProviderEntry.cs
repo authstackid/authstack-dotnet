@@ -16,7 +16,6 @@ public class ProviderEntry
     public string? Tenant                       { get; set; }
     // Explicit OIDC discovery URL; when null, constructed from Tenant for Microsoft
     public string? MetadataAddress              { get; set; }
-    public int     MetadataCacheHours           { get; set; } = 24;
     // Background refresh interval; 12 h is sufficient — Microsoft rotates keys on a weeks-long schedule
     public double  MetadataRefreshIntervalHours { get; set; } = 12;
     public int     HttpTimeoutSeconds           { get; set; } = 60;
