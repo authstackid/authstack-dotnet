@@ -135,8 +135,8 @@ public class MagicLinkEndpointsTests
         await SeedUserAsync(web, "u1", "locked@example.com", lockedAt: DateTimeOffset.UtcNow.ToString("O"));
 
         // Locking happens after the link would have been sent in practice, so drive /send directly
-        // against the store's token path rather than relying on /send (which now skips a locked
-        // address entirely) — i.e. seed the token the way /send would have, before the user was locked.
+        // against the store's token path rather than relying on /send (which sends a locked address
+        // no link) — i.e. seed the token the way /send would have, before the user was locked.
         using (var scope = web.GetServiceScope())
         {
             var tokenStore = scope.ServiceProvider.GetRequiredService<IAuthStackMagicLinkStore>();

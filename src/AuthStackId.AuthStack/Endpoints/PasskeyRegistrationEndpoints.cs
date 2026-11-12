@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
 using AuthStackId.AuthStack.Configuration;
@@ -58,6 +59,7 @@ internal static class PasskeyRegistrationEndpoints
                 IAuthStackUserStore users,
                 IPasskeyCodeEmailTemplate template,
                 IEmailSender emailSender,
+                EmailSendTimes sendTimes,
                 IOptions<MagicLinkOptions> mlOptions,
                 IOptions<PasskeyOptions> passkeyOptions,
                 IOptions<AuthStackOptions> options,
@@ -73,10 +75,16 @@ internal static class PasskeyRegistrationEndpoints
                     return Error(StatusCodes.Status429TooManyRequests, AuthStackErrorCodes.RateLimited,
                         "Too many codes for this address. Try again later.");
 
-                // Checked after the rate limit so a locked address answers exactly like any other.
+                // Checked after the rate limit, and after the code is stored, so a locked address
+                // answers exactly like any other and costs the store the same. It gets no email, so it
+                // waits as long as building and sending one takes.
                 if ((await users.GetByEmailAsync(email))?.LockedAt is not null)
+                {
+                    await sendTimes.PasskeyCode.WaitAsync();
                     return CodeSent();
+                }
 
+                var started = Stopwatch.GetTimestamp();
                 MagicLinkEmailContent content;
                 try
                 {
@@ -110,6 +118,7 @@ internal static class PasskeyRegistrationEndpoints
                     logger.LogError(ex, "Passkey code email delivery failed for {Email}", email);
                 }
 
+                sendTimes.PasskeyCode.Record(Stopwatch.GetElapsedTime(started));
                 return CodeSent();
             });
         }
