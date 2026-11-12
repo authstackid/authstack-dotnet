@@ -10,7 +10,8 @@ namespace AuthStackId.AuthStack.Services;
 /// link's token, a CSRF or registration binding. The one exception is the id inside the state token, which
 /// <see cref="AuthService"/> makes in plain base64, and which a cookie name holds only as a hash. Where only
 /// a hash of a value is stored or named, such as a magic link's token, the CSRF binding in the state token,
-/// or a Redis key, it is <see cref="Sha256Hex"/>; where the hash is itself a key, <see cref="Sha256Base64Url"/>.
+/// or a Redis key, it is <see cref="Sha256Hex"/>. The keys derived for the state store,
+/// <c>ExtensionExchange.StoreKey</c> and <c>RegistrationBinding.StoreKey</c>, use <see cref="Sha256Base64Url"/>.
 /// </remarks>
 internal static class SecretTokens
 {
