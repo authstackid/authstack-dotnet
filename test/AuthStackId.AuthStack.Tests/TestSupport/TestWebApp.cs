@@ -184,7 +184,7 @@ public class TestWebApp : IAsyncDisposable
     /// <summary>The name of the CSRF binding cookie of the sign-in whose state token this is: its
     /// sign-in has a cookie of its own, named after the state's id.</summary>
     public static string CsrfCookieNameFor(string stateToken) =>
-        AuthEndpoints.CsrfCookieName(
+        AuthCookies.CsrfCookieName(
             new AuthStackOptions(),
             new JwtSecurityTokenHandler().ReadJwtToken(stateToken).Claims.First(c => c.Type == "nonce").Value);
 

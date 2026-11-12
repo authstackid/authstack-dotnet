@@ -2,10 +2,8 @@ using System.Net;
 using System.Reflection;
 using System.Text.Json;
 using AuthStackId.AuthStack.Configuration;
-using AuthStackId.AuthStack.Models;
 using AuthStackId.AuthStack.Providers;
 using AuthStackId.AuthStack.Services;
-using AuthStackId.AuthStack.Statistics;
 using AuthStackId.AuthStack.Storage;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
@@ -28,11 +26,11 @@ internal static class AdminEndpoints
 
     // The page's own contract, not the app's: an app that set PascalCase names or string enums for
     // its own API must not change what this page reads.
-    private static readonly JsonSerializerOptions AdminJson = new(JsonSerializerDefaults.Web);
+    internal static readonly JsonSerializerOptions AdminJson = new(JsonSerializerDefaults.Web);
 
     // AdminEndpoints is static, and a static type cannot be an ILogger<T> type argument — this
     // otherwise-unused type only exists to give injected loggers here a stable category name.
-    private sealed class LogCategory;
+    internal sealed class LogCategory;
 
     // The package version this build was packed with (e.g. "0.5.6" — see vendor/README.md's "always
     // bump" rule), stamped into every asset URL ServePage renders. It is never used to look an asset
@@ -113,14 +111,14 @@ internal static class AdminEndpoints
 
         api.MapGet("self", GetSelf);
         api.MapGet("config", GetConfig);
-        api.MapGet("users", GetUsers);
-        api.MapGet("users/{userId}", GetUser);
-        api.MapPost("users/{userId}/lock", LockUser);
-        api.MapPost("users/{userId}/unlock", UnlockUser);
-        api.MapPost("users/{userId}/sessions/sign-out-everywhere", SignOutEverywhere);
-        api.MapDelete("users/{userId}/sessions/{fingerprint}", RevokeSession);
-        api.MapGet("stats", GetStats);
-        api.MapPost("setup/backfill", RunBackfill);
+        api.MapGet("users", AdminUsersEndpoints.GetUsers);
+        api.MapGet("users/{userId}", AdminUsersEndpoints.GetUser);
+        api.MapPost("users/{userId}/lock", AdminUsersEndpoints.LockUser);
+        api.MapPost("users/{userId}/unlock", AdminUsersEndpoints.UnlockUser);
+        api.MapPost("users/{userId}/sessions/sign-out-everywhere", AdminUsersEndpoints.SignOutEverywhere);
+        api.MapDelete("users/{userId}/sessions/{fingerprint}", AdminUsersEndpoints.RevokeSession);
+        api.MapGet("stats", AdminStatsEndpoints.GetStats);
+        api.MapPost("setup/backfill", AdminStatsEndpoints.RunBackfill);
     }
 
     // ── Page and assets ──────────────────────────────────────────────────────────
@@ -236,265 +234,6 @@ internal static class AdminEndpoints
             },
         }, AdminJson);
     }
-
-    /// <summary>Newest-first, 25 a page (fixed — no client-supplied page size), or an exact match
-    /// when email or userId is given. Same {users, nextCursor} envelope either way so the page
-    /// doesn't need two response shapes.</summary>
-    private static async Task<IResult> GetUsers(
-        IAuthStackUserQuery userQuery, string? email, string? userId, string? cursor)
-    {
-        if (!string.IsNullOrWhiteSpace(email))
-            return Results.Json(await SingleResultAsync(userQuery.FindByEmailAsync(email)), AdminJson);
-
-        if (!string.IsNullOrWhiteSpace(userId))
-            return Results.Json(await SingleResultAsync(userQuery.FindByIdAsync(userId)), AdminJson);
-
-        var page = await userQuery.ListNewestFirstAsync(cursor);
-        return Results.Json(new { users = page.Users.Select(ToUserSummary), nextCursor = page.NextCursor }, AdminJson);
-
-        async Task<object> SingleResultAsync(Task<AuthStackUser?> lookup)
-        {
-            var user = await lookup;
-            object[] users = user is null ? [] : [ToUserSummary(user)];
-            return new { users, nextCursor = (string?)null };
-        }
-    }
-
-    /// <summary>Profile, provider identities with first/last seen, active sessions (never the
-    /// session id itself, only a short fingerprint — see SecretFingerprint), and recent admin activity
-    /// against this user.</summary>
-    private static async Task<IResult> GetUser(
-        string userId, IAuthStackUserQuery userQuery, IAuthStackSessionQuery sessionQuery, IAuthStackAuditStore audit)
-    {
-        var user = await userQuery.FindByIdAsync(userId);
-        if (user is null)
-            return Results.NotFound();
-
-        var sessions = await sessionQuery.GetActiveSessionsAsync(userId);
-        var auditHistory = await audit.GetForUserAsync(userId);
-        return Results.Json(new
-        {
-            userId = user.UserId,
-            email = user.Email,
-            name = user.Name,
-            createdAt = user.CreatedAt,
-            lastLoginAt = user.LastLoginAt,
-            lockedAt = user.LockedAt,
-            lockedBy = user.LockedBy,
-            lockReason = user.LockReason,
-            identities = user.Identities.Select(kv => new
-            {
-                provider = kv.Key,
-                firstSeenAt = kv.Value.FirstSeenAt,
-                lastSeenAt = kv.Value.LastSeenAt,
-            }),
-            sessions = sessions.Select(s => new
-            {
-                fingerprint = SecretFingerprint.Of(s.SessionId),
-                provider = s.Provider,
-                loginAt = s.LoginAt,
-                expiresAt = s.ExpiresAt,
-            }),
-            auditHistory = auditHistory.Select(a => new
-            {
-                actorId = a.ActorId,
-                action = a.Action,
-                detail = a.Detail,
-                createdAt = a.CreatedAt,
-            }),
-        }, AdminJson);
-    }
-
-    /// <summary>Body for the lock endpoint — reason is optional and admin-entered, never shown to
-    /// the locked user.</summary>
-    private record LockRequest(string? Reason);
-
-    private static async Task<IResult> LockUser(
-        string userId, LockRequest? body, HttpContext context, IAuthStackUserAdmin userAdmin)
-    {
-        var actorId = context.User.FindFirst("sub")?.Value;
-        if (actorId is null)
-            return Results.Unauthorized();
-
-        var result = await userAdmin.LockAsync(userId, actorId, body?.Reason);
-        return result switch
-        {
-            UserAdminResult.Success => Results.NoContent(),
-            UserAdminResult.NotFound => Results.NotFound(),
-            UserAdminResult.CannotLockSelf => Results.Json(
-                new { error = "cannot_lock_self", message = "You cannot lock your own account." },
-                AdminJson,
-                statusCode: StatusCodes.Status400BadRequest),
-            _ => Results.Problem(statusCode: StatusCodes.Status500InternalServerError),
-        };
-    }
-
-    private static async Task<IResult> UnlockUser(string userId, HttpContext context, IAuthStackUserAdmin userAdmin)
-    {
-        var actorId = context.User.FindFirst("sub")?.Value;
-        if (actorId is null)
-            return Results.Unauthorized();
-
-        var result = await userAdmin.UnlockAsync(userId, actorId);
-        return result == UserAdminResult.NotFound ? Results.NotFound() : Results.NoContent();
-    }
-
-    /// <summary>Signs the user out of every device at once — the same DeleteAllForUserAsync a lock
-    /// uses, callable on its own without locking the account.</summary>
-    private static async Task<IResult> SignOutEverywhere(
-        string userId, HttpContext context, IAuthStackUserQuery userQuery, IAuthStackSessionStore sessions,
-        IAuthStackAuditStore audit, ILogger<LogCategory> logger)
-    {
-        var actorId = context.User.FindFirst("sub")?.Value;
-        if (actorId is null)
-            return Results.Unauthorized();
-
-        var user = await userQuery.FindByIdAsync(userId);
-        if (user is null)
-            return Results.NotFound();
-
-        await sessions.DeleteAllForUserAsync(userId);
-
-        try { await audit.RecordAsync(new AuditEntry(userId, actorId, "sign_out_everywhere", null, DateTimeOffset.UtcNow.ToString("O"))); }
-        catch (Exception ex) { logger.LogWarning(ex, "Audit log write failed for user {UserId}", userId); }
-
-        return Results.NoContent();
-    }
-
-    /// <summary>Revokes one session, named by the fingerprint the User page showed — never the
-    /// session id, which the admin API never returns (see SecretFingerprint).</summary>
-    private static async Task<IResult> RevokeSession(
-        string userId, string fingerprint, HttpContext context, IAuthStackSessionQuery sessionQuery,
-        IAuthStackSessionStore sessions, IAuthStackAuditStore audit, ILogger<LogCategory> logger)
-    {
-        var actorId = context.User.FindFirst("sub")?.Value;
-        if (actorId is null)
-            return Results.Unauthorized();
-
-        var active = await sessionQuery.GetActiveSessionsAsync(userId);
-        var match = active.FirstOrDefault(s => SecretFingerprint.Of(s.SessionId) == fingerprint);
-        if (match is null)
-            return Results.NotFound();
-
-        await sessions.DeleteAsync(match.SessionId);
-
-        try { await audit.RecordAsync(new AuditEntry(userId, actorId, "revoke_session", fingerprint, DateTimeOffset.UtcNow.ToString("O"))); }
-        catch (Exception ex) { logger.LogWarning(ex, "Audit log write failed for user {UserId}", userId); }
-
-        return Results.NoContent();
-    }
-
-    /// <summary>The dashboard's cards: the current period's flow (new sign-ups, sign-ins by method,
-    /// active users) beside the all-time stock (total users). No compare bucket — every figure here
-    /// is either a stock or the interval's own arrivals, so there is nothing to diff against.</summary>
-    private static async Task<IResult> GetStats(
-        string? period, IAuthStackStatsStore stats, IAuthStackUserQuery userQuery, IServiceProvider services)
-    {
-        var currentPeriod = string.IsNullOrWhiteSpace(period)
-            ? DateTimeOffset.UtcNow.ToString("yyyy-MM-dd")
-            : period;
-        var current = await stats.GetAsync(currentPeriod);
-        var allTime = currentPeriod == "all-time" ? current : await stats.GetAsync("all-time");
-
-        // No sign-up history recorded yet is either a brand-new deployment (nothing to rebuild) or
-        // one turning the admin area on for the first time against existing users (needs the
-        // one-time backfill) — the two are told apart by whether any user actually exists.
-        var needsSetup = false;
-        if (GetCounter(allTime, "SignUps") == 0)
-        {
-            var anyUsers = await userQuery.ListNewestFirstAsync(null, pageSize: 1);
-            needsSetup = anyUsers.Users.Count > 0;
-
-            // The check above still misses its own worst case: on a backend whose "newest first"
-            // listing depends on an index some rows lack (DynamoDB's created-index — see
-            // IAuthStackUserReindex), it is exactly the rows needing reindexing that
-            // ListNewestFirstAsync cannot see. If every user is affected, that query returns empty
-            // and the check above wrongly concludes there is nothing to set up. Ask the backend
-            // directly, off the base table rather than the index — only reached here, inside the
-            // same SignUps-is-zero gate, so a healthy stage with real sign-up history never pays for
-            // this scan.
-            if (!needsSetup)
-            {
-                var reindex = services.GetService<IAuthStackUserReindex>();
-                if (reindex is not null)
-                    needsSetup = await reindex.HasUnindexedUsersAsync();
-            }
-        }
-
-        return Results.Json(new
-        {
-            period = currentPeriod,
-            current = ToStatsSummary(current),
-            allTime = ToStatsSummary(allTime),
-            // A live gauge (currently locked), not a period figure — one number, not split
-            // across current/allTime like the flow counters above.
-            lockedUsers = GetCounter(allTime, "Locked"),
-            needsSetup,
-        }, AdminJson);
-    }
-
-    private static object ToStatsSummary(StatsSnapshot snapshot) => new
-    {
-        signUps = GetCounter(snapshot, "SignUps"),
-        activeUsers = GetCounter(snapshot, "ActiveUsers"),
-    };
-
-    private static long GetCounter(StatsSnapshot snapshot, string name) =>
-        snapshot.Counters.TryGetValue(name, out var value) ? value : 0;
-
-    /// <summary>The one-time setup job: reindexes any DynamoDB user rows saved before the created-
-    /// index GSI existed (a no-op on backends without that gap), then rebuilds every period's
-    /// SignUps count from each user's CreatedAt, the current Locked count from each user's LockedAt
-    /// (both a SET, not an ADD, so running it again changes nothing). ActiveUsers is not rebuilt: only
-    /// a user's latest sign-in is ever stored, so no scan can recover a period they were active in
-    /// before it, and a store that expires its day and week membership rows could not take a re-run
-    /// without counting those users again.</summary>
-    private static async Task<IResult> RunBackfill(
-        IAuthStackUserQuery userQuery, IAuthStackStatsStore stats, IServiceProvider services)
-    {
-        var reindex = services.GetService<IAuthStackUserReindex>();
-        var reindexed = reindex is null ? 0 : await reindex.ReindexMissingAsync();
-
-        var signUpsByPeriod = new Dictionary<string, long>();
-        var lockedCount = 0L;
-        var scanned = 0;
-        string? cursor = null;
-        do
-        {
-            var page = await userQuery.ListNewestFirstAsync(cursor, pageSize: 200);
-            foreach (var user in page.Users)
-            {
-                if (user.LockedAt is not null)
-                    lockedCount++;
-
-                if (!DateTimeOffset.TryParse(user.CreatedAt, out var createdAt))
-                    continue;
-                foreach (var bucket in StatsPeriods.BucketsFor(createdAt))
-                    signUpsByPeriod[bucket.Key] = signUpsByPeriod.GetValueOrDefault(bucket.Key) + 1;
-                scanned++;
-            }
-            cursor = page.NextCursor;
-        } while (cursor is not null);
-
-        var updates = signUpsByPeriod
-            .Select(kv => new StatsCounterUpdate(kv.Key, "SignUps", kv.Value))
-            .Append(new StatsCounterUpdate("all-time", "Locked", lockedCount))
-            .ToList();
-        await stats.SetAsync(updates);
-
-        return Results.Json(new { reindexed, usersScanned = scanned }, AdminJson);
-    }
-
-    private static object ToUserSummary(AuthStackUser user) => new
-    {
-        userId = user.UserId,
-        email = user.Email,
-        name = user.Name,
-        createdAt = user.CreatedAt,
-        lastLoginAt = user.LastLoginAt,
-        lockedAt = user.LockedAt,
-        providers = user.Identities.Keys,
-    };
 
     /// <summary>AuthStack authenticates its own admin API: it issued the bearer token, so it
     /// validates it with its own key and sets HttpContext.User before calling AllowAccess, without
