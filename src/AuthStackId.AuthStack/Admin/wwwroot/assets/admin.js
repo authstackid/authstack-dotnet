@@ -101,6 +101,17 @@ var AuthStackAdmin = (function (exports) {
      * SPDX-License-Identifier: BSD-3-Clause
      */const e=e$1(class extends i{constructor(t$1){if(super(t$1),t$1.type!==t.ATTRIBUTE||"class"!==t$1.name||t$1.strings?.length>2)throw Error("`classMap()` can only be used in the `class` attribute and must be the only part in the attribute.")}render(t){return " "+Object.keys(t).filter(s=>t[s]).join(" ")+" "}update(s,[i]){if(void 0===this.st){this.st=new Set,void 0!==s.strings&&(this.nt=new Set(s.strings.join(" ").split(/\s/).filter(t=>""!==t)));for(const t in i)i[t]&&!this.nt?.has(t)&&this.st.add(t);return this.render(i)}const r=s.element.classList;for(const t of this.st)t in i||(r.remove(t),this.st.delete(t));for(const t in i){const s=!!i[t];s===this.st.has(t)||this.nt?.has(t)||(s?(r.add(t),this.st.add(t)):(r.remove(t),this.st.delete(t)));}return E}});
 
+    // The brand mark is inlined rather than loaded by URL, so it still renders under a strict
+    // img-src CSP and cannot be removed by blocking or stubbing a single asset request. Shared by
+    // every component that needs the AuthStack mark and by the admin page, so the drawing exists in
+    // exactly one place. It has no size of its own: each sizes it in its own styles.
+    const AUTHSTACK_MARK = b `<svg xmlns="http://www.w3.org/2000/svg" viewBox="225.459 222.42 229.082 223.879" aria-hidden="true" focusable="false">
+    <polyline points="241,376 241,296 299,238 381,238 439,296 439,376" fill="none" stroke="#0393cb" stroke-width="31" stroke-linecap="round" stroke-linejoin="round"/>
+    <line x1="333.86" y1="340.278" x2="346.14" y2="340.278" stroke="#0393cb" stroke-width="36" stroke-linecap="round"/>
+    <line x1="315.4" y1="384.278" x2="364.6" y2="384.278" stroke="#0393cb" stroke-width="36" stroke-linecap="round"/>
+    <line x1="287" y1="428.278" x2="393" y2="428.278" stroke="#0393cb" stroke-width="36" stroke-linecap="round"/>
+</svg>`;
+
     // Shared bearer-token/fetch state for every admin page component. A single instance so the shell
     // and each page it renders share one in-memory token instead of each re-deriving it.
     class AdminApi {
@@ -1064,15 +1075,6 @@ var AuthStackAdmin = (function (exports) {
     // which is the app when the app and the backend share an origin, and where the library's own
     // `signedOut` default puts the sign-in. The API prefix, which this link used to point at, is not a page.
     const FALLBACK_SIGN_IN_URL = '/';
-    // The mark is inlined rather than loaded by URL, so it renders under this page's own
-    // `default-src 'self'` CSP with no img-src exception — the same reasoning authstack-sign-in.ts's
-    // attribution credit carries, and the same generated markup from codesense/logos/bin.
-    const AUTHSTACK_MARK = b `<svg xmlns="http://www.w3.org/2000/svg" viewBox="225.459 222.42 229.082 223.879" width="26" height="26" aria-hidden="true" focusable="false">
-    <polyline points="241,376 241,296 299,238 381,238 439,296 439,376" fill="none" stroke="#0393cb" stroke-width="31" stroke-linecap="round" stroke-linejoin="round"/>
-    <line x1="333.86" y1="340.278" x2="346.14" y2="340.278" stroke="#0393cb" stroke-width="36" stroke-linecap="round"/>
-    <line x1="315.4" y1="384.278" x2="364.6" y2="384.278" stroke="#0393cb" stroke-width="36" stroke-linecap="round"/>
-    <line x1="287" y1="428.278" x2="393" y2="428.278" stroke="#0393cb" stroke-width="36" stroke-linecap="round"/>
-</svg>`;
     // Circle-half — a generic light/dark glyph, not a brand mark, so currentColor is fine here.
     const THEME_ICON = b `<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" fill="currentColor" viewBox="0 0 256 256" aria-hidden="true" focusable="false"><path d="M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm8,16.37a86.4,86.4,0,0,1,16,3V212.67a86.4,86.4,0,0,1-16,3Zm32,9.26a87.81,87.81,0,0,1,16,10.54V195.83a87.81,87.81,0,0,1-16,10.54ZM40,128a88.11,88.11,0,0,1,80-87.63V215.63A88.11,88.11,0,0,1,40,128Zm160,50.54V77.46a87.82,87.82,0,0,1,0,101.08Z"></path></svg>`;
     const DASHBOARD_ICON = b `<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
@@ -1179,7 +1181,7 @@ var AuthStackAdmin = (function (exports) {
         _header() {
             return b `
             <header class="admin-topbar rl-row rl-justify-between rl-align-center">
-                <div class="rl-row rl-gap-m rl-align-center">
+                <div class="admin-topbar__brand rl-row rl-gap-m rl-align-center">
                     ${AUTHSTACK_MARK}
                     <span class="admin-topbar__name">AuthStack</span>
                     <span class="admin-topbar__label">ADMIN</span>
