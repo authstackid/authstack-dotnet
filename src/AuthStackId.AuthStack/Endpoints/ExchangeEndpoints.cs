@@ -1,6 +1,7 @@
 using AuthStackId.AuthStack.Configuration;
 using AuthStackId.AuthStack.Hooks;
 using AuthStackId.AuthStack.Models;
+using AuthStackId.AuthStack.Providers.Oidc;
 using AuthStackId.AuthStack.Services;
 using AuthStackId.AuthStack.Statistics;
 using AuthStackId.AuthStack.Storage;
@@ -47,7 +48,7 @@ internal static class ExchangeEndpoints
             // the caller gets what an unknown state gets, and the sign-in stays for the extension.
             var key = string.IsNullOrEmpty(verifier)
                 ? state
-                : ExtensionExchange.StoreKey(state, ExtensionExchange.ChallengeOf(verifier));
+                : ExtensionExchange.StoreKey(state, PkceHelper.ChallengeOf(verifier));
             var authState = await authStates.GetAsync(key);
 
             // A pending registration is kept under a key derived from the state and the secret in the

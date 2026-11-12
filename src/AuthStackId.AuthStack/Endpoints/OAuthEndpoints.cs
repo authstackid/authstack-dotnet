@@ -110,7 +110,7 @@ internal static class OAuthEndpoints
             var csrfCookieValue = context.Request.Cookies[CsrfCookieName(options.Value, payload.Nonce)];
             if (string.IsNullOrEmpty(csrfCookieValue) || string.IsNullOrEmpty(payload.CsrfHash))
                 return Fail(AuthStackErrorCodes.CsrfMissing);
-            if (!string.Equals(HashCsrfToken(csrfCookieValue), payload.CsrfHash, StringComparison.Ordinal))
+            if (!string.Equals(SecretTokens.Sha256Hex(csrfCookieValue), payload.CsrfHash, StringComparison.Ordinal))
                 return Fail(AuthStackErrorCodes.CsrfInvalid);
             // Delete the CSRF cookie — it's single-use and bound to this state JWT only.
             DeleteCsrfCookie(context, options.Value, payload.Nonce, prefix);
@@ -361,10 +361,12 @@ internal static class OAuthEndpoints
         string prefix,
         ILogger logger)
     {
-        var csrfToken = GenerateCsrfToken();
-        var oidcNonce = GenerateOidcNonce();
+        var csrfToken = SecretTokens.New();
+        // Sent to the provider as the OIDC nonce and checked against the id_token's nonce claim at the
+        // callback, so a stolen id_token is no use in another sign-in (OIDC Core §3.1.2.1).
+        var oidcNonce = SecretTokens.New(16);
         var (state, stateNonce) = auth.CreateStateToken(
-            provider, extension, csrfHash: HashCsrfToken(csrfToken), oidcNonce: oidcNonce);
+            provider, extension, csrfHash: SecretTokens.Sha256Hex(csrfToken), oidcNonce: oidcNonce);
 
         // Named after this sign-in's state, so a second sign-in started in the same browser, in
         // another tab, has a cookie of its own and does not overwrite this one's.
@@ -445,21 +447,4 @@ internal static class OAuthEndpoints
             "the address has changed hands.",
             user.UserId, provider);
     }
-
-    // ── CSRF helpers ──────────────────────────────────────────────────────────
-
-    // Base64url-encoded 16 random bytes — sent to OIDC providers as the nonce param and verified
-    // against the id_token nonce claim on return to prevent token replay (OIDC core §3.1.2.1).
-    private static string GenerateOidcNonce() =>
-        Convert.ToBase64String(RandomNumberGenerator.GetBytes(16))
-            .Replace("+", "-").Replace("/", "_").TrimEnd('=');
-
-    // Base64url-encoded 32 random bytes — unpredictable enough to serve as a CSRF binding token.
-    private static string GenerateCsrfToken() =>
-        Convert.ToBase64String(RandomNumberGenerator.GetBytes(32))
-            .Replace("+", "-").Replace("/", "_").TrimEnd('=');
-
-    // SHA-256 hex of the raw token — what gets embedded in the signed JWT (not the raw value itself).
-    private static string HashCsrfToken(string token) =>
-        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token))).ToLowerInvariant();
 }

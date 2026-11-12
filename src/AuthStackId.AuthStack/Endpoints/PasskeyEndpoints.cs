@@ -42,8 +42,8 @@ internal static class PasskeyEndpoints
         var expiresAt = DateTimeOffset.UtcNow.AddMinutes(options.ChallengeTtlMinutes);
         var challenge = new PasskeyChallenge
         {
-            ChallengeId = Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32)),
-            Challenge   = Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32)),
+            ChallengeId = SecretTokens.New(),
+            Challenge   = SecretTokens.New(),
             UserId      = userId,
             Email       = email,
             ExpiresAt   = expiresAt.ToString("O"),

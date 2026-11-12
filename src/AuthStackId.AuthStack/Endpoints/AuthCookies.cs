@@ -1,6 +1,5 @@
-using System.Security.Cryptography;
-using System.Text;
 using AuthStackId.AuthStack.Configuration;
+using AuthStackId.AuthStack.Services;
 using Microsoft.AspNetCore.Http;
 
 namespace AuthStackId.AuthStack.Endpoints;
@@ -58,8 +57,7 @@ internal static class AuthCookies
     /// and the first's callback then failed <c>csrf_invalid</c>. The id is base64 with <c>/</c> and
     /// <c>=</c> in it, which a cookie name cannot hold, so its hash is used.</summary>
     internal static string CsrfCookieName(AuthStackOptions opts, string stateNonce) =>
-        $"{opts.StateCsrfCookieName}_" +
-        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(stateNonce)))[..CsrfCookieSuffixLength].ToLowerInvariant();
+        $"{opts.StateCsrfCookieName}_" + SecretTokens.Sha256Hex(stateNonce)[..CsrfCookieSuffixLength];
 
     internal static void AppendCsrfCookie(
         HttpContext ctx, AuthStackOptions opts, string csrfToken, string stateNonce, string prefix) =>

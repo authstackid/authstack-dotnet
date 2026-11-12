@@ -1,3 +1,4 @@
+using System.Buffers.Text;
 using System.Security.Cryptography;
 using System.Text;
 
@@ -32,10 +33,6 @@ internal static class ExtensionExchange
     public static bool IsChallenge(string value) =>
         value.Length == ChallengeLength && value.All(IsBase64UrlChar);
 
-    /// <summary>The S256 challenge of a code verifier: base64url(SHA-256(ASCII(verifier))).</summary>
-    public static string ChallengeOf(string verifier) =>
-        Base64Url(SHA256.HashData(Encoding.ASCII.GetBytes(verifier)));
-
     /// <summary>The state store key an extension's completed sign-in is kept under.</summary>
     /// <param name="nonce">The one-time nonce sent to the extension's redirect URI.</param>
     /// <param name="challenge">The extension's S256 challenge, from ext-connect or recomputed from
@@ -43,11 +40,8 @@ internal static class ExtensionExchange
     public static string StoreKey(string nonce, string challenge) =>
         // The challenge is always the last 43 characters and holds no '.', so the joined string is
         // unambiguous whatever the nonce holds, the caller's own state at /exchange included.
-        KeyPrefix + Base64Url(SHA256.HashData(Encoding.UTF8.GetBytes($"{nonce}.{challenge}")));
+        KeyPrefix + Base64Url.EncodeToString(SHA256.HashData(Encoding.UTF8.GetBytes($"{nonce}.{challenge}")));
 
     private static bool IsBase64UrlChar(char c) =>
         c is >= 'A' and <= 'Z' or >= 'a' and <= 'z' or >= '0' and <= '9' or '-' or '_';
-
-    private static string Base64Url(byte[] bytes) =>
-        Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
 }

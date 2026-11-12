@@ -3,6 +3,7 @@ using System.Text;
 using Amazon.DynamoDBv2.Model;
 using AuthStackId.AuthStack.Configuration;
 using AuthStackId.AuthStack.Models;
+using AuthStackId.AuthStack.Services;
 using AuthStackId.AuthStack.Storage.Dynamo.Entities;
 
 namespace AuthStackId.AuthStack.Storage.Dynamo;
@@ -72,7 +73,7 @@ internal class DynamoMagicLinkStore(DynamoAuthDb db) : IAuthStackMagicLinkStore
         var windowFloor = now.Subtract(limit.Window).ToUnixTimeSeconds();
         var key = new Dictionary<string, AttributeValue>
         {
-            ["tokenHash"] = new() { S = "send#" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(email))).ToLowerInvariant() }
+            ["tokenHash"] = new() { S = "send#" + SecretTokens.Sha256Hex(email) }
         };
 
         // Within the window and under the limit: count the send.

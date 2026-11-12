@@ -82,7 +82,7 @@ internal class EfCoreUserStore(IDbContextFactory<AuthStackDbContext> factory) : 
         {
             await ctx.SaveChangesAsync();
         }
-        catch (DbUpdateException ex) when (IsUniqueConstraintViolation(ex))
+        catch (DbUpdateException ex) when (UniqueConstraint.IsViolation(ex))
         {
             throw new InvalidOperationException($"A user with email '{normalized}' already exists.");
         }
@@ -95,26 +95,6 @@ internal class EfCoreUserStore(IDbContextFactory<AuthStackDbContext> factory) : 
             LastLoginAt = user.LastLoginAt,
             Identities = user.Identities
         };
-    }
-
-    internal static bool IsUniqueConstraintViolation(DbUpdateException ex)
-    {
-        var inner = ex.InnerException;
-        if (inner is null) return false;
-
-        // SQLite: SQLITE_CONSTRAINT = 19. In concurrent scenarios the message may read
-        // "not an error" rather than "UNIQUE constraint failed: ..." so check the code directly.
-        if (inner.GetType().Name == "SqliteException")
-        {
-            var code = inner.GetType().GetProperty("SqliteErrorCode")?.GetValue(inner);
-            return code is 19;
-        }
-
-        var msg = inner.Message;
-        return msg.Contains("UNIQUE", StringComparison.OrdinalIgnoreCase) ||
-               msg.Contains("duplicate key", StringComparison.OrdinalIgnoreCase) ||
-               msg.Contains("Duplicate entry", StringComparison.OrdinalIgnoreCase) ||
-               msg.Contains("constraint failed", StringComparison.OrdinalIgnoreCase);
     }
 
     public async Task<UserPage> ListNewestFirstAsync(string? cursor, int pageSize = 25)

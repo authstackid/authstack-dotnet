@@ -1,5 +1,7 @@
+using System.Buffers.Text;
 using System.Security.Cryptography;
 using System.Text;
+using AuthStackId.AuthStack.Services;
 
 namespace AuthStackId.AuthStack.Providers.Oidc;
 
@@ -8,12 +10,13 @@ public static class PkceHelper
     /// <summary>Generates a PKCE code_verifier and its S256 code_challenge (RFC 7636).</summary>
     public static (string CodeVerifier, string CodeChallenge) Generate()
     {
-        var verifier  = Base64UrlEncode(RandomNumberGenerator.GetBytes(32));
-        var challenge = Base64UrlEncode(SHA256.HashData(Encoding.ASCII.GetBytes(verifier)));
-        return (verifier, challenge);
+        var verifier = SecretTokens.New();
+        return (verifier, ChallengeOf(verifier));
     }
 
-    private static string Base64UrlEncode(byte[] input) =>
-        Convert.ToBase64String(input)
-               .TrimEnd('=').Replace('+', '-').Replace('/', '_');
+    /// <summary>The S256 challenge of a code verifier: base64url(SHA-256(ASCII(verifier))), as RFC 7636
+    /// §4.2 defines it. Also how <c>/exchange</c> checks the verifier an extension redeems its sign-in
+    /// with.</summary>
+    internal static string ChallengeOf(string verifier) =>
+        Base64Url.EncodeToString(SHA256.HashData(Encoding.ASCII.GetBytes(verifier)));
 }

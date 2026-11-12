@@ -54,8 +54,10 @@ internal static class MagicLinkEndpoints
             if (existingUser?.LockedAt is not null)
                 return LinkSent();
 
-            var rawToken  = GenerateToken();
-            var tokenHash = HashToken(rawToken);
+            // Only the hash is stored: the raw token is only in the email link, and in the request
+            // that posts it, so a leaked token table holds no link that works.
+            var rawToken  = SecretTokens.New();
+            var tokenHash = SecretTokens.Sha256Hex(rawToken);
             var expiresAt = DateTimeOffset.UtcNow.AddMinutes(opts.TokenTtlMinutes);
 
             await tokenStore.StoreAsync(new MagicLinkToken
@@ -133,7 +135,7 @@ internal static class MagicLinkEndpoints
                 return ContractResults.Error(
                     StatusCodes.Status400BadRequest, AuthStackErrorCodes.ValidationError, "token is required.");
 
-            var tokenHash   = HashToken(token);
+            var tokenHash   = SecretTokens.Sha256Hex(token);
             var magicToken  = await tokenStore.ConsumeAsync(tokenHash);
 
             // One answer for a link that is unknown, expired or already used.
@@ -200,17 +202,6 @@ internal static class MagicLinkEndpoints
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────
-
-    // 32 random bytes → URL-safe base64url (no padding).
-    // Only the hash is stored; the raw token is only in the email link, and in the request that posts it.
-    private static string GenerateToken() =>
-        Convert.ToBase64String(RandomNumberGenerator.GetBytes(32))
-            .Replace("+", "-").Replace("/", "_").TrimEnd('=');
-
-    // SHA-256 hex of the raw token — stored in place of the raw value to limit exposure if the
-    // token table is breached.
-    private static string HashToken(string rawToken) =>
-        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(rawToken))).ToLowerInvariant();
 
     // The link carries a live token, so its base comes from configuration only (FrontendUrl, or
     // BackendUrl when that is empty): taken from the Host header, anyone could have a genuine email
