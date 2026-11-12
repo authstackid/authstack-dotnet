@@ -288,9 +288,9 @@ public abstract class OidcProvider : IAuthStackOAuthProvider
     /// provider's configuration fetched again.</summary>
     /// <remarks>
     /// A provider can roll its keys without notice. The manager's cache learns of it only at its
-    /// background refresh, and <see cref="ConfigurationManager{T}.RequestRefresh"/> only marks the
-    /// cache stale: the call after it still answers with the old keys and refreshes in the
-    /// background. So the keys are fetched here, and the manager is asked to catch up as well.
+    /// background refresh, and <see cref="ConfigurationManager{T}.RequestRefresh"/> starts a fetch
+    /// in the background and returns at once: the call after it still answers with the old keys.
+    /// So the keys are fetched here, and the manager is asked to catch up as well.
     /// </remarks>
     private async Task<JwtSecurityToken> ValidateWithFetchedKeysAsync(
         string idToken, ProviderEntry entry, SecurityTokenSignatureKeyNotFoundException unknownKey)
