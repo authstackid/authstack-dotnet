@@ -1,8 +1,6 @@
 using AuthStackId.AuthStack.Configuration;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
-using Microsoft.IdentityModel.Protocols;
-using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 
 namespace AuthStackId.AuthStack.Providers.Oidc;
 
@@ -19,7 +17,9 @@ public sealed class GenericOidcProvider : OidcProvider
         IOptionsMonitor<AuthStackOptions> options,
         ILogger<GenericOidcProvider>? logger = null)
         : base(
-            configManager: BuildConfigManager(options.CurrentValue.Providers[providerId], http.CreateClient($"authstack-{providerId}-metadata")),
+            metadataAddress: RequireMetadataAddress(options.CurrentValue.Providers[providerId]),
+            metadataClient: http.CreateClient($"authstack-{providerId}-metadata"),
+            entry: options.CurrentValue.Providers[providerId],
             http: http,
             optionsMonitor: options,
             logger: logger)
@@ -29,19 +29,9 @@ public sealed class GenericOidcProvider : OidcProvider
 
     public override string Name => _id;
 
-    private static ConfigurationManager<OpenIdConnectConfiguration> BuildConfigManager(ProviderEntry entry, HttpClient client)
-    {
-        if (string.IsNullOrWhiteSpace(entry.MetadataAddress))
-            throw new InvalidOperationException(
-                $"AuthStack generic OIDC provider has type 'oidc' but MetadataAddress is not set.");
-
-        return new ConfigurationManager<OpenIdConnectConfiguration>(
-            entry.MetadataAddress,
-            new OpenIdConnectConfigurationRetriever(),
-            new HttpDocumentRetriever(client))
-        {
-            AutomaticRefreshInterval = TimeSpan.FromHours(entry.MetadataRefreshIntervalHours),
-            RefreshInterval          = TimeSpan.FromHours(entry.MetadataCacheHours)
-        };
-    }
+    private static string RequireMetadataAddress(ProviderEntry entry) =>
+        string.IsNullOrWhiteSpace(entry.MetadataAddress)
+            ? throw new InvalidOperationException(
+                "AuthStack generic OIDC provider has type 'oidc' but MetadataAddress is not set.")
+            : entry.MetadataAddress;
 }

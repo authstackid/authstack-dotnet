@@ -6,7 +6,6 @@ using AuthStackId.AuthStack.Providers.Oidc;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
-using Microsoft.IdentityModel.Protocols;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using Microsoft.IdentityModel.Tokens;
 
@@ -21,7 +20,9 @@ public sealed class MicrosoftOAuthProvider : OidcProvider
         IOptionsMonitor<AuthStackOptions> optionsMonitor,
         ILogger<MicrosoftOAuthProvider>? logger = null)
         : base(
-            configManager: BuildMicrosoftConfigManager(optionsMonitor.CurrentValue.Providers["microsoft"], http.CreateClient("authstack-microsoft-metadata")),
+            metadataAddress: optionsMonitor.CurrentValue.Providers["microsoft"].GetMetadataAddress(),
+            metadataClient: http.CreateClient("authstack-microsoft-metadata"),
+            entry: optionsMonitor.CurrentValue.Providers["microsoft"],
             http: http,
             optionsMonitor: optionsMonitor,
             logger: logger)
@@ -125,13 +126,4 @@ public sealed class MicrosoftOAuthProvider : OidcProvider
             ? null
             : tenant;
     }
-
-    private static ConfigurationManager<OpenIdConnectConfiguration> BuildMicrosoftConfigManager(ProviderEntry entry, HttpClient client) =>
-        new(entry.GetMetadataAddress(),
-            new OpenIdConnectConfigurationRetriever(),
-            new HttpDocumentRetriever(client))
-        {
-            AutomaticRefreshInterval = TimeSpan.FromHours(entry.MetadataRefreshIntervalHours),
-            RefreshInterval          = TimeSpan.FromHours(entry.MetadataCacheHours)
-        };
 }

@@ -49,7 +49,8 @@ public class MicrosoftOAuthProviderTests
         string? preferredUsername = null,
         string? objectId    = "oid-stable-id",
         string? subject     = "sub-pairwise-id",
-        string? issuer      = null)
+        string? issuer      = null,
+        RsaSecurityKey? signingKey = null)
     {
         var claims = new List<Claim> { new("tid", tenantId) };
         if (email is not null) claims.Add(new("email", email));
@@ -64,31 +65,23 @@ public class MicrosoftOAuthProviderTests
             Issuer             = issuer ?? IssuerFor(tenantId),
             Audience           = ClientId,
             Expires            = DateTime.UtcNow.AddMinutes(5),
-            SigningCredentials = new SigningCredentials(SigningKey, SecurityAlgorithms.RsaSha256)
+            SigningCredentials = new SigningCredentials(signingKey ?? SigningKey, SecurityAlgorithms.RsaSha256)
         });
     }
 
     /// <summary>Serves the discovery document, the signing keys and the token endpoint, so the
     /// provider runs its real pipeline and nothing has to be stubbed inside it.</summary>
+    /// <param name="keyAddedAfterFirstFetch">A key served beside <see cref="SigningKey"/> on every
+    /// request to the keys URL after the first, as when Microsoft rolls its keys.</param>
     private static MicrosoftOAuthProvider CreateProvider(
-        string idToken, string tenant = "common", List<HttpRequestMessage>? observedRequests = null)
+        string idToken, string tenant = "common", List<HttpRequestMessage>? observedRequests = null,
+        RsaSecurityKey? keyAddedAfterFirstFetch = null)
     {
-        var rsaParams = SigningRsa.ExportParameters(includePrivateParameters: false);
-        var jwks = JsonSerializer.Serialize(new
-        {
-            keys = new[]
-            {
-                new
-                {
-                    kty = "RSA",
-                    use = "sig",
-                    alg = "RS256",
-                    kid = KeyId,
-                    n   = Base64UrlEncoder.Encode(rsaParams.Modulus),
-                    e   = Base64UrlEncoder.Encode(rsaParams.Exponent)
-                }
-            }
-        });
+        var keyRequests = 0;
+        string Jwks() =>
+            Interlocked.Increment(ref keyRequests) == 1 || keyAddedAfterFirstFetch is null
+                ? FakeOidcServer.JwksJson(SigningKey)
+                : FakeOidcServer.JwksJson(SigningKey, keyAddedAfterFirstFetch);
 
         // Mirrors the shape Microsoft actually serves on the multi-tenant endpoint, down to the
         // templated issuer — which is why the provider validates the issuer itself rather than
@@ -116,7 +109,7 @@ public class MicrosoftOAuthProviderTests
                 var url  = request.RequestUri!.ToString();
                 var body =
                     url.Contains("openid-configuration", StringComparison.Ordinal) ? discovery
-                    : url.Contains("/keys", StringComparison.Ordinal)              ? jwks
+                    : url.Contains("/keys", StringComparison.Ordinal)              ? Jwks()
                     : tokenResponse;
 
                 return new HttpResponseMessage(HttpStatusCode.OK)
@@ -165,6 +158,21 @@ public class MicrosoftOAuthProviderTests
 
         Assert.Equal("microsoft", ex.Provider);
         Assert.Contains("xms_edov", ex.Reason);
+    }
+
+    // ── Signing keys ──────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task Signs_in_with_a_key_microsoft_added_after_the_last_fetch()
+    {
+        var addedKey = new RsaSecurityKey(RSA.Create(2048)) { KeyId = "added-signing-key" };
+        var provider = CreateProvider(
+            BuildIdToken(OrgTenant, domainOwnerVerified: "true", signingKey: addedKey),
+            keyAddedAfterFirstFetch: addedKey);
+
+        var info = await ExchangeAsync(provider);
+
+        Assert.Equal("person@example.com", info.Email);
     }
 
     // ── Resolution order on "common" ──────────────────────────────────────────

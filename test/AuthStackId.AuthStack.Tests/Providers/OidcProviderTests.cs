@@ -2,30 +2,29 @@ using System.IdentityModel.Tokens.Jwt;
 using System.Net;
 using System.Security.Claims;
 using System.Security.Cryptography;
-using System.Text;
-using System.Text.Json;
 using AuthStackId.AuthStack.Configuration;
 using AuthStackId.AuthStack.Exceptions;
 using AuthStackId.AuthStack.Models;
 using AuthStackId.AuthStack.Providers.Oidc;
+using AuthStackId.AuthStack.Tests.TestSupport;
 using Microsoft.Extensions.Options;
-using Microsoft.IdentityModel.Protocols;
-using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using Microsoft.IdentityModel.Tokens;
 using Moq;
-using Moq.Protected;
 
 namespace AuthStackId.AuthStack.Tests.Providers;
 
 public class OidcProviderTests
 {
     private static readonly RsaSecurityKey TestKey;
+    private static readonly RsaSecurityKey RolledKey   = FakeOidcServer.NewKey("rolled-key");
+    private static readonly RsaSecurityKey UnlistedKey = FakeOidcServer.NewKey("unlisted-key");
+    private static readonly TimeSpan BackgroundFetchWait = TimeSpan.FromSeconds(10);
     private const string TestIssuer   = "https://test.issuer";
     private const string TestAudience = "test-client-id";
 
     static OidcProviderTests()
     {
-        TestKey = new RsaSecurityKey(RSA.Create(2048));
+        TestKey = new RsaSecurityKey(RSA.Create(2048)) { KeyId = "test-key" };
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────
@@ -56,7 +55,7 @@ public class OidcProviderTests
         // it. Pass null explicitly to omit the claim.
         string? nonce = null, bool? emailVerified = true,
         string? name = null, string? givenName = null, string? familyName = null,
-        DateTime? expires = null)
+        DateTime? expires = null, RsaSecurityKey? signingKey = null)
     {
         var claims = new List<Claim>
         {
@@ -75,37 +74,14 @@ public class OidcProviderTests
             Issuer             = issuer,
             Audience           = audience,
             Expires            = expires ?? DateTime.UtcNow.AddMinutes(5),
-            SigningCredentials = new SigningCredentials(TestKey, SecurityAlgorithms.RsaSha256)
+            SigningCredentials = new SigningCredentials(signingKey ?? TestKey, SecurityAlgorithms.RsaSha256)
         });
     }
 
-    /// <summary>Creates a TestableOidcProvider with a token endpoint that returns the given idToken.</summary>
-    private static TestableOidcProvider CreateProvider(string idToken, IOptionsMonitor<AuthStackOptions>? opts = null)
-    {
-        var tokenResponse = JsonSerializer.Serialize(new { id_token = idToken });
-        var handler       = new Mock<HttpMessageHandler>();
-        handler.Protected()
-            .Setup<Task<HttpResponseMessage>>("SendAsync",
-                ItExpr.IsAny<HttpRequestMessage>(), ItExpr.IsAny<CancellationToken>())
-            .ReturnsAsync(new HttpResponseMessage(HttpStatusCode.OK)
-            {
-                Content = new StringContent(tokenResponse, Encoding.UTF8, "application/json")
-            });
-
-        var factory = new Mock<IHttpClientFactory>();
-        factory.Setup(f => f.CreateClient(It.IsAny<string>()))
-               .Returns(new HttpClient(handler.Object));
-
-        var config = new OpenIdConnectConfiguration
-        {
-            Issuer                = TestIssuer,
-            TokenEndpoint         = "https://test.issuer/token",
-            AuthorizationEndpoint = "https://test.issuer/authorize"
-        };
-        config.SigningKeys.Add(TestKey);
-
-        return new TestableOidcProvider(config, factory.Object, opts ?? CreateOptions());
-    }
+    /// <summary>Creates a TestableOidcProvider whose provider serves <see cref="TestKey"/> and
+    /// answers the token request with <paramref name="idToken"/>.</summary>
+    private static TestableOidcProvider CreateProvider(string idToken, IOptionsMonitor<AuthStackOptions>? opts = null) =>
+        new(new FakeOidcServer(TestIssuer, TestKey) { IdToken = idToken }, opts ?? CreateOptions());
 
     // ── Tests ─────────────────────────────────────────────────────────────────
 
@@ -259,87 +235,29 @@ public class OidcProviderTests
     [Fact]
     public async Task ExchangeCodeAsync_WithCodeVerifier_IncludesItInTokenRequest()
     {
-        string? capturedBody = null;
-        var handler = new Mock<HttpMessageHandler>();
-        handler.Protected()
-            .Setup<Task<HttpResponseMessage>>("SendAsync",
-                ItExpr.IsAny<HttpRequestMessage>(), ItExpr.IsAny<CancellationToken>())
-            .Returns(async (HttpRequestMessage req, CancellationToken _) =>
-            {
-                capturedBody = await req.Content!.ReadAsStringAsync();
-                var idToken  = BuildIdToken(TestIssuer, TestAudience, "u@e.com");
-                return new HttpResponseMessage(HttpStatusCode.OK)
-                {
-                    Content = new StringContent(
-                        JsonSerializer.Serialize(new { id_token = idToken }),
-                        Encoding.UTF8, "application/json")
-                };
-            });
-
-        var factory = new Mock<IHttpClientFactory>();
-        factory.Setup(f => f.CreateClient(It.IsAny<string>())).Returns(new HttpClient(handler.Object));
-
-        var config = new OpenIdConnectConfiguration
-        {
-            Issuer        = TestIssuer,
-            TokenEndpoint = "https://test.issuer/token",
-            AuthorizationEndpoint = "https://test.issuer/authorize"
-        };
-        config.SigningKeys.Add(TestKey);
-        var provider = new TestableOidcProvider(config, factory.Object, CreateOptions());
+        var server   = new FakeOidcServer(TestIssuer, TestKey) { IdToken = BuildIdToken(TestIssuer, TestAudience, "u@e.com") };
+        var provider = new TestableOidcProvider(server, CreateOptions());
 
         await provider.ExchangeCodeAsync("code", "https://example.com/cb", codeVerifier: "my-verifier");
 
-        Assert.Contains("code_verifier=my-verifier", capturedBody);
+        Assert.Contains("code_verifier=my-verifier", server.LastTokenRequestBody);
     }
 
     [Fact]
     public async Task ExchangeCodeAsync_WithoutCodeVerifier_OmitsItFromTokenRequest()
     {
-        string? capturedBody = null;
-        var handler = new Mock<HttpMessageHandler>();
-        handler.Protected()
-            .Setup<Task<HttpResponseMessage>>("SendAsync",
-                ItExpr.IsAny<HttpRequestMessage>(), ItExpr.IsAny<CancellationToken>())
-            .Returns(async (HttpRequestMessage req, CancellationToken _) =>
-            {
-                capturedBody = await req.Content!.ReadAsStringAsync();
-                var idToken  = BuildIdToken(TestIssuer, TestAudience, "u@e.com");
-                return new HttpResponseMessage(HttpStatusCode.OK)
-                {
-                    Content = new StringContent(
-                        JsonSerializer.Serialize(new { id_token = idToken }),
-                        Encoding.UTF8, "application/json")
-                };
-            });
-
-        var factory = new Mock<IHttpClientFactory>();
-        factory.Setup(f => f.CreateClient(It.IsAny<string>())).Returns(new HttpClient(handler.Object));
-
-        var config = new OpenIdConnectConfiguration
-        {
-            Issuer        = TestIssuer,
-            TokenEndpoint = "https://test.issuer/token",
-            AuthorizationEndpoint = "https://test.issuer/authorize"
-        };
-        config.SigningKeys.Add(TestKey);
-        var provider = new TestableOidcProvider(config, factory.Object, CreateOptions());
+        var server   = new FakeOidcServer(TestIssuer, TestKey) { IdToken = BuildIdToken(TestIssuer, TestAudience, "u@e.com") };
+        var provider = new TestableOidcProvider(server, CreateOptions());
 
         await provider.ExchangeCodeAsync("code", "https://example.com/cb");
 
-        Assert.DoesNotContain("code_verifier", capturedBody);
+        Assert.DoesNotContain("code_verifier", server.LastTokenRequestBody);
     }
 
     [Fact]
     public void BuildAuthorizationUrl_IncludesPkceParams_WhenChallengeProvided()
     {
-        var config = new OpenIdConnectConfiguration
-        {
-            AuthorizationEndpoint = "https://test.issuer/authorize"
-        };
-        var factory = new Mock<IHttpClientFactory>();
-        factory.Setup(f => f.CreateClient(It.IsAny<string>())).Returns(new HttpClient());
-        var provider = new TestableOidcProvider(config, factory.Object, CreateOptions());
+        var provider = CreateProvider(idToken: "");
 
         var url = provider.BuildAuthorizationUrl("https://app.example.com/cb", "state-xyz", codeChallenge: "ch-abc");
 
@@ -350,13 +268,7 @@ public class OidcProviderTests
     [Fact]
     public void BuildAuthorizationUrl_OmitsPkceParams_WhenChallengeIsNull()
     {
-        var config = new OpenIdConnectConfiguration
-        {
-            AuthorizationEndpoint = "https://test.issuer/authorize"
-        };
-        var factory = new Mock<IHttpClientFactory>();
-        factory.Setup(f => f.CreateClient(It.IsAny<string>())).Returns(new HttpClient());
-        var provider = new TestableOidcProvider(config, factory.Object, CreateOptions());
+        var provider = CreateProvider(idToken: "");
 
         var url = provider.BuildAuthorizationUrl("https://app.example.com/cb", "state-xyz");
 
@@ -367,10 +279,7 @@ public class OidcProviderTests
     [Fact]
     public void BuildAuthorizationUrl_IncludesNonce_WhenProvided()
     {
-        var config = new OpenIdConnectConfiguration { AuthorizationEndpoint = "https://test.issuer/authorize" };
-        var factory = new Mock<IHttpClientFactory>();
-        factory.Setup(f => f.CreateClient(It.IsAny<string>())).Returns(new HttpClient());
-        var provider = new TestableOidcProvider(config, factory.Object, CreateOptions());
+        var provider = CreateProvider(idToken: "");
 
         var url = provider.BuildAuthorizationUrl("https://app/cb", "s", oidcNonce: "n123");
 
@@ -380,10 +289,7 @@ public class OidcProviderTests
     [Fact]
     public void BuildAuthorizationUrl_OmitsNonce_WhenNull()
     {
-        var config = new OpenIdConnectConfiguration { AuthorizationEndpoint = "https://test.issuer/authorize" };
-        var factory = new Mock<IHttpClientFactory>();
-        factory.Setup(f => f.CreateClient(It.IsAny<string>())).Returns(new HttpClient());
-        var provider = new TestableOidcProvider(config, factory.Object, CreateOptions());
+        var provider = CreateProvider(idToken: "");
 
         var url = provider.BuildAuthorizationUrl("https://app/cb", "s");
 
@@ -393,57 +299,185 @@ public class OidcProviderTests
     [Fact]
     public void BuildAuthorizationUrl_UsesCustomScopes()
     {
-        var config = new OpenIdConnectConfiguration { AuthorizationEndpoint = "https://test.issuer/authorize" };
-        var factory = new Mock<IHttpClientFactory>();
-        factory.Setup(f => f.CreateClient(It.IsAny<string>())).Returns(new HttpClient());
-        var provider = new TestableOidcProvider(config, factory.Object,
-            CreateOptions(scopes: "openid email profile offline_access"));
+        var provider = CreateProvider(idToken: "", CreateOptions(scopes: "openid email profile offline_access"));
 
         var url = provider.BuildAuthorizationUrl("https://app/cb", "s");
 
         Assert.Contains("offline_access", url);
     }
+
+    // ── Keys the cached configuration lacks ──────────────────────────────────
+    //
+    // Counting the requests to the keys URL: the first fetch fills the manager's cache. An id_token
+    // naming a key the cache lacks makes one more, the provider's own, and asks the manager to
+    // refresh, which makes another in the background. The tests wait for that one before counting.
+
+    /// <summary>A provider that served only <see cref="TestKey"/> on the first fetch and has added
+    /// <see cref="RolledKey"/> since, answering the token request with a token signed by it.</summary>
+    private static FakeOidcServer RollingServer() =>
+        new(TestIssuer)
+        {
+            KeysResponse = number => Task.FromResult(number == 1
+                ? FakeOidcServer.Jwks(TestKey)
+                : FakeOidcServer.Jwks(TestKey, RolledKey)),
+            IdToken = BuildIdToken(TestIssuer, TestAudience, "user@example.com", signingKey: RolledKey)
+        };
+
+    /// <summary>A provider that serves only <see cref="TestKey"/>, answering the token request with a
+    /// token signed by a key it never lists.</summary>
+    private static FakeOidcServer ServerWithoutTheKey() =>
+        new(TestIssuer, TestKey)
+        {
+            IdToken = BuildIdToken(TestIssuer, TestAudience, "user@example.com", signingKey: UnlistedKey)
+        };
+
+    [Fact]
+    public async Task Signs_in_with_a_key_the_provider_added_after_the_last_fetch()
+    {
+        var provider = new TestableOidcProvider(RollingServer(), CreateOptions());
+
+        var result = await provider.ExchangeCodeAsync("code", "https://example.com/cb");
+
+        Assert.Equal("user@example.com", result.Email);
+    }
+
+    [Fact]
+    public async Task Asks_the_configuration_manager_to_fetch_the_new_keys_too()
+    {
+        var server   = RollingServer();
+        var provider = new TestableOidcProvider(server, CreateOptions());
+
+        await provider.ExchangeCodeAsync("code", "https://example.com/cb");
+
+        await server.KeyRequestArrived(3).WaitAsync(BackgroundFetchWait);
+    }
+
+    [Fact]
+    public async Task Sign_ins_that_arrive_together_share_one_fetch()
+    {
+        var server  = RollingServer();
+        var rolled  = server.KeysResponse;
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        server.KeysResponse = async number =>
+        {
+            if (number > 1)
+                await release.Task;
+            return await rolled(number);
+        };
+        var provider = new TestableOidcProvider(server, CreateOptions());
+
+        var signIns = Enumerable.Range(0, 5)
+            .Select(_ => provider.ExchangeCodeAsync("code", "https://example.com/cb"))
+            .ToArray();
+        await server.KeyRequestArrived(3).WaitAsync(BackgroundFetchWait);
+        release.SetResult();
+        var results = await Task.WhenAll(signIns);
+
+        Assert.All(results, result => Assert.Equal("user@example.com", result.Email));
+        Assert.Equal(3, server.KeyRequests);
+    }
+
+    [Fact]
+    public async Task Refuses_a_key_no_fetch_lists_after_one_extra_fetch()
+    {
+        var server   = ServerWithoutTheKey();
+        var provider = new TestableOidcProvider(server, CreateOptions());
+
+        var failure = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            provider.ExchangeCodeAsync("code", "https://example.com/cb"));
+        await server.KeyRequestArrived(3).WaitAsync(BackgroundFetchWait);
+        for (var attempt = 0; attempt < 3; attempt++)
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                provider.ExchangeCodeAsync("code", "https://example.com/cb"));
+
+        Assert.IsType<SecurityTokenSignatureKeyNotFoundException>(failure.InnerException);
+        Assert.Equal(3, server.KeyRequests);
+    }
+
+    [Fact]
+    public async Task Fetches_the_keys_again_once_five_minutes_have_passed()
+    {
+        var clock    = new TestTimeProvider();
+        var server   = ServerWithoutTheKey();
+        var provider = new TestableOidcProvider(server, CreateOptions(), clock);
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            provider.ExchangeCodeAsync("code", "https://example.com/cb"));
+        await server.KeyRequestArrived(3).WaitAsync(BackgroundFetchWait);
+
+        clock.Advance(TimeSpan.FromMinutes(5) - TimeSpan.FromSeconds(1));
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            provider.ExchangeCodeAsync("code", "https://example.com/cb"));
+        var beforeFiveMinutes = server.KeyRequests;
+        clock.Advance(TimeSpan.FromSeconds(1));
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            provider.ExchangeCodeAsync("code", "https://example.com/cb"));
+
+        Assert.Equal(3, beforeFiveMinutes);
+        Assert.Equal(4, server.KeyRequests);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.InternalServerError, "")]
+    [InlineData(HttpStatusCode.OK, "{ not a key set")]
+    public async Task A_failed_fetch_refuses_the_sign_in_and_is_not_repeated_within_five_minutes(
+        HttpStatusCode status, string body)
+    {
+        var server = RollingServer();
+        server.KeysResponse = number => Task.FromResult(number == 1
+            ? FakeOidcServer.Jwks(TestKey)
+            : new HttpResponseMessage(status) { Content = new StringContent(body) });
+        var provider = new TestableOidcProvider(server, CreateOptions());
+
+        var failure = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            provider.ExchangeCodeAsync("code", "https://example.com/cb"));
+        await server.KeyRequestArrived(3).WaitAsync(BackgroundFetchWait);
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            provider.ExchangeCodeAsync("code", "https://example.com/cb"));
+
+        Assert.IsType<SecurityTokenSignatureKeyNotFoundException>(failure.InnerException);
+        Assert.Equal(3, server.KeyRequests);
+    }
+
+    [Theory]
+    [InlineData("<html><body>Service unavailable</body></html>")]
+    [InlineData("[]")]
+    public async Task A_discovery_document_that_is_not_json_refuses_the_sign_in_and_is_not_fetched_again_within_five_minutes(
+        string body)
+    {
+        var server = RollingServer();
+        server.DiscoveryResponse = number => number == 1
+            ? server.Discovery()
+            : new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body) };
+        var provider = new TestableOidcProvider(server, CreateOptions());
+
+        var failure = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            provider.ExchangeCodeAsync("code", "https://example.com/cb"));
+        await server.DiscoveryRequestArrived(3).WaitAsync(BackgroundFetchWait);
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            provider.ExchangeCodeAsync("code", "https://example.com/cb"));
+
+        Assert.IsType<SecurityTokenSignatureKeyNotFoundException>(failure.InnerException);
+        Assert.Equal(3, server.DiscoveryRequests);
+    }
 }
 
-/// <summary>OidcProvider subclass whose ConfigurationManager always answers with the configuration
-/// it is given, so unit tests can supply signing keys and endpoints without a discovery server.</summary>
-public sealed class TestableOidcProvider : OidcProvider
+/// <summary>OidcProvider subclass served by a <see cref="FakeOidcServer"/>, with the clock that
+/// times its key fetches given by the test.</summary>
+internal sealed class TestableOidcProvider : OidcProvider
 {
     public TestableOidcProvider(
-        OpenIdConnectConfiguration fixedConfig,
-        IHttpClientFactory http,
-        IOptionsMonitor<AuthStackOptions> options)
+        FakeOidcServer server,
+        IOptionsMonitor<AuthStackOptions> options,
+        TimeProvider? time = null)
         : base(
-            configManager: BuildManager(fixedConfig),
-            http: http,
-            optionsMonitor: options)
+            metadataAddress: server.MetadataAddress,
+            metadataClient: new HttpClient(server, disposeHandler: false),
+            entry: options.CurrentValue.Providers["test-oidc"],
+            http: server.ClientFactory(),
+            optionsMonitor: options,
+            logger: null,
+            time: time ?? TimeProvider.System)
     { }
 
     public override string Name => "test-oidc";
-
-    // The manager fetches through its retriever whenever it decides its cache is stale, and it
-    // decides that from a clock the test does not control. A retriever that always returns the
-    // same configuration makes every fetch harmless. The earlier version wrote the configuration
-    // into the manager's private cache field, and a refresh that ran before the test validated
-    // its token replaced it with a configuration that had no signing keys (IDX10500).
-    private static ConfigurationManager<OpenIdConnectConfiguration> BuildManager(
-        OpenIdConnectConfiguration fixedConfig) =>
-        new(
-            "https://stub.issuer/.well-known/openid-configuration",
-            new FixedConfigurationRetriever(fixedConfig),
-            new NoDocumentRetriever());
-
-    private sealed class FixedConfigurationRetriever(OpenIdConnectConfiguration fixedConfig)
-        : IConfigurationRetriever<OpenIdConnectConfiguration>
-    {
-        public Task<OpenIdConnectConfiguration> GetConfigurationAsync(
-            string address, IDocumentRetriever retriever, CancellationToken cancel) =>
-            Task.FromResult(fixedConfig);
-    }
-
-    private sealed class NoDocumentRetriever : IDocumentRetriever
-    {
-        public Task<string> GetDocumentAsync(string address, CancellationToken cancel) =>
-            Task.FromResult(string.Empty);
-    }
 }
