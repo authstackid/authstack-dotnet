@@ -1,4 +1,3 @@
-using System.Text;
 using AuthStackId.AuthStack.Configuration;
 using AuthStackId.AuthStack.Models;
 using AuthStackId.AuthStack.Services;
