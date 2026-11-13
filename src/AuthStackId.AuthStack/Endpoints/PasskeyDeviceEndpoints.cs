@@ -1,3 +1,4 @@
+using System.Buffers.Text;
 using AuthStackId.AuthStack.Configuration;
 using AuthStackId.AuthStack.Models;
 using AuthStackId.AuthStack.Services;
@@ -27,6 +28,7 @@ internal static class PasskeyDeviceEndpoints
             IAuthStackUserStore users,
             IAuthService auth,
             IOptions<AuthStackOptions> options,
+            IOptions<PasskeyOptions> passkeyOptions,
             HttpContext context) =>
         {
             var user = await GetSignedInUserAsync(context, auth, users, options.Value);
@@ -36,7 +38,15 @@ internal static class PasskeyDeviceEndpoints
                 return Locked();
 
             var devices = (await credentials.GetForUserAsync(user.UserId)).Select(ToDevice).ToList();
-            return ContractResults.Ok(new { devices });
+
+            // What a browser needs to be told which passkeys the user still has (the WebAuthn signal API),
+            // sent with an empty list too: that is how the browser forgets the last one.
+            return ContractResults.Ok(new
+            {
+                devices,
+                rpId = passkeyOptions.Value.RelyingPartyId,
+                userId = Base64Url.EncodeToString(UserHandle(user.UserId)),
+            });
         });
 
         // PATCH /passkey/devices/{credentialId} — renames one of the signed-in user's passkeys.
