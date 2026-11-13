@@ -80,6 +80,39 @@ public class PasskeyDevicesEndpointsTests
     }
 
     [Fact]
+    public async Task List_ReportsTheUserHandleThePasskeysWereRegisteredWith()
+    {
+        await using var web = await CreateAppAsync();
+        using var first = new TestAuthenticator();
+        using var second = new TestAuthenticator();
+        await SignedInUserAsync(web);
+        await AddPasskeyAsync(web, first);
+        await AddPasskeyAsync(web, second);
+
+        var list = await ReadJsonAsync(await web.Client.GetAsync(Devices));
+
+        // What each authenticator stored from register/begin's user.id, in the base64url the browser's signal takes.
+        Assert.Equal(first.UserHandle, second.UserHandle);
+        Assert.Equal(Base64Url.EncodeToString(first.UserHandle!), list.GetProperty("userId").GetString());
+    }
+
+    [Fact]
+    public async Task List_ReportsTheRelyingPartyIdAndHandleRegistrationSends_EvenWithNoPasskeys()
+    {
+        await using var web = await CreateAppAsync();
+        await SignedInUserAsync(web);
+        var begin = (await ReadJsonAsync(await web.Client.PostAsJsonAsync("/authstack/passkey/register/begin", new { })))
+            .GetProperty("options");
+
+        var list = await ReadJsonAsync(await web.Client.GetAsync(Devices));
+
+        Assert.Empty(list.GetProperty("devices").EnumerateArray());
+        Assert.Equal(begin.GetProperty("user").GetProperty("id").GetString(), list.GetProperty("userId").GetString());
+        Assert.Equal(begin.GetProperty("rp").GetProperty("id").GetString(), list.GetProperty("rpId").GetString());
+        Assert.NotEmpty(list.GetProperty("rpId").GetString()!);
+    }
+
+    [Fact]
     public async Task Devices_WithoutASession_AreRefused()
     {
         await using var web = await CreateAppAsync();

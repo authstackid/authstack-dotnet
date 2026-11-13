@@ -62,6 +62,12 @@ internal static class PasskeyEndpoints
             }
             : null;
 
+    /// <summary>The user handle every passkey of a user carries: the UTF-8 bytes of the user id. The
+    /// registration options send it as <c>user.id</c>, a sign-in checks it against the credential's
+    /// owner, and the device list reports it, so a browser can be told which passkeys the user still
+    /// has. One place, so the three can't drift apart.</summary>
+    internal static byte[] UserHandle(string userId) => Encoding.UTF8.GetBytes(userId);
+
     /// <summary>The app's PRF salt: SHA-256 of "authstack-prf-v1:" and the RP ID. Not a secret.</summary>
     internal static byte[] PrfSalt(string relyingPartyId) =>
         SHA256.HashData(Encoding.UTF8.GetBytes("authstack-prf-v1:" + relyingPartyId));

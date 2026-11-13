@@ -1,4 +1,3 @@
-using System.Text;
 using AuthStackId.AuthStack.Configuration;
 using AuthStackId.AuthStack.Models;
 using AuthStackId.AuthStack.Services;
@@ -84,7 +83,7 @@ internal static class PasskeySignInEndpoints
                     // the account the credential belongs to.
                     IsUserHandleOwnerOfCredentialIdCallback = (args, _) => Task.FromResult(
                         args.UserHandle is not null
-                        && args.UserHandle.AsSpan().SequenceEqual(Encoding.UTF8.GetBytes(credential.UserId))),
+                        && args.UserHandle.AsSpan().SequenceEqual(UserHandle(credential.UserId))),
                 }, context.RequestAborted);
             }
             catch (Fido2VerificationException ex) when (ex.Code == Fido2ErrorCode.InvalidSignCount)

@@ -296,7 +296,7 @@ internal static class PasskeyRegistrationEndpoints
         CredentialCreateOptions.Create(
             config,
             Base64Url.DecodeFromChars(challenge.Challenge),
-            new Fido2User { Id = Encoding.UTF8.GetBytes(challenge.UserId!), Name = name, DisplayName = displayName },
+            new Fido2User { Id = UserHandle(challenge.UserId!), Name = name, DisplayName = displayName },
             Selection,
             // "none": synced passkeys rarely send an attestation, and asking for one can add a
             // consent prompt. Checking authenticator models is not something AuthStack does yet.
