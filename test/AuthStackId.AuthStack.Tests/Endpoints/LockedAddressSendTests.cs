@@ -16,7 +16,9 @@ public class LockedAddressSendTests
     private const string MagicLinkSend = "/authstack/magic-link/send";
     private const string PasskeyCode = "/authstack/passkey/register/code";
 
-    private static readonly TimeSpan SendTime = TimeSpan.FromMilliseconds(500);
+    // Twice the default, so a locked address that waits the measured time can't be mistaken for one
+    // that waits the default.
+    private static readonly TimeSpan SendTime = EmailSendTime.Default * 2;
 
     // A timer may fire a little early, and two requests that do the same work still differ by what
     // the scheduler does, more so on a busy CI runner.

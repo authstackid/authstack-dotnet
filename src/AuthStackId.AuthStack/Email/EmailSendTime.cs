@@ -5,13 +5,13 @@ namespace AuthStackId.AuthStack.Email;
 /// response time doesn't tell a caller which addresses belong to locked accounts.</summary>
 internal sealed class EmailSendTime
 {
-    /// <summary>What a send is taken to cost until one is measured: about one SMTP or SES call. Each
-    /// instance of the app starts from it, a fresh AWS Lambda instance included.</summary>
-    internal static readonly TimeSpan Default = TimeSpan.FromMilliseconds(500);
-
     // Each send moves the average a fifth of the way to its own time: recent sends count most, and one
     // slow send, such as the first over a cold connection, doesn't set the wait for long.
     private const double Weight = 0.2;
+
+    /// <summary>What a send is taken to cost until one is measured: about one SMTP or SES call. Each
+    /// instance of the app starts from it, a fresh AWS Lambda instance included.</summary>
+    internal static readonly TimeSpan Default = TimeSpan.FromMilliseconds(500);
 
     private readonly Lock _lock = new();
     private TimeSpan? _average;
@@ -36,5 +36,5 @@ internal sealed class EmailSendTime
     }
 
     /// <summary>Waits as long as a send is expected to take, for an address that gets no email.</summary>
-    public Task WaitAsync() => Task.Delay(Expected);
+    public Task WaitAsync(CancellationToken ct = default) => Task.Delay(Expected, ct);
 }
