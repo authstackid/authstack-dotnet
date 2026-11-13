@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using AuthStackId.AuthStack.Configuration;
 using AuthStackId.AuthStack.Email;
 using AuthStackId.AuthStack.Models;
@@ -31,6 +32,7 @@ internal static class MagicLinkEndpoints
             IAuthStackUserQuery userQuery,
             IMagicLinkEmailTemplate template,
             IEmailSender emailSender,
+            EmailSendTimes sendTimes,
             IOptions<MagicLinkOptions> mlOptions,
             IOptions<AuthStackOptions> options,
             ILogger<AuthService> logger) =>
@@ -48,13 +50,10 @@ internal static class MagicLinkEndpoints
                     StatusCodes.Status429TooManyRequests, AuthStackErrorCodes.RateLimited,
                     "Too many sign-in links for this address. Try again later.");
 
-            // Same response either way — a locked address must read exactly like an unknown one.
-            var existingUser = await userQuery.FindByEmailAsync(email);
-            if (existingUser?.LockedAt is not null)
-                return LinkSent();
-
             // Only the hash is stored: the raw token is only in the email link, and in the request
-            // that posts it, so a leaked token table holds no link that works.
+            // that posts it, so a leaked token table holds no link that works. A locked address gets a
+            // token too, so it costs the store what any other address does. No one can use that token:
+            // its link is never sent, and verify refuses a locked account.
             var rawToken  = SecretTokens.New();
             var tokenHash = SecretTokens.Sha256Hex(rawToken);
             var expiresAt = DateTimeOffset.UtcNow.AddMinutes(opts.TokenTtlMinutes);
@@ -67,6 +66,16 @@ internal static class MagicLinkEndpoints
                 Ttl       = expiresAt.ToUnixTimeSeconds(),
             });
 
+            // Same response either way — a locked address must read exactly like an unknown one, in its
+            // time too: it gets no email, so it waits as long as building and sending one takes.
+            var existingUser = await userQuery.FindByEmailAsync(email);
+            if (existingUser?.LockedAt is not null)
+            {
+                await sendTimes.MagicLink.WaitAsync();
+                return LinkSent();
+            }
+
+            var started = Stopwatch.GetTimestamp();
             var link = BuildCallbackUrl(options.Value, rawToken);
             var ctx  = new MagicLinkTemplateContext
             {
@@ -104,6 +113,7 @@ internal static class MagicLinkEndpoints
                 logger.LogError(ex, "Magic-link email delivery failed for {Email}", email);
             }
 
+            sendTimes.MagicLink.Record(Stopwatch.GetElapsedTime(started));
             return LinkSent();
         });
 
@@ -161,7 +171,8 @@ internal static class MagicLinkEndpoints
     private static string BuildCallbackUrl(AuthStackOptions options, string rawToken) =>
         FrontendCallback.MagicLink(options, rawToken);
 
-    // The same answer for a new address, a known one and a locked one, which gets no link.
+    // The same answer for a new address, a known one and a locked one, which gets no link but waits
+    // as long as sending one takes.
     private static IResult LinkSent() =>
         ContractResults.Ok(new { message = "If the address can receive email, a sign-in link has been sent." });
 }

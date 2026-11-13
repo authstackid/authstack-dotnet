@@ -137,6 +137,10 @@ public static class ServiceCollectionExtensions
             services.AddSingleton<IMagicLinkEmailTemplate, DefaultMagicLinkEmailTemplate>();
             services.TryAddSingleton<IPasskeyCodeEmailTemplate, DefaultPasskeyCodeEmailTemplate>();
 
+            // How long each of the two emails takes to build and send, which a locked address waits
+            // instead of getting one.
+            services.AddSingleton<EmailSendTimes>();
+
             switch (magicLinkOpts.Sender.Type.ToLowerInvariant())
             {
                 case "smtp":

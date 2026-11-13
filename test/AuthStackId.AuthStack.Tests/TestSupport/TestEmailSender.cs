@@ -8,9 +8,13 @@ public class TestEmailSender : IEmailSender
 {
     public List<EmailMessage> Sent { get; } = [];
 
-    public Task SendAsync(EmailMessage message, CancellationToken ct = default)
+    /// <summary>How long each send takes, as a real transport's would. None by default.</summary>
+    public TimeSpan Delay { get; set; } = TimeSpan.Zero;
+
+    public async Task SendAsync(EmailMessage message, CancellationToken ct = default)
     {
+        if (Delay > TimeSpan.Zero)
+            await Task.Delay(Delay, ct);
         Sent.Add(message);
-        return Task.CompletedTask;
     }
 }
