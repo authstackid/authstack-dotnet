@@ -170,6 +170,16 @@ public class TestWebApp : IAsyncDisposable
 
     public IServiceScope GetServiceScope() => _app.Services.CreateScope();
 
+    /// <summary>Every route the app serves, AuthStack's and the app's own.</summary>
+    public IReadOnlyList<RouteEndpoint> Routes =>
+        ((IEndpointRouteBuilder)_app).DataSources.SelectMany(source => source.Endpoints).OfType<RouteEndpoint>().ToList();
+
+    /// <summary>A client with no cookie jar whose responses are not checked against the endpoint
+    /// contract: for a test that sends every route requests no real caller would, and cares about a
+    /// header on the answer, whatever it is.</summary>
+    public HttpClient CreateUncheckedClient() =>
+        new(_app.GetTestServer().CreateHandler()) { BaseAddress = new Uri("http://localhost") };
+
     /// <summary>A client of the same server with no cookie jar: someone else's machine, holding
     /// none of the cookies the browser behind <see cref="Client"/> collected.</summary>
     public HttpClient CreateBareClient() =>

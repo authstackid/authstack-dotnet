@@ -28,6 +28,9 @@
     <PackageReference Include="AWSSDK.DynamoDBv2" Version="3.7.513.3" />
     <PackageReference Include="AWSSDK.SimpleEmailV2" Version="3.7.401" />
     <PackageReference Include="Fido2" Version="4.3.1" />
+    <!-- Ed25519, to check a license key's signature. Fido2 already brings it in; named here because the
+         license check calls it directly. -->
+    <PackageReference Include="NSec.Cryptography" Version="25.4.0" />
     <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.12" />
     <PackageReference Include="System.IdentityModel.Tokens.Jwt" Version="8.19.2" />
     <PackageReference Include="Microsoft.IdentityModel.Protocols.OpenIdConnect" Version="8.19.2" />
@@ -37,6 +40,19 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="AuthStackId.AuthStack.Tests" />
+  </ItemGroup>
+
+  <!-- The public keys a license key may be signed with: comma-separated 32-byte Ed25519 public keys in
+       hex, given to a package build as -p:AuthStackLicensePublicKeys=... and compiled into the assembly.
+       One key works as written. With several, write each comma as %2C, since MSBuild reads a comma on its
+       command line as the start of another property, or set AuthStackLicensePublicKeys in the environment.
+       A build given none trusts no license key, so every key is refused as unknown. They are never read
+       from configuration, which would let anyone sign their own license. -->
+  <ItemGroup>
+    <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+      <_Parameter1>AuthStack.LicensePublicKeys</_Parameter1>
+      <_Parameter2>$(AuthStackLicensePublicKeys)</_Parameter2>
+    </AssemblyAttribute>
   </ItemGroup>
 
   <!-- The admin page and its assets: a frozen copy of authstack-ui's dist/admin, refreshed by its
