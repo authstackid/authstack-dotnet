@@ -40,7 +40,9 @@ The settings go in `appsettings.json`, under `AuthStack`:
 allowed origin, so it must match the browser's origin exactly: scheme, host and port. When set, both are absolute
 `http` or `https` URLs with no query or fragment, and the app refuses to start with anything else. A trailing slash is
 trimmed; your own CORS policy reads `FrontendUrl` as written, so trim it there too. `FrontendCallbackPath`,
-`/auth/callback` by default, is the frontend route every sign-in ends on.
+`/auth/callback` by default, is the frontend route every sign-in ends on. `LicenseKey` is the license key from the
+portal: with a valid one the `X-AuthStack` header says `ok` and the sign-in component drops its credit. A missing,
+invalid or expired key is a warning in the log, never a failure.
 
 Each provider is an entry under `Providers`, keyed by the id the frontend's `signInItems` use. `google`, `github`
 and `microsoft` are known by their id; any other id is an OpenID Connect provider with `Type` `oidc` and a

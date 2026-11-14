@@ -10,7 +10,8 @@ namespace AuthStackId.AuthStack.Licensing;
 /// The keys are compiled in, never read from configuration: a setting that could add a trusted key
 /// would let anyone sign their own license. A package build passes them as the MSBuild property
 /// <c>AuthStackLicensePublicKeys</c>, comma-separated 32-byte public keys in hex, which the project
-/// writes into the assembly's metadata. A build given none trusts nothing, so every key it is
+/// writes into the assembly's metadata. Several keys on the command line need each comma written as
+/// <c>%2C</c>, or the property set in the environment. A build given none trusts nothing, so every key it is
 /// handed is <see cref="LicenseKeyStatus.UnknownKey"/>. Keeping several makes a signing key's
 /// rotation possible: the new key is added to the build, keys signed with the old one keep
 /// working, and the old one is dropped after the keys it signed have run out.

@@ -197,11 +197,11 @@ public sealed class LicenseKeyVerifierTests : IDisposable
         Assert.Equal(LicenseKeyStatus.Malformed, Check(key).Status);
     }
 
-    // The token the portal's signer must produce, byte for byte, from a fixed seed and fixed
-    // claims. Lpdf pairs its engine with the portal the same way: each side's tests only ever used
-    // its own convention, until the portal signed the Base64 text of the payload while the engine
-    // verified the decoded bytes, and every key issued was unverifiable. The AuthStack signer in the
-    // portal reproduces this token in a test of its own.
+    // The token the portal's signer must produce, byte for byte, from a fixed seed and fixed claims.
+    // A signer and a verifier can each pass their own tests and still disagree about the envelope,
+    // such as whether the signature covers the payload's Base64 text or its decoded bytes, and then no
+    // key that is issued verifies. One token pinned on both sides makes either side's change fail the
+    // other's build. The portal's AuthStack signer has to reproduce it.
     //
     // The seed is RFC 8032's test vector 1, so its public key is the one in the Lpdf engine's
     // golden token as well. The claims are written in the portal's order.

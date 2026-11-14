@@ -44,6 +44,8 @@
 
   <!-- The public keys a license key may be signed with: comma-separated 32-byte Ed25519 public keys in
        hex, given to a package build as -p:AuthStackLicensePublicKeys=... and compiled into the assembly.
+       One key works as written. With several, write each comma as %2C, since MSBuild reads a comma on its
+       command line as the start of another property, or set AuthStackLicensePublicKeys in the environment.
        A build given none trusts no license key, so every key is refused as unknown. They are never read
        from configuration, which would let anyone sign their own license. -->
   <ItemGroup>

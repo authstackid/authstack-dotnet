@@ -32,6 +32,8 @@ internal static class LicenseKeyVerifier
     /// customers for new keys, and the portal's product setting says the same number.</summary>
     public const int MajorVersion = 1;
 
+    private const int Ed25519SignatureLength = 64;
+
     /// <summary>Checks <paramref name="token"/> against <paramref name="trusted"/>.</summary>
     /// <param name="token">The license key as the app was given it, or null or blank for none.</param>
     /// <param name="trusted">The public keys this build trusts.</param>
@@ -90,8 +92,6 @@ internal static class LicenseKeyVerifier
 
         return new LicenseKeyReport(LicenseKeyStatus.Licensed, tier, expires);
     }
-
-    private const int Ed25519SignatureLength = 64;
 
     private static bool TrySplit(string token, out byte[] payload, out byte[] signature)
     {
