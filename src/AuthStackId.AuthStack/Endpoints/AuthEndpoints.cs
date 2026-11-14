@@ -1,4 +1,5 @@
 using AuthStackId.AuthStack.Configuration;
+using AuthStackId.AuthStack.Licensing;
 using AuthStackId.AuthStack.Providers;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Routing;
@@ -22,6 +23,11 @@ public static class AuthEndpoints
         string prefix = "authstack")
     {
         var group = app.MapGroup(prefix);
+
+        // Every response of every route below, errors and redirects included, carries X-AuthStack.
+        // Resolving the license here is what checks the key, so a bad one is in the log at startup.
+        app.ServiceProvider.GetRequiredService<LicenseHeaderRoutes>().Add(prefix);
+        group.WithLicenseHeader(app.ServiceProvider.GetRequiredService<AuthStackLicense>());
 
         // OAuth sub-group isolates provider-redirected routes from flow-agnostic routes
         // (exchange, register, refresh, logout) so SAML and magic-link can sit alongside without overlap.

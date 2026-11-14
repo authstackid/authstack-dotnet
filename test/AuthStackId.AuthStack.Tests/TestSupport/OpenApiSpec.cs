@@ -142,7 +142,8 @@ public sealed partial class OpenApiSpec
                     foreach (var response in listed.EnumerateObject())
                     {
                         var pointer = $"/paths/{EscapeToken(path.Name)}/{method.Name}/responses/{EscapeToken(response.Name)}";
-                        responses[response.Name] = new SpecResponse(response.Name, JsonSchemaPointer(document, pointer));
+                        responses[response.Name] = new SpecResponse(
+                            response.Name, JsonSchemaPointer(document, pointer), ListsHeader(document, pointer, "X-AuthStack"));
                     }
                 }
 
@@ -150,6 +151,16 @@ public sealed partial class OpenApiSpec
             }
         }
         return operations;
+    }
+
+    /// <summary>Whether a response lists a header, following a response <c>$ref</c>.</summary>
+    private static bool ListsHeader(JsonElement document, string responsePointer, string header)
+    {
+        var response = Resolve(document, responsePointer);
+        if (response.TryGetProperty("$ref", out var reference))
+            response = Resolve(document, reference.GetString()!.TrimStart('#'));
+
+        return response.TryGetProperty("headers", out var headers) && headers.TryGetProperty(header, out _);
     }
 
     /// <summary>The pointer to a response's <c>application/json</c> schema, following a response

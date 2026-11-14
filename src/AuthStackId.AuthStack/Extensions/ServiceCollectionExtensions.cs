@@ -4,6 +4,7 @@ using AuthStackId.AuthStack.Configuration;
 using AuthStackId.AuthStack.Email;
 using AuthStackId.AuthStack.Email.Senders;
 using AuthStackId.AuthStack.Hooks;
+using AuthStackId.AuthStack.Licensing;
 using AuthStackId.AuthStack.Providers;
 using AuthStackId.AuthStack.Providers.GitHub;
 using AuthStackId.AuthStack.Providers.Google;
@@ -14,6 +15,7 @@ using AuthStackId.AuthStack.Storage;
 using AuthStackId.AuthStack.Storage.Dynamo;
 using AuthStackId.AuthStack.Storage.InMemory;
 using Fido2NetLib;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -44,6 +46,15 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<IValidateOptions<AuthStackOptions>, AuthStackOptionsValidator>();
         services.AddSingleton<IValidateOptions<AuthStackOptions>, BackendUrlValidator>();
         services.AddOptions<AuthStackOptions>().ValidateOnStart();
+
+        // The license key is checked once, when the routes are mapped, and the answer is what the
+        // X-AuthStack header says. TryAdd for the clock and the keys, so a test can bring its own.
+        services.TryAddSingleton(TimeProvider.System);
+        services.TryAddSingleton(_ => TrustedLicenseKeys.FromAssembly());
+        services.AddSingleton<AuthStackLicense>();
+        services.AddSingleton<LicenseHeaderRoutes>();
+        // In front of the app's own middleware, so the header and its CORS exposure are written last.
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IStartupFilter, LicenseHeaderStartupFilter>());
 
         services.AddScoped<IAuthService, AuthService>();
         services.AddScoped<IAuthStackUserAdmin, AuthStackUserAdmin>();

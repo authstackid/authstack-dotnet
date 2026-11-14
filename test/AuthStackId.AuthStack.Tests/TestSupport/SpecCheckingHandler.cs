@@ -15,8 +15,8 @@ namespace AuthStackId.AuthStack.Tests.TestSupport;
 /// </para>
 /// <para>
 /// The admin area is the .NET package's own and not in the contract, so its routes are not checked.
-/// Nor is the <c>X-AuthStack</c> header the contract requires on every response, which AuthStack
-/// doesn't send yet.
+/// A response the contract lists with the <c>X-AuthStack</c> header must carry it, with one of its
+/// three values, and expose it to a page on another origin.
 /// </para>
 /// </remarks>
 internal sealed class SpecCheckingHandler(HttpMessageHandler inner, OpenApiSpec spec, string prefix)
@@ -87,11 +87,34 @@ internal sealed class SpecCheckingHandler(HttpMessageHandler inner, OpenApiSpec 
             return [$"the contract lists {string.Join(", ", operation.Responses.Keys)} for it, not {status}"];
 
         var problems = new List<string>();
+        if (listed.ListsLicenseHeader)
+            problems.AddRange(CheckLicenseHeader(response));
         if (listed.SchemaPointer is not null)
             problems.AddRange(await CheckBodyAsync(response, listed.SchemaPointer));
         if (response.Headers.Location is { } location)
             problems.AddRange(CheckRedirect(location));
         return problems;
+    }
+
+    /// <summary>The contract requires <c>X-AuthStack</c> on a response that lists it, with one of
+    /// the three values it names, and in <c>Access-Control-Expose-Headers</c>.</summary>
+    private static IEnumerable<string> CheckLicenseHeader(HttpResponseMessage response)
+    {
+        if (!response.Headers.TryGetValues("X-AuthStack", out var values))
+        {
+            yield return "the contract requires an X-AuthStack header, and the response has none";
+            yield break;
+        }
+
+        var value = values.Single();
+        if (value is not ("ok" or "unregistered" or "expired"))
+            yield return $"X-AuthStack is '{value}', not ok, unregistered or expired";
+
+        var exposed = response.Headers.TryGetValues("Access-Control-Expose-Headers", out var listed)
+            ? string.Join(",", listed).Split(',', StringSplitOptions.TrimEntries)
+            : [];
+        if (!exposed.Contains("X-AuthStack", StringComparer.OrdinalIgnoreCase))
+            yield return "X-AuthStack is not in Access-Control-Expose-Headers, so a page on another origin cannot read it";
     }
 
     private async Task<IReadOnlyList<string>> CheckBodyAsync(HttpResponseMessage response, string schemaPointer)
