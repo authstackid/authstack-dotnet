@@ -31,7 +31,7 @@ public class PasskeyDevicesEndpointsTests
         web.UseBearerToken(await web.IssueAdminTokenAsync(user.UserId, user.Email, user.Name));
 
     private static async Task AddPasskeyAsync(TestWebApp web, TestAuthenticator authenticator) =>
-        (await RegisterAsync(web, authenticator, new { })).EnsureSuccessStatusCode();
+        (await RegisterAsync(web, authenticator)).EnsureSuccessStatusCode();
 
     private static Task<HttpResponseMessage> RenameAsync(TestWebApp web, string credentialId, string? name) =>
         web.Client.PatchAsJsonAsync($"{Devices}/{credentialId}", new { name });
@@ -101,7 +101,7 @@ public class PasskeyDevicesEndpointsTests
     {
         await using var web = await CreateAppAsync();
         await SignedInUserAsync(web);
-        var begin = (await ReadJsonAsync(await web.Client.PostAsJsonAsync("/authstack/passkey/register/begin", new { })))
+        var begin = (await ReadJsonAsync(await web.Client.PostAsync("/authstack/passkey/register/begin", null)))
             .GetProperty("options");
 
         var list = await ReadJsonAsync(await web.Client.GetAsync(Devices));
@@ -310,17 +310,6 @@ public class PasskeyDevicesEndpointsTests
         Assert.NotEqual(signedIn, rotated);
         Assert.Equal(IdOf(authenticator), (await SessionAsync(web, signedIn))!.CredentialId);
         Assert.Equal(IdOf(authenticator), (await SessionAsync(web, rotated))!.CredentialId);
-    }
-
-    [Fact]
-    public async Task SignUpByCode_RecordsThePasskeyOnItsSession()
-    {
-        await using var web = await CreateAppAsync();
-        using var authenticator = new TestAuthenticator();
-
-        (await RegisterByCodeAsync(web, authenticator, "new@example.com")).EnsureSuccessStatusCode();
-
-        Assert.Equal(IdOf(authenticator), (await SessionAsync(web, web.GetRefreshToken()))!.CredentialId);
     }
 
     [Fact]

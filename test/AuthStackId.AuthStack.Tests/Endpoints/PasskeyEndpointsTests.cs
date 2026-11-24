@@ -1,13 +1,10 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
-using System.Text.RegularExpressions;
-using AuthStackId.AuthStack.Configuration;
 using AuthStackId.AuthStack.Models;
 using AuthStackId.AuthStack.Storage;
 using AuthStackId.AuthStack.Tests.TestSupport;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Options;
 
 namespace AuthStackId.AuthStack.Tests.Endpoints;
 
@@ -33,21 +30,13 @@ public class PasskeyEndpointsTests
         });
     }
 
-    internal static async Task<string> RequestCodeAsync(TestWebApp web, string email)
-    {
-        var sent = web.EmailSender!.Sent.Count;
-        var response = await web.Client.PostAsJsonAsync("/authstack/passkey/register/code", new { email });
-        response.EnsureSuccessStatusCode();
-        return Regex.Match(web.EmailSender.Sent[sent].Text!, @"\b(\d{6})\b").Groups[1].Value;
-    }
-
     internal static async Task<JsonElement> ReadJsonAsync(HttpResponseMessage response) =>
         await response.Content.ReadFromJsonAsync<JsonElement>();
 
-    internal static async Task<HttpResponseMessage> RegisterAsync(
-        TestWebApp web, TestAuthenticator authenticator, object beginBody)
+    /// <summary>Both steps of adding a passkey, as whoever the client's bearer token names.</summary>
+    internal static async Task<HttpResponseMessage> RegisterAsync(TestWebApp web, TestAuthenticator authenticator)
     {
-        var begin = await web.Client.PostAsJsonAsync("/authstack/passkey/register/begin", beginBody);
+        var begin = await web.Client.PostAsync("/authstack/passkey/register/begin", null);
         begin.EnsureSuccessStatusCode();
         var json = await ReadJsonAsync(begin);
         return await web.Client.PostAsJsonAsync("/authstack/passkey/register/complete", new
@@ -57,10 +46,33 @@ public class PasskeyEndpointsTests
         });
     }
 
-    internal static async Task<HttpResponseMessage> RegisterByCodeAsync(TestWebApp web, TestAuthenticator authenticator, string email)
+    /// <summary>Seeds an account for the address and adds the authenticator's passkey to it, signed in
+    /// as that account the way a person who signed in by magic link or a provider is. The client is
+    /// left with no bearer token, so what follows is a fresh visit.</summary>
+    internal static async Task<AuthStackUser> AddPasskeyAsync(TestWebApp web, TestAuthenticator authenticator, string email)
     {
-        var code = await RequestCodeAsync(web, email);
-        return await RegisterAsync(web, authenticator, new { email, code });
+        var user = await SeedUserAsync(web, email);
+        web.UseBearerToken(await web.IssueAdminTokenAsync(user.UserId, user.Email, user.Name));
+        try
+        {
+            var added = await RegisterAsync(web, authenticator);
+            Assert.Equal(HttpStatusCode.NoContent, added.StatusCode);
+        }
+        finally
+        {
+            web.UseBearerToken(null);
+        }
+        return user;
+    }
+
+    /// <summary>The options of a register/begin made as a seeded account, signed in.</summary>
+    private static async Task<JsonElement> RegisterOptionsAsync(TestWebApp web)
+    {
+        var user = await SeedUserAsync(web, "a@example.com");
+        web.UseBearerToken(await web.IssueAdminTokenAsync(user.UserId, user.Email, user.Name));
+        var begin = await web.Client.PostAsync("/authstack/passkey/register/begin", null);
+        begin.EnsureSuccessStatusCode();
+        return (await ReadJsonAsync(begin)).GetProperty("options");
     }
 
     internal static async Task<HttpResponseMessage> SignInAsync(TestWebApp web, TestAuthenticator authenticator)
@@ -78,239 +90,6 @@ public class PasskeyEndpointsTests
     internal static string SubjectOf(string accessToken) =>
         new System.IdentityModel.Tokens.Jwt.JwtSecurityTokenHandler().ReadJwtToken(accessToken).Subject;
 
-    // ── Sign-up by email code ────────────────────────────────────────────────
-
-    [Fact]
-    public async Task Register_NewEmailWithCode_CreatesAccountAndSignsIn()
-    {
-        await using var web = await CreateAppAsync();
-        using var authenticator = new TestAuthenticator();
-
-        var response = await RegisterByCodeAsync(web, authenticator, "new@example.com");
-
-        response.EnsureSuccessStatusCode();
-        var body = await ReadJsonAsync(response);
-        Assert.False(string.IsNullOrEmpty(body.GetProperty("accessToken").GetString()));
-        Assert.NotNull(web.GetRefreshToken());
-        var (user, provider, isNew) = Assert.Single(web.Hooks.SignInCalls);
-        Assert.Equal("new@example.com", user.Email);
-        Assert.Equal("passkey", provider);
-        Assert.True(isNew);
-    }
-
-    [Fact]
-    public async Task Register_ExistingEmailWithCode_AddsPasskeyToThatAccount()
-    {
-        await using var web = await CreateAppAsync();
-        using var authenticator = new TestAuthenticator();
-        var seeded = await SeedUserAsync(web, "known@example.com");
-
-        var response = await RegisterByCodeAsync(web, authenticator, "known@example.com");
-
-        response.EnsureSuccessStatusCode();
-        Assert.Equal(seeded.UserId, SubjectOf((await ReadJsonAsync(response)).GetProperty("accessToken").GetString()!));
-        Assert.False(web.Hooks.SignInCalls[0].IsNew);
-    }
-
-    [Fact]
-    public async Task RegisterBegin_OptionsAskForDiscoverableVerifiedEs256OrRs256WithNoAttestation()
-    {
-        await using var web = await CreateAppAsync();
-        var code = await RequestCodeAsync(web, "new@example.com");
-
-        var begin = await web.Client.PostAsJsonAsync("/authstack/passkey/register/begin", new { email = "new@example.com", code });
-
-        var options = (await ReadJsonAsync(begin)).GetProperty("options");
-        Assert.Equal("localhost", options.GetProperty("rp").GetProperty("id").GetString());
-        Assert.Equal("none", options.GetProperty("attestation").GetString());
-        Assert.Equal("required", options.GetProperty("authenticatorSelection").GetProperty("residentKey").GetString());
-        Assert.Equal("required", options.GetProperty("authenticatorSelection").GetProperty("userVerification").GetString());
-        Assert.Equal([-7, -257], options.GetProperty("pubKeyCredParams").EnumerateArray().Select(p => p.GetProperty("alg").GetInt32()));
-    }
-
-    [Fact]
-    public async Task RequestCode_AnswersTheSameForKnownUnknownAndLockedEmails()
-    {
-        await using var web = await CreateAppAsync();
-        await SeedUserAsync(web, "known@example.com");
-        await SeedUserAsync(web, "locked@example.com", lockedAt: DateTimeOffset.UtcNow.ToString("O"));
-
-        var bodies = new List<string>();
-        foreach (var email in new[] { "known@example.com", "unknown@example.com", "locked@example.com" })
-        {
-            var response = await web.Client.PostAsJsonAsync("/authstack/passkey/register/code", new { email });
-            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-            bodies.Add(await response.Content.ReadAsStringAsync());
-        }
-
-        Assert.Single(bodies.Distinct());
-        // The locked address gets no email, though its answer is the same.
-        Assert.Equal(2, web.EmailSender!.Sent.Count);
-    }
-
-    [Theory]
-    [InlineData("x <victim@example.com>")]
-    [InlineData("\"x\" <victim@example.com>")]
-    [InlineData("victim@example.com (note)")]
-    public async Task Code_request_refuses_an_address_with_a_display_name_and_sends_nothing(string email)
-    {
-        // The same rule as the magic link: kept whole, each spelling would be another key for the
-        // per-address send limit, and so another code to the same inbox.
-        await using var web = await CreateAppAsync();
-
-        var response = await web.Client.PostAsJsonAsync("/authstack/passkey/register/code", new { email });
-
-        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
-        Assert.Equal("invalid_email", (await ReadJsonAsync(response)).GetProperty("error").GetString());
-        Assert.Empty(web.EmailSender!.Sent);
-    }
-
-    [Fact]
-    public async Task RequestCode_FourthRequestWithinTenMinutes_IsRateLimited()
-    {
-        await using var web = await CreateAppAsync();
-
-        for (var i = 0; i < 3; i++)
-            (await web.Client.PostAsJsonAsync("/authstack/passkey/register/code", new { email = "a@example.com" })).EnsureSuccessStatusCode();
-        var fourth = await web.Client.PostAsJsonAsync("/authstack/passkey/register/code", new { email = "a@example.com" });
-
-        Assert.Equal(HttpStatusCode.TooManyRequests, fourth.StatusCode);
-        Assert.Equal("rate_limited", (await ReadJsonAsync(fourth)).GetProperty("error").GetString());
-    }
-
-    [Fact]
-    public async Task RequestCode_ConfiguredLimit_IsUsed()
-    {
-        await using var web = await TestWebApp.CreateAsync(
-            includeMagicLink: true,
-            includePasskeys: true,
-            extraConfig: new Dictionary<string, string?>
-            {
-                ["AuthStack:Providers:passkey:CodeSendLimit:MaxSends"] = "1",
-            });
-
-        (await web.Client.PostAsJsonAsync("/authstack/passkey/register/code", new { email = "a@example.com" })).EnsureSuccessStatusCode();
-        var second = await web.Client.PostAsJsonAsync("/authstack/passkey/register/code", new { email = "a@example.com" });
-
-        Assert.Equal(HttpStatusCode.TooManyRequests, second.StatusCode);
-    }
-
-    [Fact]
-    public async Task CodeSendLimit_DefaultsToThreePerHour()
-    {
-        await using var web = await CreateAppAsync();
-        using var scope = web.GetServiceScope();
-
-        var limit = scope.ServiceProvider.GetRequiredService<IOptions<PasskeyOptions>>().Value.CodeSendLimit;
-
-        Assert.Equal(3, limit.MaxSends);
-        Assert.Equal(TimeSpan.FromHours(1), limit.Window);
-    }
-
-    [Theory]
-    [InlineData("MaxSends")]
-    [InlineData("WindowMinutes")]
-    public async Task CodeSendLimit_BelowOne_IsRefusedAtStartup(string setting)
-    {
-        var error = await Assert.ThrowsAsync<OptionsValidationException>(() => TestWebApp.CreateAsync(
-            includeMagicLink: true,
-            includePasskeys: true,
-            extraConfig: new Dictionary<string, string?>
-            {
-                [$"AuthStack:Providers:passkey:CodeSendLimit:{setting}"] = "0",
-            }));
-
-        Assert.Contains($"CodeSendLimit {setting} must be greater than zero", error.Message);
-    }
-
-    [Fact]
-    public async Task RegisterBegin_WrongCode_IsRefused()
-    {
-        await using var web = await CreateAppAsync();
-        var code = await RequestCodeAsync(web, "a@example.com");
-        var wrong = code == "000000" ? "111111" : "000000";
-
-        var response = await web.Client.PostAsJsonAsync("/authstack/passkey/register/begin", new { email = "a@example.com", code = wrong });
-
-        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
-        Assert.Equal("code_invalid", (await ReadJsonAsync(response)).GetProperty("error").GetString());
-    }
-
-    [Fact]
-    public async Task RegisterBegin_AfterFiveWrongTries_TheRightCodeIsVoid()
-    {
-        await using var web = await CreateAppAsync();
-        var code = await RequestCodeAsync(web, "a@example.com");
-        var wrong = code == "000000" ? "111111" : "000000";
-
-        for (var i = 0; i < 5; i++)
-            await web.Client.PostAsJsonAsync("/authstack/passkey/register/begin", new { email = "a@example.com", code = wrong });
-        var right = await web.Client.PostAsJsonAsync("/authstack/passkey/register/begin", new { email = "a@example.com", code });
-
-        Assert.Equal(HttpStatusCode.BadRequest, right.StatusCode);
-    }
-
-    [Fact]
-    public async Task RegisterBegin_CodeIsSingleUse()
-    {
-        await using var web = await CreateAppAsync();
-        var code = await RequestCodeAsync(web, "a@example.com");
-
-        (await web.Client.PostAsJsonAsync("/authstack/passkey/register/begin", new { email = "a@example.com", code })).EnsureSuccessStatusCode();
-        var again = await web.Client.PostAsJsonAsync("/authstack/passkey/register/begin", new { email = "a@example.com", code });
-
-        Assert.Equal(HttpStatusCode.BadRequest, again.StatusCode);
-    }
-
-    [Fact]
-    public async Task RegisterBegin_LockedAccountWithRightCode_IsRefused()
-    {
-        await using var web = await CreateAppAsync();
-        await SeedUserAsync(web, "locked@example.com", lockedAt: DateTimeOffset.UtcNow.ToString("O"));
-        // The endpoint sends no email to a locked address, so the code goes into the store directly.
-        await PutCodeAsync(web, "locked@example.com", "123456");
-
-        var response = await web.Client.PostAsJsonAsync("/authstack/passkey/register/begin", new { email = "locked@example.com", code = "123456" });
-
-        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
-        Assert.Equal("user_locked", (await ReadJsonAsync(response)).GetProperty("error").GetString());
-    }
-
-    private const string TestJwtSecret = "test-secret-must-be-at-least-32-chars!!";
-
-    // The code, hashed the way the endpoint hashes: with a key of its own, derived from JwtSecret.
-    private static string HashedCode(string email, string code, bool keyedWithTheSecretItself = false)
-    {
-        var secret = System.Text.Encoding.UTF8.GetBytes(TestJwtSecret);
-        var key = keyedWithTheSecretItself
-            ? secret
-            : System.Security.Cryptography.HMACSHA256.HashData(secret, "authstack-passkey-email-code"u8);
-        return Convert.ToHexString(System.Security.Cryptography.HMACSHA256.HashData(
-            key, System.Text.Encoding.UTF8.GetBytes($"passkey-email-code:{email}:{code}"))).ToLowerInvariant();
-    }
-
-    // Stores a known code for an address the endpoint won't email, hashed the way the endpoint hashes.
-    private static async Task PutCodeAsync(TestWebApp web, string email, string code, bool keyedWithTheSecretItself = false)
-    {
-        using var scope = web.GetServiceScope();
-        var store = scope.ServiceProvider.GetRequiredService<IAuthStackChallengeStore>();
-        await store.PutEmailCodeAsync(
-            email, HashedCode(email, code, keyedWithTheSecretItself), DateTimeOffset.UtcNow.AddMinutes(10), new PasskeyOptions().CodeSendLimit);
-    }
-
-    [Fact]
-    public async Task Register_RefusesACodeHashedWithJwtSecretItself()
-    {
-        // The code table is keyed with a key derived for this purpose. A hash made with JwtSecret
-        // directly, the key an app's own JWT setup may use, does not match.
-        await using var web = await CreateAppAsync();
-        await PutCodeAsync(web, "a@example.com", "123456", keyedWithTheSecretItself: true);
-
-        var response = await web.Client.PostAsJsonAsync("/authstack/passkey/register/begin", new { email = "a@example.com", code = "123456" });
-
-        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
-    }
-
     // ── Adding a passkey while signed in ─────────────────────────────────────
 
     [Fact]
@@ -321,7 +100,7 @@ public class PasskeyEndpointsTests
         var seeded = await SeedUserAsync(web, "oauth@example.com");
         web.UseBearerToken(await web.IssueAdminTokenAsync(seeded.UserId, seeded.Email, seeded.Name));
 
-        var added = await RegisterAsync(web, authenticator, new { });
+        var added = await RegisterAsync(web, authenticator);
         web.UseBearerToken(null);
         var signedIn = await SignInAsync(web, authenticator);
 
@@ -331,14 +110,138 @@ public class PasskeyEndpointsTests
     }
 
     [Fact]
-    public async Task RegisterBegin_WithNoCodeAndNoSession_IsRefused()
+    public async Task Register_SignedInUser_MakesNoSessionAndRunsNoSignInHook()
+    {
+        // The user already has a session: adding a passkey signs nobody in.
+        await using var web = await CreateAppAsync();
+        using var authenticator = new TestAuthenticator();
+
+        await AddPasskeyAsync(web, authenticator, "a@example.com");
+
+        Assert.Null(web.GetRefreshToken());
+        Assert.Empty(web.Hooks.SignInCalls);
+    }
+
+    [Fact]
+    public async Task RegisterBegin_OptionsAskForDiscoverableVerifiedEs256OrRs256WithNoAttestation()
     {
         await using var web = await CreateAppAsync();
 
-        var response = await web.Client.PostAsJsonAsync("/authstack/passkey/register/begin", new { });
+        var options = await RegisterOptionsAsync(web);
+
+        Assert.Equal("localhost", options.GetProperty("rp").GetProperty("id").GetString());
+        Assert.Equal("a@example.com", options.GetProperty("user").GetProperty("name").GetString());
+        Assert.Equal("none", options.GetProperty("attestation").GetString());
+        Assert.Equal("required", options.GetProperty("authenticatorSelection").GetProperty("residentKey").GetString());
+        Assert.Equal("required", options.GetProperty("authenticatorSelection").GetProperty("userVerification").GetString());
+        Assert.Equal([-7, -257], options.GetProperty("pubKeyCredParams").EnumerateArray().Select(p => p.GetProperty("alg").GetInt32()));
+    }
+
+    [Fact]
+    public async Task RegisterBegin_WithNoSession_IsRefused()
+    {
+        await using var web = await CreateAppAsync();
+
+        var response = await web.Client.PostAsync("/authstack/passkey/register/begin", null);
 
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
         Assert.Equal("sign_in_required", (await ReadJsonAsync(response)).GetProperty("error").GetString());
+    }
+
+    [Fact]
+    public async Task RegisterBegin_IgnoresAnEmailAndCodeInTheBody_AndStillNeedsASession()
+    {
+        // Sign-up by an emailed code is gone: an address in the body proves nothing and makes nothing.
+        await using var web = await CreateAppAsync();
+        await SeedUserAsync(web, "known@example.com");
+
+        var response = await web.Client.PostAsJsonAsync(
+            "/authstack/passkey/register/begin", new { email = "known@example.com", code = "123456" });
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.Equal("sign_in_required", (await ReadJsonAsync(response)).GetProperty("error").GetString());
+    }
+
+    [Fact]
+    public async Task RegisterBegin_WithATokenForAnAccountThatIsGone_IsRefused()
+    {
+        await using var web = await CreateAppAsync();
+        web.UseBearerToken(await web.IssueAdminTokenAsync("gone", "gone@example.com", "Gone"));
+
+        var response = await web.Client.PostAsync("/authstack/passkey/register/begin", null);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.Equal("sign_in_required", (await ReadJsonAsync(response)).GetProperty("error").GetString());
+    }
+
+    [Fact]
+    public async Task RegisterBegin_LockedSignedInUser_IsRefused()
+    {
+        await using var web = await CreateAppAsync();
+        var locked = await SeedUserAsync(web, "locked@example.com", lockedAt: DateTimeOffset.UtcNow.ToString("O"));
+        web.UseBearerToken(await web.IssueAdminTokenAsync(locked.UserId, locked.Email, locked.Name));
+
+        var response = await web.Client.PostAsync("/authstack/passkey/register/begin", null);
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Equal("user_locked", (await ReadJsonAsync(response)).GetProperty("error").GetString());
+    }
+
+    [Fact]
+    public async Task RegisterComplete_UserLockedSinceBegin_IsRefusedAndStoresNoPasskey()
+    {
+        await using var web = await CreateAppAsync();
+        using var authenticator = new TestAuthenticator();
+        var user = await SeedUserAsync(web, "a@example.com");
+        web.UseBearerToken(await web.IssueAdminTokenAsync(user.UserId, user.Email, user.Name));
+        var begin = await ReadJsonAsync(await web.Client.PostAsync("/authstack/passkey/register/begin", null));
+        using (var scope = web.GetServiceScope())
+        {
+            var users = scope.ServiceProvider.GetRequiredService<IAuthStackUserStore>();
+            user.LockedAt = DateTimeOffset.UtcNow.ToString("O");
+            await users.SaveAsync(user);
+        }
+
+        var response = await web.Client.PostAsJsonAsync("/authstack/passkey/register/complete", new
+        {
+            challengeId = begin.GetProperty("challengeId").GetString(),
+            credential = authenticator.Create(begin.GetProperty("options")),
+        });
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        using var check = web.GetServiceScope();
+        Assert.Empty(await check.ServiceProvider.GetRequiredService<IAuthStackCredentialStore>().GetForUserAsync(user.UserId));
+    }
+
+    [Fact]
+    public async Task RegisterComplete_WithASignInChallenge_IsRefused()
+    {
+        // A login/begin challenge names no user, so it can't make an account or add a passkey to one.
+        await using var web = await CreateAppAsync();
+        using var authenticator = new TestAuthenticator();
+        var login = await ReadJsonAsync(await web.Client.PostAsync("/authstack/passkey/login/begin", null));
+        var register = await RegisterOptionsAsync(web);
+
+        var response = await web.Client.PostAsJsonAsync("/authstack/passkey/register/complete", new
+        {
+            challengeId = login.GetProperty("challengeId").GetString(),
+            credential = authenticator.Create(register),
+        });
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal("challenge_invalid", (await ReadJsonAsync(response)).GetProperty("error").GetString());
+    }
+
+    [Fact]
+    public async Task CodeRoute_IsNotServed()
+    {
+        // A passkey is added once signed in, so there is no route that emails a code to sign up with.
+        await using var web = await CreateAppAsync();
+
+        var response = await web.Client.PostAsJsonAsync("/authstack/passkey/register/code", new { email = "a@example.com" });
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        Assert.Empty(web.EmailSender!.Sent);
     }
 
     [Fact]
@@ -348,9 +251,9 @@ public class PasskeyEndpointsTests
         using var authenticator = new TestAuthenticator();
         var seeded = await SeedUserAsync(web, "oauth@example.com");
         web.UseBearerToken(await web.IssueAdminTokenAsync(seeded.UserId, seeded.Email, seeded.Name));
-        (await RegisterAsync(web, authenticator, new { })).EnsureSuccessStatusCode();
+        (await RegisterAsync(web, authenticator)).EnsureSuccessStatusCode();
 
-        var begin = await web.Client.PostAsJsonAsync("/authstack/passkey/register/begin", new { });
+        var begin = await web.Client.PostAsync("/authstack/passkey/register/begin", null);
 
         var excluded = (await ReadJsonAsync(begin)).GetProperty("options").GetProperty("excludeCredentials");
         Assert.Equal(
@@ -365,8 +268,7 @@ public class PasskeyEndpointsTests
     {
         await using var web = await CreateAppAsync();
         using var authenticator = new TestAuthenticator();
-        (await RegisterByCodeAsync(web, authenticator, "a@example.com")).EnsureSuccessStatusCode();
-        web.SetRefreshToken("none");
+        await AddPasskeyAsync(web, authenticator, "a@example.com");
 
         var response = await SignInAsync(web, authenticator);
 
@@ -374,7 +276,7 @@ public class PasskeyEndpointsTests
         using var scope = web.GetServiceScope();
         var session = await scope.ServiceProvider.GetRequiredService<IAuthStackSessionStore>().GetAsync(web.GetRefreshToken()!);
         Assert.Equal("passkey", session!.Provider);
-        Assert.False(web.Hooks.SignInCalls[^1].IsNew);
+        Assert.False(Assert.Single(web.Hooks.SignInCalls).IsNew);
     }
 
     [Fact]
@@ -407,7 +309,7 @@ public class PasskeyEndpointsTests
     {
         await using var web = await CreateAppAsync();
         using var authenticator = new TestAuthenticator();
-        (await RegisterByCodeAsync(web, authenticator, "a@example.com")).EnsureSuccessStatusCode();
+        await AddPasskeyAsync(web, authenticator, "a@example.com");
         var other = await SeedUserAsync(web, "b@example.com");
         authenticator.UserHandle = System.Text.Encoding.UTF8.GetBytes(other.UserId);
 
@@ -422,7 +324,7 @@ public class PasskeyEndpointsTests
     {
         await using var web = await CreateAppAsync();
         using var authenticator = new TestAuthenticator();
-        (await RegisterByCodeAsync(web, authenticator, "a@example.com")).EnsureSuccessStatusCode();
+        await AddPasskeyAsync(web, authenticator, "a@example.com");
         // The same key, signing for a page on another origin — what a phishing page would relay.
         authenticator.Origin = "https://evil.example";
 
@@ -436,7 +338,7 @@ public class PasskeyEndpointsTests
     {
         await using var web = await CreateAppAsync();
         using var authenticator = new TestAuthenticator();
-        (await RegisterByCodeAsync(web, authenticator, "a@example.com")).EnsureSuccessStatusCode();
+        await AddPasskeyAsync(web, authenticator, "a@example.com");
 
         var begin = await ReadJsonAsync(await web.Client.PostAsync("/authstack/passkey/login/begin", null));
         var body = new
@@ -456,8 +358,7 @@ public class PasskeyEndpointsTests
     {
         await using var web = await CreateAppAsync();
         using var authenticator = new TestAuthenticator { SignCount = 5 };
-        var registered = await RegisterByCodeAsync(web, authenticator, "a@example.com");
-        var userId = SubjectOf((await ReadJsonAsync(registered)).GetProperty("accessToken").GetString()!);
+        var userId = (await AddPasskeyAsync(web, authenticator, "a@example.com")).UserId;
 
         authenticator.SignCount = 6;
         (await SignInAsync(web, authenticator)).EnsureSuccessStatusCode();
@@ -474,7 +375,7 @@ public class PasskeyEndpointsTests
     {
         await using var web = await CreateAppAsync();
         using var authenticator = new TestAuthenticator();
-        (await RegisterByCodeAsync(web, authenticator, "a@example.com")).EnsureSuccessStatusCode();
+        await AddPasskeyAsync(web, authenticator, "a@example.com");
 
         (await SignInAsync(web, authenticator)).EnsureSuccessStatusCode();
         var second = await SignInAsync(web, authenticator);
@@ -487,8 +388,7 @@ public class PasskeyEndpointsTests
     {
         await using var web = await CreateAppAsync();
         using var authenticator = new TestAuthenticator();
-        var registered = await RegisterByCodeAsync(web, authenticator, "a@example.com");
-        var userId = SubjectOf((await ReadJsonAsync(registered)).GetProperty("accessToken").GetString()!);
+        var userId = (await AddPasskeyAsync(web, authenticator, "a@example.com")).UserId;
         using (var scope = web.GetServiceScope())
         {
             var users = scope.ServiceProvider.GetRequiredService<IAuthStackUserStore>();
@@ -519,11 +419,9 @@ public class PasskeyEndpointsTests
     public async Task RegisterBegin_WithEnablePrf_AsksForPrfWithTheAppSalt()
     {
         await using var web = await CreatePrfAppAsync();
-        var code = await RequestCodeAsync(web, "new@example.com");
 
-        var begin = await web.Client.PostAsJsonAsync("/authstack/passkey/register/begin", new { email = "new@example.com", code });
+        var options = await RegisterOptionsAsync(web);
 
-        var options = (await ReadJsonAsync(begin)).GetProperty("options");
         Assert.Equal(ExpectedPrfSalt,
             options.GetProperty("extensions").GetProperty("prf").GetProperty("eval").GetProperty("first").GetString());
     }
@@ -544,10 +442,8 @@ public class PasskeyEndpointsTests
     public async Task Begin_WithoutEnablePrf_AsksForNoPrf()
     {
         await using var web = await CreateAppAsync();
-        var code = await RequestCodeAsync(web, "new@example.com");
 
-        var register = (await ReadJsonAsync(await web.Client.PostAsJsonAsync(
-            "/authstack/passkey/register/begin", new { email = "new@example.com", code }))).GetProperty("options");
+        var register = await RegisterOptionsAsync(web);
         var login = (await ReadJsonAsync(await web.Client.PostAsync("/authstack/passkey/login/begin", null))).GetProperty("options");
 
         Assert.False(register.TryGetProperty("extensions", out var registerExtensions) && registerExtensions.TryGetProperty("prf", out _));
@@ -560,12 +456,10 @@ public class PasskeyEndpointsTests
         await using var web = await CreatePrfAppAsync();
         using var authenticator = new TestAuthenticator { ClientExtensionResults = new { prf = new { enabled = true } } };
 
-        var registered = await RegisterByCodeAsync(web, authenticator, "a@example.com");
+        await AddPasskeyAsync(web, authenticator, "a@example.com");
         authenticator.ClientExtensionResults = new { prf = new { } };
-        web.SetRefreshToken("none");
         var signedIn = await SignInAsync(web, authenticator);
 
-        registered.EnsureSuccessStatusCode();
         signedIn.EnsureSuccessStatusCode();
     }
 
@@ -593,7 +487,7 @@ public class PasskeyEndpointsTests
 
     private static async Task<HttpResponseMessage> SignInAfterRegistrationAsync(TestWebApp web, TestAuthenticator authenticator)
     {
-        (await RegisterByCodeAsync(web, authenticator, "a@example.com")).EnsureSuccessStatusCode();
+        await AddPasskeyAsync(web, authenticator, "a@example.com");
         return await SignInAsync(web, authenticator);
     }
 

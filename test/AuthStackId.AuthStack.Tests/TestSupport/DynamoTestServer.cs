@@ -12,7 +12,6 @@ internal readonly record struct DynamoTestTable(
     string Name, string HashKey, bool HasUserIdIndex = false, bool HasEmailIndex = false)
 {
     public static DynamoTestTable PasskeyChallenges { get; } = new("authstack-passkey-challenges", "challengeId");
-    public static DynamoTestTable PasskeyEmailCodes { get; } = new("authstack-passkey-email-codes", "email");
     public static DynamoTestTable PasskeyCredentials { get; } = new("authstack-passkey-credentials", "credentialId", HasUserIdIndex: true);
     public static DynamoTestTable States { get; } = new("authstack-states", "stateToken");
     public static DynamoTestTable Users { get; } = new("authstack-users", "userId", HasEmailIndex: true);

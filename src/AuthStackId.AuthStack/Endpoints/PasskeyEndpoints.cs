@@ -13,19 +13,19 @@ using Microsoft.AspNetCore.Routing;
 namespace AuthStackId.AuthStack.Endpoints;
 
 /// <summary>WebAuthn registration and sign-in. Both ceremonies are fetch calls from authstack-ui,
-/// not navigations, so they answer with bodies and issue the session directly, the way /register
-/// does — there is no nonce and no /exchange.</summary>
+/// not navigations, so they answer with bodies, and a sign-in issues the session directly, the way
+/// /register does — there is no nonce and no /exchange.</summary>
 internal static class PasskeyEndpoints
 {
     /// <summary>The provider name passkey sessions and sign-in hooks carry.</summary>
     internal const string ProviderName = "passkey";
 
     // group is the RouteGroupBuilder already scoped to the authstack prefix.
-    internal static void MapPasskeyRoutes(RouteGroupBuilder group, string prefix, IServiceProvider services)
+    internal static void MapPasskeyRoutes(RouteGroupBuilder group, string prefix)
     {
         var passkey = group.MapGroup("passkey");
 
-        PasskeyRegistrationEndpoints.MapRegistrationRoutes(passkey, prefix, services);
+        PasskeyRegistrationEndpoints.MapRegistrationRoutes(passkey);
         PasskeySignInEndpoints.MapSignInRoutes(passkey, prefix);
         PasskeyDeviceEndpoints.MapDeviceRoutes(passkey);
     }
@@ -33,7 +33,7 @@ internal static class PasskeyEndpoints
     // ── Helpers ───────────────────────────────────────────────────────────────
 
     internal static async Task<PasskeyChallenge> CreateChallengeAsync(
-        IAuthStackChallengeStore challenges, PasskeyOptions options, string? userId, string? email)
+        IAuthStackChallengeStore challenges, PasskeyOptions options, string? userId)
     {
         var expiresAt = DateTimeOffset.UtcNow.AddMinutes(options.ChallengeTtlMinutes);
         var challenge = new PasskeyChallenge
@@ -41,7 +41,6 @@ internal static class PasskeyEndpoints
             ChallengeId = SecretTokens.New(),
             Challenge   = SecretTokens.New(),
             UserId      = userId,
-            Email       = email,
             ExpiresAt   = expiresAt.ToString("O"),
             Ttl         = expiresAt.ToUnixTimeSeconds(),
         };

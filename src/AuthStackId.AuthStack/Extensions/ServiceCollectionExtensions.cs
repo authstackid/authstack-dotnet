@@ -142,14 +142,11 @@ public static class ServiceCollectionExtensions
             services.AddSingleton<IValidateOptions<MagicLinkOptions>, MagicLinkOptionsValidator>();
             services.AddOptions<MagicLinkOptions>().ValidateOnStart();
 
-            // Built-in default templates — replaced when the app calls UseMagicLinkTemplate() or
-            // registers its own IPasskeyCodeEmailTemplate. The passkey code goes out through the
-            // magic-link email settings, so it is registered here rather than with the passkeys.
+            // Built-in default template — replaced when the app calls UseMagicLinkTemplate().
             services.AddSingleton<IMagicLinkEmailTemplate, DefaultMagicLinkEmailTemplate>();
-            services.TryAddSingleton<IPasskeyCodeEmailTemplate, DefaultPasskeyCodeEmailTemplate>();
 
-            // How long each of the two emails takes to build and send, which a locked address waits
-            // instead of getting one.
+            // How long the email takes to build and send, which a locked address waits instead of
+            // getting one.
             services.AddSingleton<EmailSendTimes>();
 
             switch (magicLinkOpts.Sender.Type.ToLowerInvariant())

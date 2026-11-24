@@ -23,8 +23,6 @@ internal sealed class PasskeyOptionsValidator(IOptions<AuthStackOptions> authOpt
         if (options.ChallengeTtlMinutes <= 0)
             errors.Add("AuthStack passkey ChallengeTtlMinutes must be greater than zero.");
 
-        options.CodeSendLimit.AddErrors("passkey CodeSendLimit", errors);
-
         var origins = options.ResolveOrigins(authOptions.Value);
         if (origins.Count == 0)
             errors.Add(

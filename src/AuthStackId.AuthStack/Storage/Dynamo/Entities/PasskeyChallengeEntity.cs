@@ -14,9 +14,6 @@ internal class PasskeyChallengeEntity
     [DynamoDBProperty("userId")]
     public string? UserId { get; set; }
 
-    [DynamoDBProperty("email")]
-    public string? Email { get; set; }
-
     [DynamoDBProperty("expiresAt")]
     public string ExpiresAt { get; set; } = string.Empty;
 

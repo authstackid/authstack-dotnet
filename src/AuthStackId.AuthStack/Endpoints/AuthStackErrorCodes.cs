@@ -68,10 +68,6 @@ public static class AuthStackErrorCodes
     /// <summary>Too many requests for this email in the window. Same answer for every address.</summary>
     public const string RateLimited = "rate_limited";
 
-    /// <summary>The email code was wrong, expired, already used, or void after too many wrong tries.
-    /// One code for all four, so a guess learns nothing about which.</summary>
-    public const string CodeInvalid = "code_invalid";
-
     /// <summary>The passkey challenge was unknown, expired, already used, or for the other ceremony.
     /// Start again.</summary>
     public const string ChallengeInvalid = "challenge_invalid";
@@ -84,8 +80,8 @@ public static class AuthStackErrorCodes
     /// typically one removed on the server but still on the device.</summary>
     public const string PasskeyUnknown = "passkey_unknown";
 
-    /// <summary>Adding a passkey with no email code, or listing, renaming or removing passkeys,
-    /// needs a signed-in user, and there was none.</summary>
+    /// <summary>Adding, listing, renaming or removing passkeys needs a signed-in user, and there was
+    /// none.</summary>
     public const string SignInRequired = "sign_in_required";
 
     /// <summary>The passkey to rename or remove doesn't exist, or belongs to another user. One code
@@ -95,8 +91,8 @@ public static class AuthStackErrorCodes
     /// <summary>A passkey name must be 1 to 64 characters, with no control characters.</summary>
     public const string InvalidName = "invalid_name";
 
-    /// <summary>The email gained a different account between the code and the passkey — a
-    /// concurrent sign-up. Start again.</summary>
+    /// <summary>The email gained an account between the provider's callback and the confirmation at
+    /// <c>/register</c> — a concurrent sign-up. Start again.</summary>
     public const string RegistrationConflict = "registration_conflict";
 
     /// <summary>A request parameter is missing or malformed. The message names which.</summary>

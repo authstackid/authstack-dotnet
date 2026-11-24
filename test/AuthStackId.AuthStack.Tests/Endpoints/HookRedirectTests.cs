@@ -144,10 +144,7 @@ public class HookRedirectTests
         using var authenticator = new TestAuthenticator();
         web.Hooks.RedirectTo = chosen;
 
-        // Sign-up by email code and sign-in by passkey end in the same code.
-        var registered = await PasskeyEndpointsTests.RegisterByCodeAsync(web, authenticator, "new@example.com");
-        registered.EnsureSuccessStatusCode();
-        Assert.Equal(expected, RedirectUrlOf(await registered.Content.ReadFromJsonAsync<JsonElement>()));
+        await PasskeyEndpointsTests.AddPasskeyAsync(web, authenticator, "new@example.com");
 
         var signedIn = await PasskeyEndpointsTests.SignInAsync(web, authenticator);
         signedIn.EnsureSuccessStatusCode();

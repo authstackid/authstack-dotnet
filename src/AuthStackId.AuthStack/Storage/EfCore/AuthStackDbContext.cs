@@ -21,7 +21,6 @@ public class AuthStackDbContext(
     internal DbSet<AuditEntryRow> AuditEntries => Set<AuditEntryRow>();
     internal DbSet<PasskeyCredentialRow> PasskeyCredentials => Set<PasskeyCredentialRow>();
     internal DbSet<PasskeyChallengeRow> PasskeyChallenges => Set<PasskeyChallengeRow>();
-    internal DbSet<PasskeyEmailCodeRow> PasskeyEmailCodes => Set<PasskeyEmailCodeRow>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -152,16 +151,6 @@ public class AuthStackDbContext(
             e.Property(c => c.ChallengeId).HasMaxLength(64);
             e.Property(c => c.Challenge).HasMaxLength(64);
             e.Property(c => c.UserId).HasMaxLength(128);
-            e.Property(c => c.Email).HasMaxLength(320);
-            e.HasIndex(c => c.ExpiresAt);
-        });
-
-        modelBuilder.Entity<PasskeyEmailCodeRow>(e =>
-        {
-            e.ToTable($"{_prefix}passkey_email_codes");
-            e.HasKey(c => c.Email);
-            e.Property(c => c.Email).HasMaxLength(320);
-            e.Property(c => c.CodeHash).HasMaxLength(128);
             e.HasIndex(c => c.ExpiresAt);
         });
     }

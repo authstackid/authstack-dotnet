@@ -75,7 +75,7 @@ public static class AuthEndpoints
         // Passkey routes — only registered when a relying party is configured.
         var passkeyOpts = app.ServiceProvider.GetRequiredService<IOptions<PasskeyOptions>>();
         if (passkeyOpts.Value.IsConfigured)
-            PasskeyEndpoints.MapPasskeyRoutes(group, prefix, app.ServiceProvider);
+            PasskeyEndpoints.MapPasskeyRoutes(group, prefix);
 
         // Admin area — only mapped when AddAdmin() was called with AllowAccess configured.
         AdminEndpoints.AddAdminRoutes(group, prefix, app.ServiceProvider);

@@ -36,9 +36,8 @@ public sealed class CapturingLoggerProvider(string? categoryPrefix = null) : ILo
 
     /// <summary>The first entry whose text — message, structured values and exception — contains the
     /// secret, or null. The secret is also looked for in its URL-escaped spelling, because a value
-    /// that went through a query string would be logged that way. A short secret, such as a
-    /// six-digit email code, only counts when it stands alone: inside the hex of a user id it is
-    /// chance, not a leak.</summary>
+    /// that went through a query string would be logged that way. A short secret only counts when it
+    /// stands alone: inside the hex of a user id it is chance, not a leak.</summary>
     public LogEntry? FindLeak(string secret)
     {
         var spellings = new[] { secret, Uri.EscapeDataString(secret) }.Distinct().ToArray();

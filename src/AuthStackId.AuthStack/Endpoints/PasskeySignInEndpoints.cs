@@ -33,7 +33,7 @@ internal static class PasskeySignInEndpoints
             Fido2Configuration fido2Config,
             IOptions<PasskeyOptions> passkeyOptions) =>
         {
-            var challenge = await CreateChallengeAsync(challenges, passkeyOptions.Value, userId: null, email: null);
+            var challenge = await CreateChallengeAsync(challenges, passkeyOptions.Value, userId: null);
             var signInOptions = SignInOptions(fido2Config, passkeyOptions.Value, challenge);
             return ContractResults.Ok(new { challengeId = challenge.ChallengeId, options = ToJsonElement(signInOptions.ToJson()) });
         });

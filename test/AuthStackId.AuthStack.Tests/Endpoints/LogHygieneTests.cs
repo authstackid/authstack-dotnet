@@ -10,8 +10,8 @@ using Microsoft.Extensions.Logging;
 namespace AuthStackId.AuthStack.Tests.Endpoints;
 
 /// <summary>Whatever a person can read in the logs, they can sign in with: the refresh cookie is the
-/// session's bearer secret for 30 days, and a nonce, a state token, a magic-link token or an email
-/// code each stands in for a sign-in in the same way. Each test runs a flow with every log level
+/// session's bearer secret for 30 days, and a nonce, a state token or a magic-link token each stands
+/// in for a sign-in in the same way. Each test runs a flow with every log level
 /// captured, then looks through all of it for the secrets that flow handled.</summary>
 public class LogHygieneTests
 {
@@ -246,16 +246,18 @@ public class LogHygieneTests
     }
 
     [Fact]
-    public async Task Passkey_EmailCodeRegistration_LogsNoCodeOrSessionId()
+    public async Task PasskeyAddSignInAndRefresh_PutNoSecretInAnyLog_RequestLoggingIncluded()
     {
-        var logs = NewLogs();
+        var logs = NewLogsOfEverything();
         await using var web = await TestWebApp.CreateAsync(includeMagicLink: true, includePasskeys: true, logs: logs);
         using var authenticator = new TestAuthenticator();
 
-        var code = await PasskeyEndpointsTests.RequestCodeAsync(web, "new@example.com");
-        (await PasskeyEndpointsTests.RegisterAsync(web, authenticator, new { email = "new@example.com", code }))
-            .EnsureSuccessStatusCode();
+        await PasskeyEndpointsTests.AddPasskeyAsync(web, authenticator, "a@example.com");
+        (await PasskeyEndpointsTests.SignInAsync(web, authenticator)).EnsureSuccessStatusCode();
+        var session = web.GetRefreshToken()!;
+        (await web.Client.PostAsync("/authstack/refresh", null)).EnsureSuccessStatusCode();
 
-        AssertNoneLogged(logs, [code, web.GetRefreshToken()]);
+        AssertRequestsWereLogged(logs, "/authstack/passkey/login/complete");
+        AssertNoneLogged(logs, [session, web.GetRefreshToken()]);
     }
 }
