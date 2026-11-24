@@ -47,7 +47,8 @@ invalid or expired key is a warning in the log, never a failure.
 Each provider is an entry under `Providers`, keyed by the id the frontend's `signInItems` use. `google`, `github`
 and `microsoft` are known by their id; any other id is an OpenID Connect provider with `Type` `oidc` and a
 `MetadataAddress`. `magic-link` takes an email sender, and `passkey` a `RelyingPartyId`, in place of a client id and
-secret.
+secret. A person adds a passkey once signed in another way, so `passkey` needs `magic-link` or an OAuth or OpenID
+Connect provider beside it, and the app refuses to start without one.
 
 ## Use
 
