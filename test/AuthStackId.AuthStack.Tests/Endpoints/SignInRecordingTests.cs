@@ -208,25 +208,12 @@ public class SignInRecordingTests
     {
         await using var web = await CreateAsync(magicLink: true, passkeys: true);
         using var authenticator = new TestAuthenticator();
-        (await PasskeyEndpointsTests.RegisterByCodeAsync(web, authenticator, "a@example.com")).EnsureSuccessStatusCode();
+        await PasskeyEndpointsTests.AddPasskeyAsync(web, authenticator, "a@example.com");
         var seeded = (await UsersOf(web).GetByEmailAsync("a@example.com"))!;
         seeded.LastLoginAt = "2020-01-01T00:00:00.0000000+00:00";
         await UsersOf(web).RecordSignInAsync(seeded);
 
         var response = await PasskeyEndpointsTests.SignInAsync(web, authenticator);
-
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        await AssertSignedInAsync(seeded, web);
-    }
-
-    [Fact]
-    public async Task Adding_a_passkey_by_email_code_to_an_existing_account_does_not_save_the_whole_record()
-    {
-        await using var web = await CreateAsync(magicLink: true, passkeys: true);
-        using var authenticator = new TestAuthenticator();
-        var seeded = await SeedAsync(web, "known@example.com");
-
-        var response = await PasskeyEndpointsTests.RegisterByCodeAsync(web, authenticator, "known@example.com");
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         await AssertSignedInAsync(seeded, web);

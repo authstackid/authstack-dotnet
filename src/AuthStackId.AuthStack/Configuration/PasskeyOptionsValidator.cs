@@ -1,10 +1,20 @@
+using AuthStackId.AuthStack.Providers;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 
 namespace AuthStackId.AuthStack.Configuration;
 
 /// <summary>Refuses a passkey configuration no ceremony could pass, at startup rather than at the
 /// first sign-in: the browser enforces the same origin rules and would only say "not allowed".</summary>
-internal sealed class PasskeyOptionsValidator(IOptions<AuthStackOptions> authOptions) : IValidateOptions<PasskeyOptions>
+/// <remarks>
+/// It also refuses passkeys as the only way to sign in. A passkey is added by a signed-in user, so a
+/// person needs another method first, which proves their address, and keeps it for a device or
+/// browser that can't use the passkey.
+/// </remarks>
+internal sealed class PasskeyOptionsValidator(
+    IOptions<AuthStackOptions> authOptions,
+    IOptions<MagicLinkOptions> magicLinkOptions,
+    IServiceProviderIsService services) : IValidateOptions<PasskeyOptions>
 {
     public ValidateOptionsResult Validate(string? name, PasskeyOptions options)
     {
@@ -23,7 +33,13 @@ internal sealed class PasskeyOptionsValidator(IOptions<AuthStackOptions> authOpt
         if (options.ChallengeTtlMinutes <= 0)
             errors.Add("AuthStack passkey ChallengeTtlMinutes must be greater than zero.");
 
-        options.CodeSendLimit.AddErrors("passkey CodeSendLimit", errors);
+        // Asks the container rather than reading Providers, as BackendUrlValidator does, so a provider
+        // the app registers itself counts too.
+        if (!magicLinkOptions.Value.IsConfigured && !services.IsService(typeof(IAuthStackOAuthProvider)))
+            errors.Add(
+                "AuthStack passkey needs another sign-in method beside it: add a magic-link entry, or an " +
+                "OAuth or OIDC provider, under AuthStack:Providers. A person signs in with that method " +
+                "first, which proves their address, then adds a passkey.");
 
         var origins = options.ResolveOrigins(authOptions.Value);
         if (origins.Count == 0)

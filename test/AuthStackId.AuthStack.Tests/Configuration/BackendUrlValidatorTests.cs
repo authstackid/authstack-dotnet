@@ -54,15 +54,15 @@ public class BackendUrlValidatorTests
     }
 
     [Fact]
-    public async Task Starts_with_passkeys_only_and_frontend_url_alone()
+    public async Task Starts_with_passkeys_and_magic_links_and_frontend_url_alone()
     {
         // A passkey ceremony runs in the browser against FrontendUrl's origin and sends no link out,
-        // so there is nothing for BackendUrl to anchor.
+        // and a magic link opens the frontend, so there is nothing for BackendUrl to anchor.
         await using var web = await TestWebApp.CreateAsync(
-            includeTestProvider: false, includePasskeys: true, extraConfig: NoBackendUrl);
+            includeTestProvider: false, includePasskeys: true, includeMagicLink: true, extraConfig: NoBackendUrl);
 
         var providers = await web.Client.GetFromJsonAsync<JsonElement>("/authstack/providers");
 
-        Assert.Equal("passkey", Assert.Single(providers.EnumerateArray()).GetProperty("id").GetString());
+        Assert.Contains(providers.EnumerateArray(), p => p.GetProperty("id").GetString() == "passkey");
     }
 }

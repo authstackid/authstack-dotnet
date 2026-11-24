@@ -12,14 +12,14 @@ namespace AuthStackId.AuthStack.Services;
 /// <summary>
 /// The one sign-in sequence every method goes through: find or make the account, check the lock, record
 /// the sign-in and the provider identity, run the hook, count it, and make the session. The OAuth callback,
-/// <c>/register</c>, the magic link and both passkey ceremonies call it, so none of them can leave a step
-/// out.
+/// <c>/register</c>, the magic link and the passkey sign-in call it, so none of them can leave a step out.
 /// </summary>
 /// <remarks>
-/// It comes in two parts because a passkey sign-up stores the passkey between them: an account comes from
-/// <see cref="FindOrCreateAsync"/> or <see cref="ForUser"/>, which make the checks, and only such an
-/// account can be signed in with <see cref="SignInAsync"/>. The answer to the browser is the endpoint's,
-/// since it differs: a redirect from the callback, tokens from the others.
+/// It comes in two parts because an account is found two ways: by the address a method proved, with
+/// <see cref="FindOrCreateAsync"/>, or by a passkey's owner, with <see cref="ForUser"/>. Both make the
+/// checks, only such an account can be signed in with <see cref="SignInAsync"/>, and the OAuth web flow
+/// stops after the lookup when the address has no account, to ask the person first. The answer to the
+/// browser is the endpoint's, since it differs: a redirect from the callback, tokens from the others.
 /// </remarks>
 internal sealed class SignInService(
     IAuthStackUserStore users,
@@ -40,8 +40,9 @@ internal sealed class SignInService(
     /// <param name="newAccount">The account to make when the address has none, or null to make none, as
     /// the OAuth web flow, which asks the person first.</param>
     /// <returns>The account, or why there is none: <see cref="SignInRefusal.NoAccount"/> when none was to
-    /// be made, <see cref="SignInRefusal.UserLocked"/>, or <see cref="SignInRefusal.Conflict"/> when the
-    /// address's account isn't one this sign-in may join (<see cref="NewAccount"/>).</returns>
+    /// be made, <see cref="SignInRefusal.UserLocked"/>, or <see cref="SignInRefusal.Conflict"/> when
+    /// another sign-in made the address's account meanwhile and this one may not join it
+    /// (<see cref="NewAccount"/>).</returns>
     internal async Task<AccountLookup> FindOrCreateAsync(
         string email, string provider, string? subject, NewAccount? newAccount)
     {
@@ -70,9 +71,6 @@ internal sealed class SignInService(
                 return new AccountLookup(null, SignInRefusal.Conflict);
             }
         }
-
-        if (newAccount?.UserId is { } userId && existing.UserId != userId)
-            return new AccountLookup(null, SignInRefusal.Conflict);
 
         return ForUser(existing, provider, subject);
     }
@@ -118,7 +116,7 @@ internal sealed class SignInService(
         var now = DateTimeOffset.UtcNow.ToString("O");
         var user = new AuthStackUser
         {
-            UserId = newAccount.UserId ?? Guid.NewGuid().ToString("N"),
+            UserId = Guid.NewGuid().ToString("N"),
             Email = email,
             Name = newAccount.Name,
             CreatedAt = now,

@@ -15,13 +15,6 @@ public record MagicLinkVerifyRequest(string? Token);
 /// log carries them.</summary>
 public record ExchangeRequest(string? State, string? Verifier);
 
-/// <summary>Request model for /passkey/register/code.</summary>
-public record PasskeyCodeRequest(string? Email);
-
-/// <summary>Request model for /passkey/register/begin: an email with its code, or neither for the
-/// signed-in user.</summary>
-public record PasskeyRegisterBeginRequest(string? Email, string? Code);
-
 /// <summary>Request model for /passkey/register/complete.</summary>
 public record PasskeyRegisterCompleteRequest(string ChallengeId, Fido2NetLib.AuthenticatorAttestationRawResponse Credential);
 

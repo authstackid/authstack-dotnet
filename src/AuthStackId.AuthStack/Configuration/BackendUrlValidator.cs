@@ -11,7 +11,8 @@ namespace AuthStackId.AuthStack.Configuration;
 /// so a redirect URI built from it would send an authorization code to whatever host an attacker
 /// named. The link in a magic-link email goes to the frontend instead, whose address
 /// <see cref="AuthStackOptionsValidator"/> already requires (FrontendUrl, or BackendUrl when that
-/// is empty). A passkey-only or magic-link-only setup still starts with FrontendUrl alone.
+/// is empty). A setup with magic links or passkeys and no OAuth provider still starts with FrontendUrl
+/// alone.
 /// </remarks>
 internal sealed class BackendUrlValidator(IServiceProviderIsService services) : IValidateOptions<AuthStackOptions>
 {

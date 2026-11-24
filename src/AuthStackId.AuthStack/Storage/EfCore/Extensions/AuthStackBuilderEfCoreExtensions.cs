@@ -33,7 +33,7 @@ public static class AuthStackBuilderEfCoreExtensions
 
     /// <summary>
     /// Registers EF Core as the provider for all ephemeral stores (sessions, states, magic links,
-    /// passkey challenges and email codes).
+    /// and passkey challenges).
     /// Future ephemeral store types are automatically covered by this call.
     /// <para>
     /// The app must separately call <c>services.AddDbContextFactory&lt;AuthStackDbContext&gt;</c> —

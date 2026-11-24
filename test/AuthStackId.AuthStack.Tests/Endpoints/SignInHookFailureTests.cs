@@ -14,7 +14,7 @@ namespace AuthStackId.AuthStack.Tests.Endpoints;
 
 /// <summary>An <c>OnSignedInAsync</c> that throws is logged, and the sign-in goes ahead with the frontend's
 /// own destination, on every path: the OAuth callback, the extension flow, <c>/register</c>, the magic
-/// link, and passkey sign-up and sign-in.</summary>
+/// link, and the passkey sign-in.</summary>
 public class SignInHookFailureTests
 {
     private const string RedirectUri = "https://abcdefghijklmnopabcdefghijklmnop.chromiumapp.org/";
@@ -132,28 +132,12 @@ public class SignInHookFailureTests
     }
 
     [Fact]
-    public async Task A_passkey_sign_up_signs_in_when_the_hook_throws()
-    {
-        var (web, logs) = await CreateAsync(magicLink: true, passkeys: true);
-        await using var _ = web;
-        using var authenticator = new TestAuthenticator();
-
-        var response = await PasskeyEndpointsTests.RegisterByCodeAsync(web, authenticator, "a@example.com");
-
-        await AssertSignedInAsync(response);
-        AssertHookFailureLogged(web, logs);
-    }
-
-    [Fact]
     public async Task A_passkey_sign_in_goes_ahead_when_the_hook_throws()
     {
         var (web, logs) = await CreateAsync(magicLink: true, passkeys: true);
         await using var _ = web;
         using var authenticator = new TestAuthenticator();
-        web.Hooks.ThrowOnSignedIn = null;
-        (await PasskeyEndpointsTests.RegisterByCodeAsync(web, authenticator, "a@example.com")).EnsureSuccessStatusCode();
-        web.Hooks.SignInCalls.Clear();
-        web.Hooks.ThrowOnSignedIn = new InvalidOperationException("The app's hook failed.");
+        await PasskeyEndpointsTests.AddPasskeyAsync(web, authenticator, "a@example.com");
 
         var response = await PasskeyEndpointsTests.SignInAsync(web, authenticator);
 
