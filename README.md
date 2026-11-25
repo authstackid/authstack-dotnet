@@ -114,9 +114,9 @@ other two are for display, not for deciding what the user may do.
 A user is locked by `IAuthStackUserAdmin` from your own code, or from the
 admin area below. A locked user is refused at every sign-in and refresh,
 and their sessions are deleted. The admin area refuses a locked admin from
-their next call. `app.UseAuthStackLockGate()` refuses them on your own
-routes as well, even while an access token issued before the lock is still
-valid.
+their next call. `app.UseAuthStackLockGate()` refuses a locked user on your
+own routes as well, even while an access token issued before the lock is
+still valid.
 
 ## Admin area
 
