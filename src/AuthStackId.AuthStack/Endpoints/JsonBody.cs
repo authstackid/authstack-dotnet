@@ -1,11 +1,8 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
-using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
-using Microsoft.Extensions.Primitives;
-using Microsoft.Net.Http.Headers;
 
 namespace AuthStackId.AuthStack.Endpoints;
 
@@ -23,6 +20,11 @@ namespace AuthStackId.AuthStack.Endpoints;
 /// A body sent as anything but JSON is refused unread, as ASP.NET's binding refuses it. A form on
 /// another site can post <c>text/plain</c> without a preflight, but not <c>application/json</c>, so
 /// reading JSON only keeps such a post from acting.
+/// </para>
+/// <para>
+/// The body is read as UTF-8 whatever charset the content type names. RFC 8259 requires JSON to be
+/// UTF-8 and defines no charset parameter for it, so no charset can make the read fail on its own:
+/// ASP.NET's reader looks the charset up and throws, a 500, for one it can't find.
 /// </para>
 /// </remarks>
 internal sealed class JsonBody<T> : IBindableFromHttpContext<JsonBody<T>> where T : class
@@ -54,12 +56,10 @@ internal sealed class JsonBody<T> : IBindableFromHttpContext<JsonBody<T>> where 
             return Invalid(StatusCodes.Status400BadRequest, "A JSON body is required.");
         if (!request.HasJsonContentType())
             return Invalid(StatusCodes.Status400BadRequest, "The body must be sent as application/json.");
-        if (HasUnknownCharset(request.ContentType))
-            return Invalid(StatusCodes.Status400BadRequest, "The body's charset is not one the server knows.");
 
         try
         {
-            var value = await request.ReadFromJsonAsync<T>(ContractResults.Json, context.RequestAborted);
+            var value = await JsonSerializer.DeserializeAsync<T>(request.Body, ContractResults.Json, context.RequestAborted);
             return value is null
                 ? Invalid(StatusCodes.Status400BadRequest, "The body isn't JSON this route can read.")
                 : new JsonBody<T>(value, null);
@@ -75,27 +75,6 @@ internal sealed class JsonBody<T> : IBindableFromHttpContext<JsonBody<T>> where 
             // unhandled error.
             var status = ex is BadHttpRequestException bad ? bad.StatusCode : StatusCodes.Status400BadRequest;
             return Invalid(status, "The body couldn't be read.");
-        }
-    }
-
-    // ReadFromJsonAsync throws InvalidOperationException for a charset it has no encoding for, which
-    // would escape as a 500. It looks the charset up as written, quotes included, as this does.
-    private static bool HasUnknownCharset(string? contentType)
-    {
-        if (!MediaTypeHeaderValue.TryParse(contentType, out var mediaType))
-            return false;
-        var charset = mediaType.Charset;
-        if (StringSegment.IsNullOrEmpty(charset))
-            return false;
-
-        try
-        {
-            Encoding.GetEncoding(charset.ToString());
-            return false;
-        }
-        catch (ArgumentException)
-        {
-            return true;
         }
     }
 

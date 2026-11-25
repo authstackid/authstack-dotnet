@@ -18,7 +18,6 @@ public class JsonBodyTests
     private const string Missing = "A JSON body is required.";
     private const string NotJson = "The body must be sent as application/json.";
     private const string Unreadable = "The body isn't JSON this route can read.";
-    private const string UnknownCharset = "The body's charset is not one the server knows.";
 
     private static readonly (string Method, string Path)[] Routes =
     [
@@ -31,7 +30,7 @@ public class JsonBodyTests
         ("PATCH", "/authstack/passkey/devices/any-credential"),
     ];
 
-    private static readonly string[] BadBodyKinds = ["none", "empty", "text/plain", "unknown charset", "unparseable", "an array", "null"];
+    private static readonly string[] BadBodyKinds = ["none", "empty", "text/plain", "unparseable", "an array", "null", "UTF-16", "invalid UTF-8"];
 
     public static TheoryData<string, string, string> BadBodies()
     {
@@ -68,6 +67,23 @@ public class JsonBodyTests
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         Assert.Empty(web.EmailSender!.Sent);
+    }
+
+    [Theory]
+    [InlineData("bogus")]
+    [InlineData("utf-7")]
+    [InlineData("")]
+    [InlineData("\"utf-8\"")]
+    [InlineData("utf-16")]
+    public async Task A_body_is_read_as_UTF_8_whatever_charset_it_names(string charset)
+    {
+        await using var web = await TestWebApp.CreateAsync(includeMagicLink: true);
+        using var content = WithContentType(
+            new StringContent("""{"email":"a@example.com"}""", Encoding.UTF8), $"application/json; charset={charset}");
+
+        var response = await web.Client.PostAsync("/authstack/magic-link/send", content);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
     }
 
     [Fact]
@@ -118,10 +134,11 @@ public class JsonBodyTests
         "none" => null,
         "empty" => new StringContent("", Encoding.UTF8, "application/json"),
         "text/plain" => new StringContent("{}", Encoding.UTF8, "text/plain"),
-        "unknown charset" => WithContentType(new StringContent("{}", Encoding.UTF8), "application/json; charset=bogus"),
         "unparseable" => new StringContent("{", Encoding.UTF8, "application/json"),
         "an array" => new StringContent("[]", Encoding.UTF8, "application/json"),
         "null" => new StringContent("null", Encoding.UTF8, "application/json"),
+        "UTF-16" => WithContentType(new ByteArrayContent(Encoding.Unicode.GetBytes("{}")), "application/json; charset=utf-16"),
+        "invalid UTF-8" => WithContentType(new ByteArrayContent(InvalidUtf8InEveryField()), "application/json"),
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "No such kind of bad body."),
     };
 
@@ -129,13 +146,29 @@ public class JsonBodyTests
     {
         "none" or "empty" => Missing,
         "text/plain" => NotJson,
-        "unknown charset" => UnknownCharset,
         _ => Unreadable,
     };
 
+    // A byte that is no UTF-8 in every string field the seven routes read, so each route meets it.
+    private static byte[] InvalidUtf8InEveryField()
+    {
+        var body = new List<byte>((byte[])[.. "{"u8]);
+        string[] fields = ["state", "verifier", "name", "email", "token", "challengeId"];
+        for (var i = 0; i < fields.Length; i++)
+        {
+            body.AddRange(Encoding.UTF8.GetBytes((i == 0 ? "" : ",") + $"\"{fields[i]}\":\""));
+            body.Add(0xFF);
+            body.Add((byte)'"');
+        }
+        body.Add((byte)'}');
+        return [.. body];
+    }
+
+    // Unvalidated, so a malformed charset such as an empty one reaches the server as written.
     private static HttpContent WithContentType(HttpContent content, string contentType)
     {
-        content.Headers.ContentType = System.Net.Http.Headers.MediaTypeHeaderValue.Parse(contentType);
+        content.Headers.Remove("Content-Type");
+        content.Headers.TryAddWithoutValidation("Content-Type", contentType);
         return content;
     }
 
