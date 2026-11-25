@@ -14,7 +14,7 @@ namespace AuthStackId.AuthStack.Tests.Configuration;
 
 /// <summary>BackendUrl and FrontendUrl are joined to the routes AuthStack adds, so a trailing slash is
 /// trimmed before anything reads them, and a value that isn't an absolute http or https URL stops
-/// startup.</summary>
+/// startup, as does a BackendUrl with a path.</summary>
 public class BaseUrlSettingsTests
 {
     private static Dictionary<string, string?> Urls(string? backend = null, string? frontend = null)
@@ -57,16 +57,17 @@ public class BaseUrlSettingsTests
         Assert.Equal("https://api.example.com/authstack/oauth/callback", query["redirect_uri"]);
     }
 
-    [Fact]
-    public async Task Oauth_redirect_uri_keeps_a_path_on_backend_url()
+    [Theory]
+    [InlineData("https://example.com/api")]
+    [InlineData("https://example.com/api/")]
+    public async Task Refuses_to_start_with_a_path_on_backend_url(string backendUrl)
     {
-        await using var web = await TestWebApp.CreateAsync(extraConfig: Urls(backend: "https://example.com/api/"));
+        // The cookies name the routes' path from the prefix alone, so routes reached under /api
+        // would get none of them.
+        var error = await Assert.ThrowsAsync<OptionsValidationException>(
+            () => TestWebApp.CreateAsync(extraConfig: Urls(backend: backendUrl)));
 
-        var response = await web.Client.GetAsync(
-            "/authstack/oauth/login?provider=test", HttpCompletionOption.ResponseHeadersRead);
-
-        var query = HttpUtility.ParseQueryString(response.Headers.Location!.Query);
-        Assert.Equal("https://example.com/api/authstack/oauth/callback", query["redirect_uri"]);
+        Assert.Contains("AuthStackOptions.BackendUrl 'https://example.com/api' must have no path", error.Message);
     }
 
     [Theory]
