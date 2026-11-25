@@ -34,8 +34,9 @@ internal class UserEntity
 
     /// <summary>Hash key of created-index: a constant so every user sits in the one partition a
     /// query can read backwards by CreatedAt. Users saved before this field existed have no "kind"
-    /// attribute and so are absent from the index until their next save (sign-in) writes it; a
-    /// one-time backfill for the rest ships with phase 4.</summary>
+    /// attribute and so are absent from the index until a save of the user (a lock or an unlock) or
+    /// the admin dashboard's one-time setup job (<c>ReindexMissingAsync</c>) writes it. Recording a
+    /// sign-in does not.</summary>
     [DynamoDBGlobalSecondaryIndexHashKey("created-index")]
     [DynamoDBProperty("kind")]
     public string Kind { get; set; } = "user";

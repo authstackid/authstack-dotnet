@@ -140,7 +140,8 @@ internal class DynamoUserStore(DynamoAuthDb db) : IAuthStackUserStore, IAuthStac
             ["name"] = new AttributeValue { S = u.Name },
             ["createdAt"] = new AttributeValue { S = u.CreatedAt },
             ["lastLoginAt"] = new AttributeValue { S = u.LastLoginAt },
-            // Hash key of created-index — every save writes it, so anyone who signs in is indexed.
+            // Hash key of created-index — written when the user is created, so a new user is indexed
+            // from the start. Recording a sign-in does not write it.
             ["kind"] = new AttributeValue { S = "user" }
         };
 
