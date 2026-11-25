@@ -18,7 +18,7 @@ public sealed class GenericOidcProvider : OidcProvider
         ILogger<GenericOidcProvider>? logger = null)
         : base(
             metadataAddress: RequireMetadataAddress(options.CurrentValue.Providers[providerId]),
-            metadataClient: http.CreateClient($"authstack-{providerId}-metadata"),
+            httpClientName: ProviderHttpClient.NameFor(providerId),
             entry: options.CurrentValue.Providers[providerId],
             http: http,
             optionsMonitor: options,

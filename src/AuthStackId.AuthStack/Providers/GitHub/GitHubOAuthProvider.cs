@@ -36,7 +36,7 @@ public class GitHubOAuthProvider(IHttpClientFactory http, IOptions<AuthStackOpti
 
     public async Task<AuthStackUserInfo> ExchangeCodeAsync(string code, string redirectUri, string? oidcNonce = null, string? codeVerifier = null)
     {
-        var client = http.CreateClient();
+        var client = http.CreateClient(ProviderHttpClient.NameFor(Name));
 
         var formParams = new List<KeyValuePair<string, string>>
         {
