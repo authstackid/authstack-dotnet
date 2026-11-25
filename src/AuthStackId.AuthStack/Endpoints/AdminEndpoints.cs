@@ -237,8 +237,9 @@ internal static class AdminEndpoints
 
     /// <summary>AuthStack authenticates its own admin API: it issued the bearer token, so it
     /// validates it with its own key and sets HttpContext.User before calling AllowAccess, without
-    /// relying on the app's own JWT bearer setup. Three answers: no session (401) names FrontendUrl
-    /// to sign in to the app first; signed in but refused (403); allowed calls through.</summary>
+    /// relying on the app's own JWT bearer setup. Four answers: no session (401) names FrontendUrl
+    /// to sign in to the app first; a locked user (403 user_locked), before AllowAccess is asked;
+    /// signed in but refused (403); allowed calls through.</summary>
     private static async ValueTask<object?> AuthorizeAdminApiAsync(
         EndpointFilterInvocationContext context, EndpointFilterDelegate next, AdminOptions admin)
     {
@@ -261,6 +262,15 @@ internal static class AdminEndpoints
         }
 
         http.User = principal;
+
+        // A lock ends the admin's sessions, but the access token they hold stays valid until it
+        // expires, so the user is read on every call, as the passkey routes do: admin calls are few.
+        // ValidateAccessToken answers only for a token that names a user (AccessTokenValidation.NamesUser).
+        var userId = principal.FindFirst(AccessTokenValidation.UserIdClaim)!.Value;
+        var user = await http.RequestServices.GetRequiredService<IAuthStackUserStore>().GetAsync(userId);
+        if (user?.LockedAt is not null)
+            return Results.Json(
+                new { status = AuthStackErrorCodes.UserLocked }, AdminJson, statusCode: StatusCodes.Status403Forbidden);
 
         if (!await admin.AccessCheck!(http))
             return Results.Json(new { status = "forbidden" }, AdminJson, statusCode: StatusCodes.Status403Forbidden);

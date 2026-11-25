@@ -1,6 +1,8 @@
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using AuthStackId.AuthStack.Models;
+using AuthStackId.AuthStack.Storage;
 using AuthStackId.AuthStack.Tests.TestSupport;
 using Microsoft.AspNetCore.Http.Json;
 using Microsoft.Extensions.DependencyInjection;
@@ -9,6 +11,21 @@ namespace AuthStackId.AuthStack.Tests.Endpoints;
 
 public class AdminEndpointsTests
 {
+    private static async Task SeedUserAsync(TestWebApp web, string userId, string email, string? lockedAt = null)
+    {
+        using var scope = web.GetServiceScope();
+        var users = scope.ServiceProvider.GetRequiredService<IAuthStackUserStore>();
+        await users.CreateAsync(new AuthStackUser
+        {
+            UserId = userId,
+            Email = email,
+            Name = email,
+            CreatedAt = DateTimeOffset.UtcNow.ToString("O"),
+            LastLoginAt = DateTimeOffset.UtcNow.ToString("O"),
+            LockedAt = lockedAt,
+        });
+    }
+
     [Fact]
     public async Task AdminApi_NoToken_ReturnsUnauthorizedWithSignInUrl()
     {
@@ -61,6 +78,45 @@ public class AdminEndpointsTests
         var body = await response.Content.ReadFromJsonAsync<JsonElement>();
         Assert.Equal("admin@example.com", body.GetProperty("email").GetString());
         Assert.Equal("Admin User", body.GetProperty("name").GetString());
+    }
+
+    [Fact]
+    public async Task Admin_api_refuses_an_admin_locked_by_another_while_their_token_is_valid()
+    {
+        await using var web = await TestWebApp.CreateAsync(admin: a => a.AllowAccess(_ => ValueTask.FromResult(true)));
+        await SeedUserAsync(web, "admin-1", "one@example.com");
+        await SeedUserAsync(web, "admin-2", "two@example.com");
+        var lockedToken = await web.IssueAdminTokenAsync("admin-1", "one@example.com");
+
+        web.UseBearerToken(await web.IssueAdminTokenAsync("admin-2", "two@example.com"));
+        var lockResponse = await web.Client.PostAsJsonAsync(
+            "/authstack/admin/api/users/admin-1/lock", new { reason = (string?)null });
+        Assert.Equal(System.Net.HttpStatusCode.NoContent, lockResponse.StatusCode);
+
+        web.UseBearerToken(lockedToken);
+        var response = await web.Client.GetAsync("/authstack/admin/api/self");
+
+        Assert.Equal(System.Net.HttpStatusCode.Forbidden, response.StatusCode);
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("user_locked", body.GetProperty("status").GetString());
+    }
+
+    [Fact]
+    public async Task Admin_api_refuses_a_locked_user_before_asking_AllowAccess()
+    {
+        var asked = 0;
+        await using var web = await TestWebApp.CreateAsync(admin: a => a.AllowAccess(_ =>
+        {
+            Interlocked.Increment(ref asked);
+            return ValueTask.FromResult(true);
+        }));
+        await SeedUserAsync(web, "admin-1", "one@example.com", lockedAt: DateTimeOffset.UtcNow.ToString("O"));
+        web.UseBearerToken(await web.IssueAdminTokenAsync("admin-1", "one@example.com"));
+
+        var response = await web.Client.GetAsync("/authstack/admin/api/users");
+
+        Assert.Equal(System.Net.HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Equal(0, asked);
     }
 
     [Fact]
