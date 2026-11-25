@@ -1,8 +1,11 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
+using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
+using Microsoft.Extensions.Primitives;
+using Microsoft.Net.Http.Headers;
 
 namespace AuthStackId.AuthStack.Endpoints;
 
@@ -51,6 +54,8 @@ internal sealed class JsonBody<T> : IBindableFromHttpContext<JsonBody<T>> where 
             return Invalid(StatusCodes.Status400BadRequest, "A JSON body is required.");
         if (!request.HasJsonContentType())
             return Invalid(StatusCodes.Status400BadRequest, "The body must be sent as application/json.");
+        if (HasUnknownCharset(request.ContentType))
+            return Invalid(StatusCodes.Status400BadRequest, "The body's charset is not one the server knows.");
 
         try
         {
@@ -70,6 +75,27 @@ internal sealed class JsonBody<T> : IBindableFromHttpContext<JsonBody<T>> where 
             // unhandled error.
             var status = ex is BadHttpRequestException bad ? bad.StatusCode : StatusCodes.Status400BadRequest;
             return Invalid(status, "The body couldn't be read.");
+        }
+    }
+
+    // ReadFromJsonAsync throws InvalidOperationException for a charset it has no encoding for, which
+    // would escape as a 500. It looks the charset up as written, quotes included, as this does.
+    private static bool HasUnknownCharset(string? contentType)
+    {
+        if (!MediaTypeHeaderValue.TryParse(contentType, out var mediaType))
+            return false;
+        var charset = mediaType.Charset;
+        if (StringSegment.IsNullOrEmpty(charset))
+            return false;
+
+        try
+        {
+            Encoding.GetEncoding(charset.ToString());
+            return false;
+        }
+        catch (ArgumentException)
+        {
+            return true;
         }
     }
 

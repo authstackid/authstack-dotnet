@@ -18,6 +18,7 @@ public class JsonBodyTests
     private const string Missing = "A JSON body is required.";
     private const string NotJson = "The body must be sent as application/json.";
     private const string Unreadable = "The body isn't JSON this route can read.";
+    private const string UnknownCharset = "The body's charset is not one the server knows.";
 
     private static readonly (string Method, string Path)[] Routes =
     [
@@ -30,7 +31,7 @@ public class JsonBodyTests
         ("PATCH", "/authstack/passkey/devices/any-credential"),
     ];
 
-    private static readonly string[] BadBodyKinds = ["none", "empty", "text/plain", "unparseable", "an array", "null"];
+    private static readonly string[] BadBodyKinds = ["none", "empty", "text/plain", "unknown charset", "unparseable", "an array", "null"];
 
     public static TheoryData<string, string, string> BadBodies()
     {
@@ -117,6 +118,7 @@ public class JsonBodyTests
         "none" => null,
         "empty" => new StringContent("", Encoding.UTF8, "application/json"),
         "text/plain" => new StringContent("{}", Encoding.UTF8, "text/plain"),
+        "unknown charset" => WithContentType(new StringContent("{}", Encoding.UTF8), "application/json; charset=bogus"),
         "unparseable" => new StringContent("{", Encoding.UTF8, "application/json"),
         "an array" => new StringContent("[]", Encoding.UTF8, "application/json"),
         "null" => new StringContent("null", Encoding.UTF8, "application/json"),
@@ -127,8 +129,15 @@ public class JsonBodyTests
     {
         "none" or "empty" => Missing,
         "text/plain" => NotJson,
+        "unknown charset" => UnknownCharset,
         _ => Unreadable,
     };
+
+    private static HttpContent WithContentType(HttpContent content, string contentType)
+    {
+        content.Headers.ContentType = System.Net.Http.Headers.MediaTypeHeaderValue.Parse(contentType);
+        return content;
+    }
 
     /// <summary>A request body whose every read fails with the given exception.</summary>
     private sealed class UnreadableStream(Exception failure) : Stream
