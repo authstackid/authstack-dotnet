@@ -402,4 +402,37 @@ public class MagicLinkEndpointsTests
 
         Assert.Contains($"SendLimit {setting} must be greater than zero", error.Message);
     }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task UseSsl_OnTheSmtpSender_IsRefusedAtStartup(bool useStartTls)
+    {
+        var error = await Assert.ThrowsAsync<OptionsValidationException>(() => TestWebApp.CreateAsync(
+            includeMagicLink: true,
+            extraConfig: new Dictionary<string, string?>
+            {
+                ["AuthStack:Providers:magic-link:Sender:UseSsl"]      = "true",
+                ["AuthStack:Providers:magic-link:Sender:UseStartTls"] = useStartTls ? "true" : "false",
+            }));
+
+        Assert.Contains("Sender UseSsl (implicit SSL, port 465) is not supported", error.Message);
+    }
+
+    [Fact]
+    public async Task UseSsl_OnTheSesSender_Starts()
+    {
+        await using var web = await TestWebApp.CreateAsync(
+            includeMagicLink: true,
+            extraConfig: new Dictionary<string, string?>
+            {
+                ["AuthStack:Providers:magic-link:Sender:Type"]   = "ses",
+                ["AuthStack:Providers:magic-link:Sender:Region"] = "us-east-1",
+                ["AuthStack:Providers:magic-link:Sender:UseSsl"] = "true",
+            });
+
+        var response = await web.Client.PostAsJsonAsync("/authstack/magic-link/send", new { email = "someone@example.com" });
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+    }
 }
