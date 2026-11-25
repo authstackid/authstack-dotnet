@@ -132,10 +132,15 @@ public sealed class AuthStackOptionsValidator : IValidateOptions<AuthStackOption
             yield break;
 
         var path = parsed.AbsolutePath.Trim('/');
+        // A path that already ends in the default prefix is most likely the routes' own path, put in
+        // BackendUrl by mistake, so it is the prefix as it is.
+        var prefix = path == "authstack" || path.EndsWith("/authstack", StringComparison.Ordinal)
+            ? path
+            : $"{path}/authstack";
         yield return
             $"AuthStackOptions.BackendUrl '{value}' must have no path: set it to the backend's origin, " +
             $"{parsed.GetLeftPart(UriPartial.Authority)}, and put the path in the prefix instead, such as " +
-            $"MapOAuthRoutes(\"{path}/authstack\"). AuthStack's cookies name the routes' path from the " +
+            $"MapOAuthRoutes(\"{prefix}\"). AuthStack's cookies name the routes' path from the " +
             $"prefix alone, so routes reached under '/{path}' would get none of them, and every sign-in " +
             "through a provider would fail.";
     }

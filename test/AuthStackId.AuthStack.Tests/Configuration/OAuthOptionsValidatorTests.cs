@@ -164,10 +164,12 @@ public class AuthStackOptionsValidatorTests
     }
 
     [Theory]
-    [InlineData("https://example.com/api", "https://example.com", "api")]
-    [InlineData("https://example.com/api/v1", "https://example.com", "api/v1")]
-    [InlineData("http://localhost:5047/api", "http://localhost:5047", "api")]
-    public void Refuses_a_backend_url_with_a_path(string value, string origin, string path)
+    [InlineData("https://example.com/api", "https://example.com", "api/authstack")]
+    [InlineData("https://example.com/api/v1", "https://example.com", "api/v1/authstack")]
+    [InlineData("http://localhost:5047/api", "http://localhost:5047", "api/authstack")]
+    [InlineData("https://example.com/authstack", "https://example.com", "authstack")]
+    [InlineData("https://example.com/api/authstack", "https://example.com", "api/authstack")]
+    public void Refuses_a_backend_url_with_a_path(string value, string origin, string prefix)
     {
         var result = ValidateUrl(nameof(AuthStackOptions.BackendUrl), value);
 
@@ -175,7 +177,7 @@ public class AuthStackOptionsValidatorTests
         var failure = Assert.Single(result.Failures!);
         Assert.Contains($"AuthStackOptions.BackendUrl '{value}' must have no path", failure);
         Assert.Contains($"set it to the backend's origin, {origin},", failure);
-        Assert.Contains($"MapOAuthRoutes(\"{path}/authstack\")", failure);
+        Assert.Contains($"MapOAuthRoutes(\"{prefix}\")", failure);
     }
 
     [Theory]
