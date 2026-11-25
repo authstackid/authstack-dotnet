@@ -1,25 +1,31 @@
 using AuthStackId.AuthStack.Configuration;
 using AuthStackId.AuthStack.Storage.EfCore;
 using AuthStackId.AuthStack.Storage.EfCore.Stores;
-using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 
 namespace AuthStackId.AuthStack.Tests.Storage.EfCore;
 
-public class EfCoreSessionStoreTests : IDisposable
+public abstract class EfCoreSessionStoreTests : IDisposable
 {
-    private readonly SqliteConnection _connection;
+    public sealed class Sqlite() : EfCoreSessionStoreTests(EfCoreDatabase.Sqlite);
+
+    public sealed class PostgreSql() : EfCoreSessionStoreTests(EfCoreDatabase.PostgreSql);
+
+    public sealed class SqlServer() : EfCoreSessionStoreTests(EfCoreDatabase.SqlServer);
+
+    private readonly EfCoreTestDb _db;
     private readonly IDbContextFactory<AuthStackDbContext> _factory;
     private readonly EfCoreSessionStore _sut;
 
-    public EfCoreSessionStoreTests()
+    private EfCoreSessionStoreTests(EfCoreDatabase database)
     {
-        (_factory, _connection) = EfCoreTestDb.CreateFactory();
+        _db = EfCoreTestDb.Create(database);
+        _factory = _db.Factory;
         _sut = MakeStore(_factory);
     }
 
-    public void Dispose() => _connection.Dispose();
+    public void Dispose() => _db.Dispose();
 
     private static EfCoreSessionStore MakeStore(
         IDbContextFactory<AuthStackDbContext> factory,
@@ -31,7 +37,7 @@ public class EfCoreSessionStoreTests : IDisposable
 
     private static string LoginAt() => DateTimeOffset.UtcNow.ToString("O");
 
-    [Fact]
+    [SkippableFact]
     public async Task CreateAndGetAsync_ReturnsSession()
     {
         var session = await _sut.CreateAsync("user-1", "session-1", "google", LoginAt());
@@ -43,7 +49,7 @@ public class EfCoreSessionStoreTests : IDisposable
         Assert.Equal(session.LoginAt, result.LoginAt);
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task GetAsync_Expired_ReturnsNull()
     {
         // SessionIdleMinutes = -1 sets ExpiresAt one minute in the past
@@ -53,14 +59,14 @@ public class EfCoreSessionStoreTests : IDisposable
         Assert.Null(result);
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task MarkRotatedAsync_FirstCaller_ReturnsTrue()
     {
         await _sut.CreateAsync("user-1", "session-1", "google", LoginAt());
         Assert.True(await _sut.MarkRotatedAsync("session-1", "session-2"));
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task MarkRotatedAsync_AlreadyRotated_ReturnsFalse()
     {
         await _sut.CreateAsync("user-1", "session-1", "google", LoginAt());
@@ -68,7 +74,7 @@ public class EfCoreSessionStoreTests : IDisposable
         Assert.False(await _sut.MarkRotatedAsync("session-1", "session-3"));
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task MarkRotatedAsync_RecordsSuccessorAndRotatedAt()
     {
         await _sut.CreateAsync("user-1", "session-1", "google", LoginAt());
@@ -81,7 +87,7 @@ public class EfCoreSessionStoreTests : IDisposable
         Assert.True(DateTimeOffset.Parse(tombstone.RotatedAt!) > DateTimeOffset.UtcNow.AddMinutes(-1));
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task DeleteAsync_RemovesSession()
     {
         await _sut.CreateAsync("user-1", "session-1", "google", LoginAt());
@@ -89,7 +95,7 @@ public class EfCoreSessionStoreTests : IDisposable
         Assert.Null(await _sut.GetAsync("session-1"));
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task DeleteAllForUserAsync_RemovesAllSessions()
     {
         await _sut.CreateAsync("user-1", "session-1", "google", LoginAt());
@@ -99,7 +105,7 @@ public class EfCoreSessionStoreTests : IDisposable
         Assert.Null(await _sut.GetAsync("session-2"));
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task CreateAsync_CredentialId_IsRoundTrippedAndKeptOnTheTombstone()
     {
         await _sut.CreateAsync("user-1", "session-1", "passkey", LoginAt(), "cred-1");
@@ -111,7 +117,7 @@ public class EfCoreSessionStoreTests : IDisposable
         Assert.Null((await _sut.GetAsync("session-2"))!.CredentialId);
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task DeleteAllForCredentialAsync_RemovesItsSessionsAndTombstonesOnly()
     {
         await _sut.CreateAsync("user-1", "session-rotated", "passkey", LoginAt(), "cred-1");
@@ -130,7 +136,7 @@ public class EfCoreSessionStoreTests : IDisposable
         Assert.NotNull(await _sut.GetAsync("session-other-user"));
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task GetActiveSessionsAsync_ExcludesOtherUsersAndRotated()
     {
         await _sut.CreateAsync("user-1", "session-live", "google", LoginAt());
@@ -143,7 +149,7 @@ public class EfCoreSessionStoreTests : IDisposable
         Assert.Equal(["session-live"], active.Select(s => s.SessionId));
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task GetActiveSessionsAsync_NewestFirst()
     {
         var now = DateTimeOffset.UtcNow;

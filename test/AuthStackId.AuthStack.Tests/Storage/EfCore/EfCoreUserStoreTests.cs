@@ -1,33 +1,36 @@
 using AuthStackId.AuthStack.Models;
 using AuthStackId.AuthStack.Storage.EfCore;
 using AuthStackId.AuthStack.Storage.EfCore.Stores;
-using Microsoft.Data.Sqlite;
-using Microsoft.EntityFrameworkCore;
 
 namespace AuthStackId.AuthStack.Tests.Storage.EfCore;
 
-public class EfCoreUserStoreTests : IDisposable
+public abstract class EfCoreUserStoreTests : IDisposable
 {
-    private readonly SqliteConnection _connection;
+    public sealed class Sqlite() : EfCoreUserStoreTests(EfCoreDatabase.Sqlite);
+
+    public sealed class PostgreSql() : EfCoreUserStoreTests(EfCoreDatabase.PostgreSql);
+
+    public sealed class SqlServer() : EfCoreUserStoreTests(EfCoreDatabase.SqlServer);
+
+    private readonly EfCoreTestDb _db;
     private readonly EfCoreUserStore _sut;
 
-    public EfCoreUserStoreTests()
+    private EfCoreUserStoreTests(EfCoreDatabase database)
     {
-        var (factory, connection) = EfCoreTestDb.CreateFactory();
-        _connection = connection;
-        _sut = new EfCoreUserStore(factory);
+        _db = EfCoreTestDb.Create(database);
+        _sut = new EfCoreUserStore(_db.Factory);
     }
 
-    public void Dispose() => _connection.Dispose();
+    public void Dispose() => _db.Dispose();
 
-    [Fact]
+    [SkippableFact]
     public async Task GetAsync_NonExistent_ReturnsNull()
     {
         var result = await _sut.GetAsync("unknown");
         Assert.Null(result);
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task SaveAndGetAsync_ReturnsUser()
     {
         var user = MakeUser("u1", "test@example.com");
@@ -38,7 +41,7 @@ public class EfCoreUserStoreTests : IDisposable
         Assert.Equal("test@example.com", result.Email);
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task GetByEmailAsync_CaseInsensitive_ReturnsUser()
     {
         await _sut.SaveAsync(MakeUser("u1", "Test@Example.COM"));
@@ -47,7 +50,7 @@ public class EfCoreUserStoreTests : IDisposable
         Assert.Equal("u1", result.UserId);
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task SaveAsync_OverwritesExisting()
     {
         var user = MakeUser("u1", "test@example.com");
@@ -58,7 +61,7 @@ public class EfCoreUserStoreTests : IDisposable
         Assert.Equal("Updated Name", result!.Name);
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task SaveAsync_LockedFields_RoundTrip()
     {
         var user = MakeUser("u1", "test@example.com");
@@ -86,7 +89,7 @@ public class EfCoreUserStoreTests : IDisposable
         Assert.Null(unlocked.LockReason);
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task CreateAsync_NewUser_ReturnsUser()
     {
         var user = MakeUser("u1", "test@example.com");
@@ -95,7 +98,7 @@ public class EfCoreUserStoreTests : IDisposable
         Assert.Equal("test@example.com", result.Email);
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task CreateAsync_DuplicateEmail_Throws()
     {
         await _sut.CreateAsync(MakeUser("u1", "test@example.com"));
@@ -103,7 +106,7 @@ public class EfCoreUserStoreTests : IDisposable
             () => _sut.CreateAsync(MakeUser("u2", "test@example.com")));
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task CreateAsync_DuplicateEmail_CaseInsensitive_Throws()
     {
         await _sut.CreateAsync(MakeUser("u1", "Test@Example.com"));
@@ -111,7 +114,7 @@ public class EfCoreUserStoreTests : IDisposable
             () => _sut.CreateAsync(MakeUser("u2", "test@example.com")));
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task ListNewestFirstAsync_ReturnsNewestFirst()
     {
         var now = DateTimeOffset.UtcNow;
@@ -125,7 +128,7 @@ public class EfCoreUserStoreTests : IDisposable
         Assert.Null(page.NextCursor);
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task ListNewestFirstAsync_PageSize_SetsNextCursor()
     {
         var now = DateTimeOffset.UtcNow;
@@ -143,7 +146,7 @@ public class EfCoreUserStoreTests : IDisposable
         Assert.DoesNotContain(page2.Users[0].UserId, page1.Users.Select(u => u.UserId));
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task FindByEmailAsync_DelegatesToGetByEmail()
     {
         await _sut.CreateAsync(MakeUser("u1", "find-me@example.com"));
@@ -151,7 +154,7 @@ public class EfCoreUserStoreTests : IDisposable
         Assert.NotNull(result);
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task FindByIdAsync_DelegatesToGet()
     {
         await _sut.CreateAsync(MakeUser("u1", "test@example.com"));

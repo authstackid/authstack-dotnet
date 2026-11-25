@@ -18,9 +18,8 @@ public class LengthLimitTests
     [Fact]
     public void The_limits_are_the_sizes_of_the_EF_Core_columns()
     {
-        var (factory, connection) = EfCoreTestDb.CreateFactory();
-        using var _ = connection;
-        using var context = factory.CreateDbContext();
+        using var db = EfCoreTestDb.Create(EfCoreDatabase.Sqlite);
+        using var context = db.Factory.CreateDbContext();
         var user = context.Model.FindEntityType(typeof(UserRow))!;
 
         Assert.Equal(AuthStackLimits.NameLength, user.FindProperty(nameof(UserRow.Name))!.GetMaxLength());

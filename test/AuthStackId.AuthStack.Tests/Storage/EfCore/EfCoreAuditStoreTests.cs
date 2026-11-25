@@ -1,32 +1,35 @@
 using AuthStackId.AuthStack.Storage;
 using AuthStackId.AuthStack.Storage.EfCore;
 using AuthStackId.AuthStack.Storage.EfCore.Stores;
-using Microsoft.Data.Sqlite;
-using Microsoft.EntityFrameworkCore;
 
 namespace AuthStackId.AuthStack.Tests.Storage.EfCore;
 
-public class EfCoreAuditStoreTests : IDisposable
+public abstract class EfCoreAuditStoreTests : IDisposable
 {
-    private readonly SqliteConnection _connection;
+    public sealed class Sqlite() : EfCoreAuditStoreTests(EfCoreDatabase.Sqlite);
+
+    public sealed class PostgreSql() : EfCoreAuditStoreTests(EfCoreDatabase.PostgreSql);
+
+    public sealed class SqlServer() : EfCoreAuditStoreTests(EfCoreDatabase.SqlServer);
+
+    private readonly EfCoreTestDb _db;
     private readonly EfCoreAuditStore _sut;
 
-    public EfCoreAuditStoreTests()
+    private EfCoreAuditStoreTests(EfCoreDatabase database)
     {
-        IDbContextFactory<AuthStackDbContext> factory;
-        (factory, _connection) = EfCoreTestDb.CreateFactory();
-        _sut = new EfCoreAuditStore(factory);
+        _db = EfCoreTestDb.Create(database);
+        _sut = new EfCoreAuditStore(_db.Factory);
     }
 
-    public void Dispose() => _connection.Dispose();
+    public void Dispose() => _db.Dispose();
 
-    [Fact]
+    [SkippableFact]
     public async Task GetForUserAsync_UnknownUser_ReturnsEmpty()
     {
         Assert.Empty(await _sut.GetForUserAsync("does-not-exist"));
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task RecordAsync_ThenGetForUserAsync_RoundTrips()
     {
         await _sut.RecordAsync(new AuditEntry("u1", "admin-1", "lock", "fraud report", "2026-09-27T10:00:00Z"));
@@ -40,7 +43,7 @@ public class EfCoreAuditStoreTests : IDisposable
         Assert.Equal("fraud report", entry.Detail);
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task GetForUserAsync_ReturnsNewestFirst()
     {
         await _sut.RecordAsync(new AuditEntry("u1", "admin-1", "lock", null, "2026-09-27T10:00:00Z"));
@@ -51,7 +54,7 @@ public class EfCoreAuditStoreTests : IDisposable
         Assert.Equal(["unlock", "lock"], entries.Select(e => e.Action));
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task GetForUserAsync_DifferentUsers_AreIndependent()
     {
         await _sut.RecordAsync(new AuditEntry("u1", "admin-1", "lock", null, "2026-09-27T10:00:00Z"));
@@ -61,7 +64,7 @@ public class EfCoreAuditStoreTests : IDisposable
         Assert.Single(await _sut.GetForUserAsync("u2"));
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task GetForUserAsync_RespectsLimit()
     {
         for (var i = 0; i < 5; i++)

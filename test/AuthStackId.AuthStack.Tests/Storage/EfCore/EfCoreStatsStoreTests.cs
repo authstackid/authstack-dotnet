@@ -1,40 +1,43 @@
 using AuthStackId.AuthStack.Storage;
 using AuthStackId.AuthStack.Storage.EfCore;
 using AuthStackId.AuthStack.Storage.EfCore.Stores;
-using Microsoft.Data.Sqlite;
-using Microsoft.EntityFrameworkCore;
 
 namespace AuthStackId.AuthStack.Tests.Storage.EfCore;
 
-public class EfCoreStatsStoreTests : IDisposable
+public abstract class EfCoreStatsStoreTests : IDisposable
 {
-    private readonly SqliteConnection _connection;
+    public sealed class Sqlite() : EfCoreStatsStoreTests(EfCoreDatabase.Sqlite);
+
+    public sealed class PostgreSql() : EfCoreStatsStoreTests(EfCoreDatabase.PostgreSql);
+
+    public sealed class SqlServer() : EfCoreStatsStoreTests(EfCoreDatabase.SqlServer);
+
+    private readonly EfCoreTestDb _db;
     private readonly EfCoreStatsStore _sut;
 
-    public EfCoreStatsStoreTests()
+    private EfCoreStatsStoreTests(EfCoreDatabase database)
     {
-        IDbContextFactory<AuthStackDbContext> factory;
-        (factory, _connection) = EfCoreTestDb.CreateFactory();
-        _sut = new EfCoreStatsStore(factory);
+        _db = EfCoreTestDb.Create(database);
+        _sut = new EfCoreStatsStore(_db.Factory);
     }
 
-    public void Dispose() => _connection.Dispose();
+    public void Dispose() => _db.Dispose();
 
-    [Fact]
+    [SkippableFact]
     public async Task GetAsync_UnknownPeriod_ReturnsEmptyCounters()
     {
         var snapshot = await _sut.GetAsync("2026-09-27");
         Assert.Empty(snapshot.Counters);
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task IncrementAsync_FirstWrite_InsertsRow()
     {
         await _sut.IncrementAsync([new StatsCounterUpdate("2026-09-27", "SignIns", 1)]);
         Assert.Equal(1, (await _sut.GetAsync("2026-09-27")).Counters["SignIns"]);
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task IncrementAsync_SecondWrite_AddsToExistingValue()
     {
         await _sut.IncrementAsync([new StatsCounterUpdate("2026-09-27", "SignIns", 1)]);
@@ -43,7 +46,7 @@ public class EfCoreStatsStoreTests : IDisposable
         Assert.Equal(5, (await _sut.GetAsync("2026-09-27")).Counters["SignIns"]);
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task IncrementAsync_MultipleCountersSamePeriod_AreIndependent()
     {
         await _sut.IncrementAsync(
@@ -57,7 +60,7 @@ public class EfCoreStatsStoreTests : IDisposable
         Assert.Equal(2, snapshot.Counters["SignIns:google"]);
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task SetAsync_OverwritesRatherThanAdds()
     {
         await _sut.IncrementAsync([new StatsCounterUpdate("all-time", "SignUps", 7)]);
@@ -66,14 +69,14 @@ public class EfCoreStatsStoreTests : IDisposable
         Assert.Equal(4, (await _sut.GetAsync("all-time")).Counters["SignUps"]);
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task SetAsync_FirstWrite_InsertsRow()
     {
         await _sut.SetAsync([new StatsCounterUpdate("all-time", "SignUps", 9)]);
         Assert.Equal(9, (await _sut.GetAsync("all-time")).Counters["SignUps"]);
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task RecordActiveUserAsync_DifferentUsers_BothCount()
     {
         await _sut.RecordActiveUserAsync(["2026-09-27"], "u1");
@@ -82,7 +85,7 @@ public class EfCoreStatsStoreTests : IDisposable
         Assert.Equal(2, (await _sut.GetAsync("2026-09-27")).Counters["ActiveUsers"]);
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task RecordActiveUserAsync_SameUserTwice_CountsOnce()
     {
         await _sut.RecordActiveUserAsync(["2026-09-27"], "u1");
@@ -91,7 +94,7 @@ public class EfCoreStatsStoreTests : IDisposable
         Assert.Equal(1, (await _sut.GetAsync("2026-09-27")).Counters["ActiveUsers"]);
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task RecordActiveUserAsync_RecordsIntoEveryGivenPeriod()
     {
         await _sut.RecordActiveUserAsync(["all-time", "2026", "2026-09"], "u1");
