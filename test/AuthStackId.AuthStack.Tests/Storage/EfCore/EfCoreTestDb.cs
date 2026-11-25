@@ -8,14 +8,6 @@ using Npgsql;
 
 namespace AuthStackId.AuthStack.Tests.Storage.EfCore;
 
-/// <summary>The databases the EF Core stores support, and every EF Core store test runs on.</summary>
-public enum EfCoreDatabase
-{
-    Sqlite,
-    PostgreSql,
-    SqlServer,
-}
-
 /// <summary>An empty AuthStack schema for one test, made with <c>EnsureCreated</c>. On PostgreSQL and
 /// SQL Server it is a database of its own on the real server of <see cref="StoreServers"/>, so tests
 /// running at once never see each other's rows, and a test whose server is not configured skips.
@@ -86,7 +78,22 @@ internal sealed class EfCoreTestDb : IDisposable
             _ => throw new ArgumentOutOfRangeException(nameof(database), database, "Not a database server."),
         };
 
-        var factory = Build(useServer);
+        var factory = NewFactory(useServer);
+        using (var context = factory.CreateDbContext())
+        {
+            try
+            {
+                // This also makes the database the connection string names.
+                context.Database.EnsureCreated();
+            }
+            catch
+            {
+                // The database can be made before its tables fail, and no Dispose would remove it.
+                context.Database.EnsureDeleted();
+                throw;
+            }
+        }
+
         return new EfCoreTestDb(factory, () =>
         {
             using var context = factory.CreateDbContext();
@@ -96,14 +103,17 @@ internal sealed class EfCoreTestDb : IDisposable
 
     private static IDbContextFactory<AuthStackDbContext> Build(Action<DbContextOptionsBuilder> useDatabase)
     {
+        var factory = NewFactory(useDatabase);
+        using var context = factory.CreateDbContext();
+        context.Database.EnsureCreated();
+        return factory;
+    }
+
+    private static IDbContextFactory<AuthStackDbContext> NewFactory(Action<DbContextOptionsBuilder> useDatabase)
+    {
         var services = new ServiceCollection();
         services.AddOptions<EfCoreOptions>();
         services.AddDbContextFactory<AuthStackDbContext>(useDatabase);
-
-        var factory = services.BuildServiceProvider().GetRequiredService<IDbContextFactory<AuthStackDbContext>>();
-        using var context = factory.CreateDbContext();
-        // On a server this also makes the database the connection string names.
-        context.Database.EnsureCreated();
-        return factory;
+        return services.BuildServiceProvider().GetRequiredService<IDbContextFactory<AuthStackDbContext>>();
     }
 }
