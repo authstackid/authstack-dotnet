@@ -57,8 +57,9 @@ public class AuthStackOptions
     /// <summary>Base URL of this backend (e.g. "https://api.example.com"), used to build the OAuth
     /// callback URI and, when FrontendUrl is empty, the post-auth redirect target and the link in a
     /// magic-link email. Required when an OAuth provider is enabled: that URI is never built from
-    /// the request's Host header. An absolute http or https URL without a query or fragment; a
-    /// trailing slash is trimmed.</summary>
+    /// the request's Host header. The backend's origin: an absolute http or https URL without a
+    /// path, query or fragment; a trailing slash is trimmed. To serve the routes under a path, put
+    /// it in the prefix passed to MapOAuthRoutes, such as "api/authstack".</summary>
     public string BackendUrl { get; set; } = string.Empty;
 
     /// <summary>Base URL of the frontend SPA that sign-in ends on and a magic-link email opens

@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using AuthStackId.AuthStack.Models;
 using Microsoft.Extensions.Options;
 
@@ -52,6 +53,7 @@ public sealed class AuthStackOptionsValidator : IValidateOptions<AuthStackOption
         errors.AddRange(ValidateBaseUrl(
             nameof(AuthStackOptions.BackendUrl), options.BackendUrl,
             "https://api.example.com", "the redirect URI sent to an OAuth provider"));
+        errors.AddRange(ValidateBackendUrlPath(options.BackendUrl));
         errors.AddRange(ValidateBaseUrl(
             nameof(AuthStackOptions.FrontendUrl), options.FrontendUrl,
             "https://app.example.com", "the address a sign-in and a magic-link email end on"));
@@ -84,8 +86,9 @@ public sealed class AuthStackOptionsValidator : IValidateOptions<AuthStackOption
     /// <remarks>
     /// AuthStack adds a path to these URLs to build the links it sends out, so a value without a scheme
     /// gives links that don't work, and a query or fragment would swallow the path. A trailing slash
-    /// never gets here: <c>AddAuthStack</c> trims it before validation. A path of its own, such as
-    /// <c>https://example.com/api</c>, is fine, since the route is added after it.
+    /// never gets here: <c>AddAuthStack</c> trims it before validation. A path of the URL's own is
+    /// checked apart, for <see cref="AuthStackOptions.BackendUrl"/> alone
+    /// (<see cref="ValidateBackendUrlPath"/>).
     /// </remarks>
     /// <param name="setting">The setting's name, for the message.</param>
     /// <param name="value">The configured URL.</param>
@@ -97,8 +100,7 @@ public sealed class AuthStackOptionsValidator : IValidateOptions<AuthStackOption
         if (string.IsNullOrWhiteSpace(value))
             yield break;
 
-        if (!Uri.TryCreate(value, UriKind.Absolute, out var parsed)
-            || (parsed.Scheme != Uri.UriSchemeHttp && parsed.Scheme != Uri.UriSchemeHttps))
+        if (!TryParseHttpUrl(value, out _))
         {
             yield return
                 $"AuthStackOptions.{setting} '{value}' must be an absolute http or https URL, such as " +
@@ -112,6 +114,46 @@ public sealed class AuthStackOptionsValidator : IValidateOptions<AuthStackOption
                 $"AuthStackOptions.{setting} '{value}' must not have a query or fragment. AuthStack adds " +
                 $"a path to it to build {use}, and a query or fragment would swallow that path.";
     }
+
+    /// <summary>Refuses a <see cref="AuthStackOptions.BackendUrl"/> with a path, such as
+    /// <c>https://example.com/api</c>.</summary>
+    /// <remarks>
+    /// The provider callback is built from the whole URL, but the cookies name the routes' path from
+    /// the prefix alone (<c>RoutePath</c>). Routes reached under the URL's path would get none of them:
+    /// every sign-in through a provider would fail with <c>csrf_missing</c>, and the session would
+    /// never refresh. A path of the app's own goes in the prefix instead. A value that isn't an http
+    /// or https URL is <see cref="ValidateBaseUrl"/>'s to refuse, and a blank one is unset.
+    /// </remarks>
+    /// <param name="value">The configured <see cref="AuthStackOptions.BackendUrl"/>.</param>
+    /// <returns>The refusal; empty when the URL has no path.</returns>
+    private static IEnumerable<string> ValidateBackendUrlPath(string value)
+    {
+        if (!TryParseHttpUrl(value, out var parsed) || parsed.AbsolutePath == "/")
+            yield break;
+
+        var path = parsed.AbsolutePath.Trim('/');
+        // A path that already ends in the default prefix is most likely the routes' own path, put in
+        // BackendUrl by mistake, so it is the prefix as it is.
+        var prefix = path == "authstack" || path.EndsWith("/authstack", StringComparison.Ordinal)
+            ? path
+            : $"{path}/authstack";
+        yield return
+            $"AuthStackOptions.BackendUrl '{value}' must have no path: set it to the backend's origin, " +
+            $"{parsed.GetLeftPart(UriPartial.Authority)}, and put the path in the prefix instead, such as " +
+            $"MapOAuthRoutes(\"{prefix}\"). AuthStack's cookies name the routes' path from the " +
+            $"prefix alone, so routes reached under '/{path}' would get none of them, and every sign-in " +
+            "through a provider would fail.";
+    }
+
+    /// <summary>Parses an absolute http or https URL. On Unix, <see cref="Uri.TryCreate(string, UriKind, out Uri)"/>
+    /// also takes <c>/api</c> as a file URI and <c>localhost:5173</c> as one whose scheme is
+    /// <c>localhost</c>, so the scheme is checked too.</summary>
+    /// <param name="value">The configured URL.</param>
+    /// <param name="parsed">The URL, when it is one.</param>
+    /// <returns>Whether <paramref name="value"/> is an absolute http or https URL.</returns>
+    private static bool TryParseHttpUrl(string value, [NotNullWhen(true)] out Uri? parsed) =>
+        Uri.TryCreate(value, UriKind.Absolute, out parsed)
+        && (parsed.Scheme == Uri.UriSchemeHttp || parsed.Scheme == Uri.UriSchemeHttps);
 
     /// <summary>Refuses the extension flow without a redirect URI to send its result to, or with one
     /// that isn't an absolute https URI without a fragment.</summary>
