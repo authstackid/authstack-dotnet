@@ -52,20 +52,23 @@ internal static class PasskeyDeviceEndpoints
         // PATCH /passkey/devices/{credentialId} — renames one of the signed-in user's passkeys.
         passkey.MapPatch("devices/{credentialId}", async (
             string credentialId,
-            PasskeyRenameRequest body,
+            JsonBody<PasskeyRenameRequest> json,
             IAuthStackCredentialStore credentials,
             IAuthStackUserStore users,
             IAuthService auth,
             IOptions<AuthStackOptions> options,
             HttpContext context) =>
         {
+            if (json.Failed)
+                return json.Error;
+
             var user = await GetSignedInUserAsync(context, auth, users, options.Value);
             if (user is null)
                 return SignInRequired();
             if (user.LockedAt is not null)
                 return Locked();
 
-            var name = body.Name?.Trim();
+            var name = json.Value.Name?.Trim();
             if (string.IsNullOrEmpty(name) || name.Length > MaxDeviceNameLength || name.Any(char.IsControl))
                 return Error(StatusCodes.Status400BadRequest, AuthStackErrorCodes.InvalidName,
                     $"A name is 1 to {MaxDeviceNameLength} characters.");

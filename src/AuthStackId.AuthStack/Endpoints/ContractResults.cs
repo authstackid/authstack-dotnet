@@ -14,7 +14,9 @@ namespace AuthStackId.AuthStack.Endpoints;
 /// </remarks>
 internal static class ContractResults
 {
-    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
+    /// <summary>AuthStack's own JSON options: the answers are written with them, and the bodies the
+    /// routes take are read with them (<see cref="JsonBody{T}"/>).</summary>
+    internal static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
     };

@@ -27,7 +27,7 @@ internal static class MagicLinkEndpoints
         // preventing email enumeration. Sends are limited per address (MagicLinkOptions.SendLimit);
         // limiting per client is the app's to add in middleware or a gateway.
         ml.MapPost("send", async (
-            MagicLinkRequestBody body,
+            JsonBody<MagicLinkRequestBody> json,
             IAuthStackMagicLinkStore tokenStore,
             IAuthStackUserQuery userQuery,
             IMagicLinkEmailTemplate template,
@@ -37,7 +37,9 @@ internal static class MagicLinkEndpoints
             IOptions<AuthStackOptions> options,
             ILogger<AuthService> logger) =>
         {
-            if (!SignInEmail.TryNormalize(body.Email, out var email))
+            if (json.Failed)
+                return json.Error;
+            if (!SignInEmail.TryNormalize(json.Value.Email, out var email))
                 return ContractResults.Error(
                     StatusCodes.Status400BadRequest, AuthStackErrorCodes.InvalidEmail, "A valid email address is required.");
 
@@ -124,14 +126,16 @@ internal static class MagicLinkEndpoints
         // The email is already verified (user clicked the link), so new users are auto-created
         // without a separate registration step, mirroring the extension OAuth flow.
         ml.MapPost("verify", async (
-            MagicLinkVerifyRequest? body,
+            JsonBody<MagicLinkVerifyRequest> json,
             IAuthStackMagicLinkStore tokenStore,
             SignInService signIn,
             IAuthService auth,
             IOptions<AuthStackOptions> options,
             HttpContext context) =>
         {
-            var token = body?.Token;
+            if (json.Failed)
+                return json.Error;
+            var token = json.Value.Token;
             if (string.IsNullOrWhiteSpace(token))
                 return ContractResults.Error(
                     StatusCodes.Status400BadRequest, AuthStackErrorCodes.ValidationError, "token is required.");

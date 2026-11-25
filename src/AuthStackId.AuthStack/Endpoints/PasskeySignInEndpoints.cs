@@ -41,7 +41,7 @@ internal static class PasskeySignInEndpoints
         // POST /passkey/login/complete — verifies the assertion against the stored public key and
         // signs the user in.
         passkey.MapPost("login/complete", async (
-            PasskeyLoginCompleteRequest body,
+            JsonBody<PasskeyLoginCompleteRequest> json,
             IFido2 fido2,
             Fido2Configuration fido2Config,
             IAuthStackChallengeStore challenges,
@@ -55,6 +55,9 @@ internal static class PasskeySignInEndpoints
             HttpContext context,
             ILogger<AuthService> logger) =>
         {
+            if (json.Failed)
+                return json.Error;
+            var body = json.Value;
             var challenge = string.IsNullOrEmpty(body.ChallengeId) ? null : await challenges.ConsumeAsync(body.ChallengeId);
             if (challenge is null || challenge.UserId is not null)
                 return ChallengeInvalid();
