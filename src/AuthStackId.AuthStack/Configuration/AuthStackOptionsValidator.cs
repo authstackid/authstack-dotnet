@@ -66,7 +66,10 @@ public sealed class AuthStackOptionsValidator : IValidateOptions<AuthStackOption
                 "starts with a single '/', with no query or fragment, such as '/auth/callback'.");
 
         foreach (var (id, entry) in options.Providers)
+        {
             errors.AddRange(ValidateEmailTrust(id, entry));
+            errors.AddRange(ValidateHttpTimeout(id, entry));
+        }
 
         if (options.Flows.HasFlag(AuthFlows.Extension))
             errors.AddRange(ValidateExtensionRedirectUris(options.ExtensionRedirectUris));
@@ -214,6 +217,27 @@ public sealed class AuthStackOptionsValidator : IValidateOptions<AuthStackOption
                 "Tenant \"organizations\", which restricts nothing this code can verify: it excludes " +
                 "the consumer tenant and names no single tenant. Use \"common\", \"consumers\", or a " +
                 "tenant id.";
+    }
+
+    /// <summary>Refuses a provider timeout that HttpClient doesn't take.</summary>
+    /// <remarks>
+    /// HttpClient throws for it only when the provider's client is first made, at a sign-in or the
+    /// first request that lists the providers, so without this rule the value would fail there.
+    /// </remarks>
+    /// <param name="id">The provider's configuration key.</param>
+    /// <param name="entry">The provider's configuration entry.</param>
+    /// <returns>One message when the timeout is out of range; empty otherwise.</returns>
+    private static IEnumerable<string> ValidateHttpTimeout(string id, ProviderEntry entry)
+    {
+        // An entry that is never registered never makes a request.
+        if (!entry.IsConfigured || !IsRegisteredProvider(id, entry))
+            yield break;
+
+        if (entry.HttpTimeoutSeconds is < 1 or > ProviderEntry.MaxHttpTimeoutSeconds)
+            yield return
+                $"AuthStack provider '{id}' sets HttpTimeoutSeconds to {entry.HttpTimeoutSeconds}. It is " +
+                $"the timeout of each request to the provider, and must be from 1 to " +
+                $"{ProviderEntry.MaxHttpTimeoutSeconds}, the longest HttpClient takes.";
     }
 
     /// <summary>Whether this entry becomes a registered provider, mirroring the switch in
