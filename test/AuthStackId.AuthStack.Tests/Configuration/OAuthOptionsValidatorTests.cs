@@ -334,4 +334,13 @@ public class AuthStackOptionsValidatorTests
     {
         Assert.True(ValidateWith("github", new ProviderEntry { HttpTimeoutSeconds = 0 }).Succeeded);
     }
+
+    [Fact]
+    public void Ignores_the_timeout_of_an_unknown_id_that_is_not_oidc_because_it_is_never_registered()
+    {
+        var entry = Credentialed(type: "oauth");
+        entry.HttpTimeoutSeconds = 0;
+
+        Assert.True(ValidateWith("custom", entry).Succeeded);
+    }
 }
