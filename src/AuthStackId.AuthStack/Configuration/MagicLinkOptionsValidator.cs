@@ -22,7 +22,7 @@ internal sealed class MagicLinkOptionsValidator : IValidateOptions<MagicLinkOpti
             errors.Add(
                 "AuthStack magic-link Sender UseSsl (implicit SSL, port 465) is not supported by the " +
                 "built-in SMTP sender. For port 587, set UseStartTls alone. For port 465, register an " +
-                "IEmailSender of your own, such as one built on MailKit.");
+                "IEmailSender of your own, such as one built on MailKit, and set UseSsl to false.");
 
         return errors.Count > 0
             ? ValidateOptionsResult.Fail(errors)
