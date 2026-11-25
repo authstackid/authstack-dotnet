@@ -26,7 +26,7 @@ internal static class ExchangeEndpoints
         // with the PKCE verifier it started the sign-in with. Both are in the body: a query string
         // is written to the request log of any host that logs requests.
         group.MapPost("exchange", async (
-            ExchangeRequest? body,
+            JsonBody<ExchangeRequest> json,
             IAuthStackStateStore authStates,
             IAuthStackUserStore users,
             IAuthStackSessionStore sessions,
@@ -35,8 +35,10 @@ internal static class ExchangeEndpoints
             HttpContext context,
             ILogger<AuthService> logger) =>
         {
-            var state = body?.State;
-            var verifier = body?.Verifier;
+            if (json.Failed)
+                return json.Error;
+            var state = json.Value.State;
+            var verifier = json.Value.Verifier;
             if (string.IsNullOrEmpty(state))
                 return ContractResults.Error(
                     StatusCodes.Status400BadRequest, AuthStackErrorCodes.ValidationError, "state is required.");
@@ -105,13 +107,16 @@ internal static class ExchangeEndpoints
 
         // POST /register — confirm opt-in registration after a new user verifies via OAuth
         group.MapPost("register", async (
-            RegisterRequest body,
+            JsonBody<RegisterRequest> json,
             IAuthStackStateStore authStates,
             SignInService signIn,
             IAuthService auth,
             IOptions<AuthStackOptions> options,
             HttpContext context) =>
         {
+            if (json.Failed)
+                return json.Error;
+            var body = json.Value;
             if (string.IsNullOrWhiteSpace(body.State))
                 return ContractResults.Error(
                     StatusCodes.Status400BadRequest, AuthStackErrorCodes.TokenInvalid, "state is required.");

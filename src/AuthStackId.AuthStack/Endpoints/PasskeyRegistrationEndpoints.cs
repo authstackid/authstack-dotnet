@@ -72,7 +72,7 @@ internal static class PasskeyRegistrationEndpoints
         // POST /passkey/register/complete — verifies the new credential and stores its public key on
         // the account the challenge was made for. The user already has a session, so it answers 204.
         passkey.MapPost("register/complete", async (
-            PasskeyRegisterCompleteRequest body,
+            JsonBody<PasskeyRegisterCompleteRequest> json,
             IFido2 fido2,
             Fido2Configuration fido2Config,
             IAuthStackChallengeStore challenges,
@@ -82,6 +82,9 @@ internal static class PasskeyRegistrationEndpoints
             HttpContext context,
             ILogger<AuthService> logger) =>
         {
+            if (json.Failed)
+                return json.Error;
+            var body = json.Value;
             var challenge = string.IsNullOrEmpty(body.ChallengeId) ? null : await challenges.ConsumeAsync(body.ChallengeId);
             if (challenge?.UserId is null)
                 return ChallengeInvalid();
