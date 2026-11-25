@@ -49,6 +49,9 @@ internal sealed class FakeOidcServer : HttpMessageHandler
     /// <summary>The id_token the token endpoint answers with.</summary>
     public string IdToken { get; set; } = string.Empty;
 
+    /// <summary>When set, a request to the token endpoint gets no answer until it is cancelled.</summary>
+    public bool TokenEndpointHangs { get; set; }
+
     /// <summary>The body of the last request to the token endpoint.</summary>
     public string? LastTokenRequestBody { get; private set; }
 
@@ -134,6 +137,8 @@ internal sealed class FakeOidcServer : HttpMessageHandler
 
         if (url == TokenEndpoint)
         {
+            if (TokenEndpointHangs)
+                await Task.Delay(Timeout.Infinite, cancellationToken);
             LastTokenRequestBody = await request.Content!.ReadAsStringAsync(cancellationToken);
             return Json(new { id_token = IdToken });
         }

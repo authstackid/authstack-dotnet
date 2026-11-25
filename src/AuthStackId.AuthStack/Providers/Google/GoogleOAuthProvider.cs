@@ -18,7 +18,7 @@ public sealed class GoogleOAuthProvider : OidcProvider
         ILogger<GoogleOAuthProvider>? logger = null)
         : base(
             metadataAddress: MetadataAddress,
-            metadataClient: http.CreateClient("authstack-google-metadata"),
+            httpClientName: ProviderHttpClient.NameFor("google"),
             entry: options.CurrentValue.Providers["google"],
             http: http,
             optionsMonitor: options,

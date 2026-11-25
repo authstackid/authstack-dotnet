@@ -287,4 +287,60 @@ public class AuthStackOptionsValidatorTests
 
         Assert.True(ValidateWith("magic-link", entry).Succeeded);
     }
+
+    // ── Provider HTTP timeout ─────────────────────────────────────────────────
+
+    [Theory]
+    [InlineData("github", 0)]
+    [InlineData("google", -5)]
+    [InlineData("okta", ProviderEntry.MaxHttpTimeoutSeconds + 1)]
+    public void Refuses_to_boot_on_a_provider_timeout_HttpClient_does_not_take(string id, int seconds)
+    {
+        var entry = Credentialed();
+        entry.HttpTimeoutSeconds = seconds;
+
+        var result = ValidateWith(id, entry);
+
+        Assert.False(result.Succeeded);
+        Assert.Equal(
+            $"AuthStack provider '{id}' sets HttpTimeoutSeconds to {seconds}. It is the timeout of each " +
+            $"request to the provider, and must be from 1 to {ProviderEntry.MaxHttpTimeoutSeconds}, " +
+            "the longest HttpClient takes.",
+            Assert.Single(result.Failures!));
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(ProviderEntry.MaxHttpTimeoutSeconds)]
+    public void Allows_a_provider_timeout_from_one_second_to_the_longest_HttpClient_takes(int seconds)
+    {
+        var entry = Credentialed();
+        entry.HttpTimeoutSeconds = seconds;
+
+        Assert.True(ValidateWith("github", entry).Succeeded);
+    }
+
+    [Fact]
+    public void The_longest_provider_timeout_is_the_longest_HttpClient_takes()
+    {
+        using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(ProviderEntry.MaxHttpTimeoutSeconds) };
+
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            client.Timeout = TimeSpan.FromSeconds(ProviderEntry.MaxHttpTimeoutSeconds + 1));
+    }
+
+    [Fact]
+    public void Ignores_the_timeout_of_a_provider_with_no_credentials_because_it_makes_no_request()
+    {
+        Assert.True(ValidateWith("github", new ProviderEntry { HttpTimeoutSeconds = 0 }).Succeeded);
+    }
+
+    [Fact]
+    public void Ignores_the_timeout_of_an_unknown_id_that_is_not_oidc_because_it_is_never_registered()
+    {
+        var entry = Credentialed(type: "oauth");
+        entry.HttpTimeoutSeconds = 0;
+
+        Assert.True(ValidateWith("custom", entry).Succeeded);
+    }
 }

@@ -4,6 +4,10 @@ namespace AuthStackId.AuthStack.Configuration;
 
 public class ProviderEntry
 {
+    /// <summary>The largest <see cref="HttpTimeoutSeconds"/>: HttpClient takes a timeout of at most
+    /// <see cref="int.MaxValue"/> milliseconds.</summary>
+    public const int MaxHttpTimeoutSeconds = int.MaxValue / 1000;
+
     // Id is intentionally absent — the owning Dictionary<string, ProviderEntry> key is the id.
     // "oauth" for standard authorization-code + userinfo (GitHub)
     // "oidc" for discovery-based id_token validation (Google, Microsoft, Okta, etc.)
@@ -18,6 +22,7 @@ public class ProviderEntry
     public string? MetadataAddress              { get; set; }
     // Background refresh interval; 12 h is sufficient — Microsoft rotates keys on a weeks-long schedule
     public double  MetadataRefreshIntervalHours { get; set; } = 12;
+    // The timeout of each request to the provider, from 1 to MaxHttpTimeoutSeconds.
     public int     HttpTimeoutSeconds           { get; set; } = 60;
     // OAuth scopes sent in the authorization URL. Defaults to standard OIDC scopes.
     // Override for providers that require additional or non-standard scopes (e.g. Keycloak realms).

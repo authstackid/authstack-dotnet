@@ -471,7 +471,7 @@ internal sealed class TestableOidcProvider : OidcProvider
         TimeProvider? time = null)
         : base(
             metadataAddress: server.MetadataAddress,
-            metadataClient: new HttpClient(server, disposeHandler: false),
+            httpClientName: "authstack-test-oidc",
             entry: options.CurrentValue.Providers["test-oidc"],
             http: server.ClientFactory(),
             optionsMonitor: options,

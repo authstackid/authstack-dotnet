@@ -21,7 +21,7 @@ public sealed class MicrosoftOAuthProvider : OidcProvider
         ILogger<MicrosoftOAuthProvider>? logger = null)
         : base(
             metadataAddress: optionsMonitor.CurrentValue.Providers["microsoft"].GetMetadataAddress(),
-            metadataClient: http.CreateClient("authstack-microsoft-metadata"),
+            httpClientName: ProviderHttpClient.NameFor("microsoft"),
             entry: optionsMonitor.CurrentValue.Providers["microsoft"],
             http: http,
             optionsMonitor: optionsMonitor,

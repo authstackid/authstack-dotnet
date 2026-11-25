@@ -77,25 +77,19 @@ public static class ServiceCollectionExtensions
             switch (id.ToLowerInvariant())
             {
                 case "google":
-                    // Named client for OIDC metadata fetches — goes through any DI-registered handlers.
-                    services.AddHttpClient("authstack-google-metadata", client =>
-                    {
-                        client.Timeout = TimeSpan.FromSeconds(entry.HttpTimeoutSeconds);
-                    });
+                    AddProviderHttpClient(services, "google", entry);
                     // Singleton so the ConfigurationManager<OpenIdConnectConfiguration> (and its JWKS cache)
                     // survives across requests.
                     services.AddSingleton<IAuthStackOAuthProvider, GoogleOAuthProvider>();
                     break;
 
                 case "github":
+                    AddProviderHttpClient(services, "github", entry);
                     services.AddScoped<IAuthStackOAuthProvider, GitHubOAuthProvider>();
                     break;
 
                 case "microsoft":
-                    services.AddHttpClient("authstack-microsoft-metadata", client =>
-                    {
-                        client.Timeout = TimeSpan.FromSeconds(entry.HttpTimeoutSeconds);
-                    });
+                    AddProviderHttpClient(services, "microsoft", entry);
                     services.AddSingleton<IAuthStackOAuthProvider, MicrosoftOAuthProvider>();
                     break;
 
@@ -107,10 +101,7 @@ public static class ServiceCollectionExtensions
                         throw new InvalidOperationException(
                             $"AuthStack provider '{id}' has type 'oidc' but MetadataAddress is not set.");
 
-                    services.AddHttpClient($"authstack-{id}-metadata", client =>
-                    {
-                        client.Timeout = TimeSpan.FromSeconds(entry.HttpTimeoutSeconds);
-                    });
+                    AddProviderHttpClient(services, id, entry);
 
                     // Capture id for the lambda — loop variable would be captured by reference.
                     var capturedId = id;
@@ -265,6 +256,16 @@ public static class ServiceCollectionExtensions
         builder.Services.AddSingleton<IAuthStackAuditStore, InMemoryAuditStore>();
         return builder;
     }
+
+    /// <summary>Registers the named client a provider makes every request with, timed out after its
+    /// <see cref="ProviderEntry.HttpTimeoutSeconds"/>. It goes through any handler the app adds
+    /// to that name or to every client.</summary>
+    /// <param name="services">The service collection.</param>
+    /// <param name="providerId">The provider's id, which names the client.</param>
+    /// <param name="entry">The provider's configuration.</param>
+    private static void AddProviderHttpClient(IServiceCollection services, string providerId, ProviderEntry entry) =>
+        services.AddHttpClient(ProviderHttpClient.NameFor(providerId), client =>
+            client.Timeout = TimeSpan.FromSeconds(entry.HttpTimeoutSeconds));
 
     /// <summary>Trims the whitespace and then the trailing slashes from a base URL.</summary>
     /// <remarks>

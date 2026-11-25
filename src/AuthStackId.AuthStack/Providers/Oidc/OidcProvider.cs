@@ -14,9 +14,9 @@ using Microsoft.IdentityModel.Tokens;
 namespace AuthStackId.AuthStack.Providers.Oidc;
 
 /// <summary>Abstract base for OIDC providers. Handles discovery, JWKS caching, JWT validation,
-/// nonce verification, and PKCE. Subclasses supply the discovery URL and the HTTP client that
-/// fetches it, and override hooks for provider-specific behaviour (issuer validation, claim
-/// extraction, auth URL extras).</summary>
+/// nonce verification, and PKCE. Subclasses supply the discovery URL and the name of the HTTP
+/// client that makes every request to the provider, and override hooks for provider-specific
+/// behaviour (issuer validation, claim extraction, auth URL extras).</summary>
 public abstract class OidcProvider : IAuthStackOAuthProvider
 {
     /// <summary>The shortest time between two fetches of the keys made because an id_token named a
@@ -30,6 +30,7 @@ public abstract class OidcProvider : IAuthStackOAuthProvider
     private readonly string _metadataAddress;
     private readonly IDocumentRetriever _metadataRetriever;
     private readonly IHttpClientFactory _http;
+    private readonly string _httpClientName;
     private readonly IOptionsMonitor<AuthStackOptions> _optionsMonitor;
     private readonly ILogger? _logger;
     private readonly TimeProvider _time;
@@ -38,29 +39,31 @@ public abstract class OidcProvider : IAuthStackOAuthProvider
     private DateTimeOffset _keyFetchStartedAt;
 
     /// <param name="metadataAddress">The provider's OpenID Connect discovery URL.</param>
-    /// <param name="metadataClient">The provider's named HTTP client, which fetches the discovery
-    /// document and the signing keys.</param>
+    /// <param name="httpClientName">The name of the provider's HTTP client, which makes every
+    /// request to it: the discovery document, the signing keys and the token request. Its
+    /// registration sets the timeout, as <c>AddAuthStack</c> does for the built-in providers with
+    /// <see cref="ProviderEntry.HttpTimeoutSeconds"/>.</param>
     /// <param name="entry">The provider's configuration, read once for the background refresh
     /// interval. Subclasses pass it because <see cref="Name"/> may not be set yet while this
     /// constructor runs.</param>
-    /// <param name="http">Creates the client for the token request.</param>
+    /// <param name="http">Creates the provider's named client.</param>
     /// <param name="optionsMonitor">The live options, read on every sign-in for the provider's
     /// credentials.</param>
     /// <param name="logger">Optional logger.</param>
     protected OidcProvider(
         string metadataAddress,
-        HttpClient metadataClient,
+        string httpClientName,
         ProviderEntry entry,
         IHttpClientFactory http,
         IOptionsMonitor<AuthStackOptions> optionsMonitor,
         ILogger? logger = null)
-        : this(metadataAddress, metadataClient, entry, http, optionsMonitor, logger, TimeProvider.System)
+        : this(metadataAddress, httpClientName, entry, http, optionsMonitor, logger, TimeProvider.System)
     { }
 
     /// <param name="time">The clock that times <see cref="KeyFetchInterval"/>; tests move it by hand.</param>
     private protected OidcProvider(
         string metadataAddress,
-        HttpClient metadataClient,
+        string httpClientName,
         ProviderEntry entry,
         IHttpClientFactory http,
         IOptionsMonitor<AuthStackOptions> optionsMonitor,
@@ -68,7 +71,7 @@ public abstract class OidcProvider : IAuthStackOAuthProvider
         TimeProvider time)
     {
         _metadataAddress   = metadataAddress;
-        _metadataRetriever = new HttpDocumentRetriever(metadataClient);
+        _metadataRetriever = new HttpDocumentRetriever(http.CreateClient(httpClientName));
         // RefreshInterval keeps the library's default of 5 minutes, the least time between two
         // requested refreshes, so RequestRefresh after an unknown key takes effect.
         _configManager = new ConfigurationManager<OpenIdConnectConfiguration>(
@@ -77,6 +80,7 @@ public abstract class OidcProvider : IAuthStackOAuthProvider
             AutomaticRefreshInterval = TimeSpan.FromHours(entry.MetadataRefreshIntervalHours)
         };
         _http           = http;
+        _httpClientName = httpClientName;
         _optionsMonitor = optionsMonitor;
         _logger         = logger;
         _time           = time;
@@ -134,7 +138,7 @@ public abstract class OidcProvider : IAuthStackOAuthProvider
         if (codeVerifier is not null)
             formParams.Add(KeyValuePair.Create("code_verifier", codeVerifier));
 
-        var client        = _http.CreateClient();
+        var client        = _http.CreateClient(_httpClientName);
         var tokenResponse = await client.PostAsync(config.TokenEndpoint, new FormUrlEncodedContent(formParams)).ConfigureAwait(false);
 
         if (!tokenResponse.IsSuccessStatusCode)
