@@ -22,9 +22,9 @@ public class SenderOptions
     // SMTP fields — used when Type is "smtp"
     public string? Host        { get; set; }
     public int     Port        { get; set; } = 587;
-    // UseStartTls and UseSsl are mutually exclusive.
     // UseStartTls — standard for port 587 (STARTTLS upgrade after plain connect).
-    // UseSsl      — implicit SSL for port 465; not supported by the built-in SmtpEmailSender.
+    // UseSsl      — implicit SSL for port 465; the built-in SmtpEmailSender can't do it, so with
+    //               Type "smtp" the app doesn't start (MagicLinkOptionsValidator).
     public bool    UseStartTls { get; set; }
     public bool    UseSsl      { get; set; }
     public string? Username    { get; set; }

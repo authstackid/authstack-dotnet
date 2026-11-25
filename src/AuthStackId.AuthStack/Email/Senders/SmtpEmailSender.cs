@@ -7,7 +7,8 @@ namespace AuthStackId.AuthStack.Email.Senders;
 
 /// <summary>Built-in SMTP sender using BCL System.Net.Mail — no external dependencies.
 /// Supports STARTTLS (port 587, UseStartTls: true). Implicit SSL (port 465, UseSsl: true)
-/// is not supported; register a custom IEmailSender using MailKit for that scenario.</summary>
+/// is not supported, and <see cref="MagicLinkOptionsValidator"/> refuses it at startup;
+/// register a custom IEmailSender using MailKit for that scenario.</summary>
 #pragma warning disable SYSLIB0006 // SmtpClient is obsolete but remains the only zero-dep option
 internal sealed class SmtpEmailSender : IEmailSender, IDisposable
 {
@@ -16,16 +17,6 @@ internal sealed class SmtpEmailSender : IEmailSender, IDisposable
     public SmtpEmailSender(IOptions<MagicLinkOptions> options)
     {
         var s = options.Value.Sender;
-
-        if (s.UseStartTls && s.UseSsl)
-            throw new InvalidOperationException(
-                "Magic-link SMTP: UseStartTls and UseSsl are mutually exclusive. " +
-                "Use UseStartTls: true for port 587, or UseSsl: true for port 465.");
-
-        if (s.UseSsl)
-            throw new NotSupportedException(
-                "Magic-link SMTP: implicit SSL (UseSsl / port 465) is not supported by the built-in sender. " +
-                "Register a custom IEmailSender using MailKit or another library that supports SslOnConnect.");
 
         if (string.IsNullOrWhiteSpace(s.Host))
             throw new InvalidOperationException(
