@@ -1,21 +1,25 @@
 using AuthStackId.AuthStack.Storage;
 using AuthStackId.AuthStack.Storage.EfCore.Stores;
-using Microsoft.Data.Sqlite;
 
 namespace AuthStackId.AuthStack.Tests.Storage.EfCore;
 
-public class EfCoreMagicLinkSendTests : MagicLinkSendContract, IDisposable
+public abstract class EfCoreMagicLinkSendTests : MagicLinkSendContract, IDisposable
 {
-    private readonly SqliteConnection _connection;
+    public sealed class Sqlite() : EfCoreMagicLinkSendTests(EfCoreDatabase.Sqlite);
 
-    public EfCoreMagicLinkSendTests()
+    public sealed class PostgreSql() : EfCoreMagicLinkSendTests(EfCoreDatabase.PostgreSql);
+
+    public sealed class SqlServer() : EfCoreMagicLinkSendTests(EfCoreDatabase.SqlServer);
+
+    private readonly EfCoreTestDb _db;
+
+    private EfCoreMagicLinkSendTests(EfCoreDatabase database)
     {
-        var (factory, connection) = EfCoreTestDb.CreateFactory();
-        _connection = connection;
-        Store = new EfCoreMagicLinkStore(factory);
+        _db = EfCoreTestDb.Create(database);
+        Store = new EfCoreMagicLinkStore(_db.Factory);
     }
 
     internal override IAuthStackMagicLinkStore Store { get; }
 
-    public void Dispose() => _connection.Dispose();
+    public void Dispose() => _db.Dispose();
 }

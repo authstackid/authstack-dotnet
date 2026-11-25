@@ -1,23 +1,27 @@
 using AuthStackId.AuthStack.Storage;
 using AuthStackId.AuthStack.Storage.EfCore.Stores;
-using Microsoft.Data.Sqlite;
 
 namespace AuthStackId.AuthStack.Tests.Storage.EfCore;
 
-public class EfCorePasskeyStoreTests : PasskeyStoreContract, IDisposable
+public abstract class EfCorePasskeyStoreTests : PasskeyStoreContract, IDisposable
 {
-    private readonly SqliteConnection _connection;
+    public sealed class Sqlite() : EfCorePasskeyStoreTests(EfCoreDatabase.Sqlite);
 
-    public EfCorePasskeyStoreTests()
+    public sealed class PostgreSql() : EfCorePasskeyStoreTests(EfCoreDatabase.PostgreSql);
+
+    public sealed class SqlServer() : EfCorePasskeyStoreTests(EfCoreDatabase.SqlServer);
+
+    private readonly EfCoreTestDb _db;
+
+    private EfCorePasskeyStoreTests(EfCoreDatabase database)
     {
-        var (factory, connection) = EfCoreTestDb.CreateFactory();
-        _connection = connection;
-        Challenges = new EfCoreChallengeStore(factory);
-        Credentials = new EfCoreCredentialStore(factory);
+        _db = EfCoreTestDb.Create(database);
+        Challenges = new EfCoreChallengeStore(_db.Factory);
+        Credentials = new EfCoreCredentialStore(_db.Factory);
     }
 
     protected override IAuthStackChallengeStore Challenges { get; }
     protected override IAuthStackCredentialStore Credentials { get; }
 
-    public void Dispose() => _connection.Dispose();
+    public void Dispose() => _db.Dispose();
 }

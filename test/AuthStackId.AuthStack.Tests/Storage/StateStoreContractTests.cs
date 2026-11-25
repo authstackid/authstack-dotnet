@@ -13,7 +13,9 @@ public class StateStoreContractTests
     public static TheoryData<StoreKind> Backends => new()
     {
         StoreKind.InMemory,
-        StoreKind.EfCore,
+        StoreKind.EfCoreSqlite,
+        StoreKind.EfCorePostgreSql,
+        StoreKind.EfCoreSqlServer,
         StoreKind.Redis,
         StoreKind.DynamoDb,
     };

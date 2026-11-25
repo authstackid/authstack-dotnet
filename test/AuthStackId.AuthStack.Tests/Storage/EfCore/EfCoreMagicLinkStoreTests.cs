@@ -1,22 +1,26 @@
 using AuthStackId.AuthStack.Models;
 using AuthStackId.AuthStack.Storage.EfCore.Stores;
-using Microsoft.Data.Sqlite;
 
 namespace AuthStackId.AuthStack.Tests.Storage.EfCore;
 
-public class EfCoreMagicLinkStoreTests : IDisposable
+public abstract class EfCoreMagicLinkStoreTests : IDisposable
 {
-    private readonly SqliteConnection _connection;
+    public sealed class Sqlite() : EfCoreMagicLinkStoreTests(EfCoreDatabase.Sqlite);
+
+    public sealed class PostgreSql() : EfCoreMagicLinkStoreTests(EfCoreDatabase.PostgreSql);
+
+    public sealed class SqlServer() : EfCoreMagicLinkStoreTests(EfCoreDatabase.SqlServer);
+
+    private readonly EfCoreTestDb _db;
     private readonly EfCoreMagicLinkStore _sut;
 
-    public EfCoreMagicLinkStoreTests()
+    private EfCoreMagicLinkStoreTests(EfCoreDatabase database)
     {
-        var (factory, connection) = EfCoreTestDb.CreateFactory();
-        _connection = connection;
-        _sut = new EfCoreMagicLinkStore(factory);
+        _db = EfCoreTestDb.Create(database);
+        _sut = new EfCoreMagicLinkStore(_db.Factory);
     }
 
-    public void Dispose() => _connection.Dispose();
+    public void Dispose() => _db.Dispose();
 
     private static MagicLinkToken MakeToken(string hash, int minutesFromNow = 10) =>
         new()
@@ -27,7 +31,7 @@ public class EfCoreMagicLinkStoreTests : IDisposable
             Ttl = DateTimeOffset.UtcNow.AddMinutes(minutesFromNow).ToUnixTimeSeconds()
         };
 
-    [Fact]
+    [SkippableFact]
     public async Task StoreAndConsumeAsync_ReturnsToken()
     {
         await _sut.StoreAsync(MakeToken("hash-1"));
@@ -37,7 +41,7 @@ public class EfCoreMagicLinkStoreTests : IDisposable
         Assert.Equal("user@example.com", result.Email);
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task ConsumeAsync_AlreadyConsumed_ReturnsNull()
     {
         await _sut.StoreAsync(MakeToken("hash-1"));
@@ -46,7 +50,7 @@ public class EfCoreMagicLinkStoreTests : IDisposable
         Assert.Null(result);
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task ConsumeAsync_Expired_ReturnsNull()
     {
         await _sut.StoreAsync(MakeToken("hash-expired", minutesFromNow: -1));
@@ -54,7 +58,7 @@ public class EfCoreMagicLinkStoreTests : IDisposable
         Assert.Null(result);
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task ConsumeAsync_NonExistent_ReturnsNull()
     {
         var result = await _sut.ConsumeAsync("hash-unknown");

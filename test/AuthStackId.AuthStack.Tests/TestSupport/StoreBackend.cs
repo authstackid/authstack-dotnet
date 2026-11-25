@@ -18,14 +18,17 @@ namespace AuthStackId.AuthStack.Tests.TestSupport;
 public enum StoreKind
 {
     InMemory,
-    EfCore,
+    EfCoreSqlite,
+    EfCorePostgreSql,
+    EfCoreSqlServer,
     Redis,
     DynamoDb,
 }
 
-/// <summary>The session store and the state store of one backend, ready to use. Redis and DynamoDB
-/// Local are the real servers of <see cref="StoreServers"/>, with a prefix of their own, and a test
-/// that needs one skips when its server is not configured. Disposing removes what the test made.</summary>
+/// <summary>The session store and the state store of one backend, ready to use. Redis, DynamoDB Local,
+/// PostgreSQL and SQL Server are the real servers of <see cref="StoreServers"/>, with a prefix or a
+/// database of their own, and a test that needs one skips when its server is not configured. Disposing
+/// removes what the test made.</summary>
 internal sealed class StoreBackend : IAsyncDisposable
 {
     private static readonly IOptions<AuthStackOptions> AuthOptions =
@@ -56,7 +59,9 @@ internal sealed class StoreBackend : IAsyncDisposable
     public static Task<StoreBackend> CreateAsync(StoreKind kind) => kind switch
     {
         StoreKind.InMemory => Task.FromResult(CreateInMemory()),
-        StoreKind.EfCore => Task.FromResult(CreateEfCore()),
+        StoreKind.EfCoreSqlite => Task.FromResult(CreateEfCore(EfCoreDatabase.Sqlite)),
+        StoreKind.EfCorePostgreSql => Task.FromResult(CreateEfCore(EfCoreDatabase.PostgreSql)),
+        StoreKind.EfCoreSqlServer => Task.FromResult(CreateEfCore(EfCoreDatabase.SqlServer)),
         StoreKind.Redis => CreateRedisAsync(),
         StoreKind.DynamoDb => CreateDynamoAsync(),
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Not a store backend."),
@@ -78,11 +83,12 @@ internal sealed class StoreBackend : IAsyncDisposable
             new InMemorySessionStore(AuthOptions), new InMemoryStateStore(clock), ExpireAsync, () => ValueTask.CompletedTask);
     }
 
-    private static StoreBackend CreateEfCore()
+    private static StoreBackend CreateEfCore(EfCoreDatabase database)
     {
-        // A database file and a connection per context, as in production: these tests send requests
-        // at the same moment, which one shared connection cannot take.
-        var (factory, cleanup) = EfCoreTestDb.CreateFileBackedFactory();
+        // A connection per context, as in production: these tests send requests at the same moment,
+        // which one shared connection cannot take.
+        var db = EfCoreTestDb.CreateForConcurrency(database);
+        var factory = db.Factory;
 
         async Task ExpireAsync(string storedKey)
         {
@@ -99,7 +105,7 @@ internal sealed class StoreBackend : IAsyncDisposable
             ExpireAsync,
             () =>
             {
-                cleanup();
+                db.Dispose();
                 return ValueTask.CompletedTask;
             });
     }

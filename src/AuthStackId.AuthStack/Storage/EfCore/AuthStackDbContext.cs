@@ -8,6 +8,10 @@ public class AuthStackDbContext(
     DbContextOptions<AuthStackDbContext> options,
     IOptions<EfCoreOptions> efOptions) : DbContext(options)
 {
+    // A timestamp the stores write with ToString("O"), whose longest form, a DateTimeOffset's, is
+    // 33 characters: 2026-11-25T16:45:13.1606310+00:00.
+    private const int TimestampLength = 33;
+
     private readonly string _prefix = efOptions.Value.TablePrefix;
 
     internal DbSet<UserRow> Users => Set<UserRow>();
@@ -31,9 +35,9 @@ public class AuthStackDbContext(
             e.Property(u => u.UserId).HasMaxLength(128);
             e.Property(u => u.Email).HasMaxLength(320);
             e.Property(u => u.Name).HasMaxLength(256);
-            e.Property(u => u.CreatedAt).HasMaxLength(32);
-            e.Property(u => u.LastLoginAt).HasMaxLength(32);
-            e.Property(u => u.LockedAt).HasMaxLength(32);
+            e.Property(u => u.CreatedAt).HasMaxLength(TimestampLength);
+            e.Property(u => u.LastLoginAt).HasMaxLength(TimestampLength);
+            e.Property(u => u.LockedAt).HasMaxLength(TimestampLength);
             e.Property(u => u.LockedBy).HasMaxLength(128);
             e.Property(u => u.LockReason).HasMaxLength(500);
             e.HasIndex(u => u.Email).IsUnique();
@@ -48,12 +52,12 @@ public class AuthStackDbContext(
             e.Property(s => s.SessionId).HasMaxLength(128);
             e.Property(s => s.UserId).HasMaxLength(128);
             e.Property(s => s.Provider).HasMaxLength(64);
-            e.Property(s => s.LoginAt).HasMaxLength(32);
+            e.Property(s => s.LoginAt).HasMaxLength(TimestampLength);
             // Matches PasskeyCredentialRow.CredentialId. Not indexed: a removal narrows by UserId first.
             e.Property(s => s.CredentialId).HasMaxLength(450);
-            e.Property(s => s.CreatedAt).HasMaxLength(32);
+            e.Property(s => s.CreatedAt).HasMaxLength(TimestampLength);
             e.Property(s => s.SuccessorSessionId).HasMaxLength(128);
-            e.Property(s => s.RotatedAt).HasMaxLength(32);
+            e.Property(s => s.RotatedAt).HasMaxLength(TimestampLength);
             e.HasIndex(s => s.UserId);
             e.HasIndex(s => s.ExpiresAt);
         });
@@ -70,7 +74,7 @@ public class AuthStackDbContext(
             e.Property(s => s.Provider).HasMaxLength(64);
             e.Property(s => s.RedirectUrl).HasMaxLength(2048);
             e.Property(s => s.CodeVerifier).HasMaxLength(256);
-            e.Property(s => s.CreatedAt).HasMaxLength(32);
+            e.Property(s => s.CreatedAt).HasMaxLength(TimestampLength);
             e.HasIndex(s => s.ExpiresAt);
         });
 
@@ -123,7 +127,7 @@ public class AuthStackDbContext(
             e.Property(a => a.ActorId).HasMaxLength(128);
             e.Property(a => a.Action).HasMaxLength(64);
             e.Property(a => a.Detail).HasMaxLength(500);
-            e.Property(a => a.CreatedAt).HasMaxLength(32);
+            e.Property(a => a.CreatedAt).HasMaxLength(TimestampLength);
             // Every read filters by UserId and sorts by CreatedAt — see EfCoreAuditStore.GetForUserAsync.
             e.HasIndex(a => new { a.UserId, a.CreatedAt });
         });
@@ -139,8 +143,8 @@ public class AuthStackDbContext(
             e.Property(c => c.PublicKey).HasMaxLength(2048);
             e.Property(c => c.Aaguid).HasMaxLength(36);
             e.Property(c => c.DeviceName).HasMaxLength(128);
-            e.Property(c => c.CreatedAt).HasMaxLength(32);
-            e.Property(c => c.LastUsedAt).HasMaxLength(32);
+            e.Property(c => c.CreatedAt).HasMaxLength(TimestampLength);
+            e.Property(c => c.LastUsedAt).HasMaxLength(TimestampLength);
             e.HasIndex(c => c.UserId);
         });
 

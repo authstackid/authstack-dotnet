@@ -11,7 +11,7 @@ public abstract class MagicLinkSendContract
 
     private static SendLimitOptions Limit { get; } = new() { MaxSends = 3, WindowMinutes = 10 };
 
-    [Fact]
+    [SkippableFact]
     public async Task TryCountSend_AcceptsUpToMaxSendsThenRefuses()
     {
         for (var i = 0; i < Limit.MaxSends; i++)
@@ -21,7 +21,7 @@ public abstract class MagicLinkSendContract
         Assert.False(await Store.TryCountSendAsync("a@example.com", Limit));
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task TryCountSend_IsPerEmail()
     {
         for (var i = 0; i < Limit.MaxSends; i++)
@@ -30,7 +30,7 @@ public abstract class MagicLinkSendContract
         Assert.True(await Store.TryCountSendAsync("b@example.com", Limit));
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task TryCountSend_UsesTheConfiguredMaxSends()
     {
         var one = new SendLimitOptions { MaxSends = 1, WindowMinutes = 10 };
@@ -39,7 +39,7 @@ public abstract class MagicLinkSendContract
         Assert.False(await Store.TryCountSendAsync("a@example.com", one));
     }
 
-    [Fact]
+    [SkippableFact]
     public async Task TryCountSend_RefusedSendsAreNotCounted()
     {
         var two = new SendLimitOptions { MaxSends = 2, WindowMinutes = 10 };
