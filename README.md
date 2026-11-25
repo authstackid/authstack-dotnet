@@ -111,9 +111,12 @@ other two are for display, not for deciding what the user may do.
 
 ### The lock
 
-A user is locked by `IAuthStackUserAdmin` from your own code, or from the admin area below. A locked user is refused
-at every sign-in and refresh, and their sessions are deleted. `app.UseAuthStackLockGate()` refuses them on your own
-routes as well, even while an access token issued before the lock is still valid.
+A user is locked by `IAuthStackUserAdmin` from your own code, or from the
+admin area below. A locked user is refused at every sign-in and refresh,
+and their sessions are deleted. The admin area refuses a locked admin from
+their next call. `app.UseAuthStackLockGate()` refuses a locked user on your
+own routes as well, even while an access token issued before the lock is
+still valid.
 
 ## Admin area
 
@@ -128,8 +131,9 @@ builder.Services
     .AddAdmin(admin => admin.AllowAccess(context => ValueTask.FromResult(IsStaff(context.User))));   // required: who may open it
 ```
 
-`AllowAccess` is the only gate and runs on every call the page makes. Never "any signed-in user": the page lists
-every user.
+`AllowAccess` is the gate you supply, and runs on every call the page
+makes, after a locked user is refused. Never "any signed-in user": the
+page lists every user.
 
 ## Docs
 

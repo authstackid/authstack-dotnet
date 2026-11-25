@@ -64,6 +64,46 @@ public class AdminEndpointsTests
     }
 
     [Fact]
+    public async Task Admin_api_refuses_an_admin_locked_by_another_while_their_token_is_valid()
+    {
+        await using var web = await TestWebApp.CreateAsync(admin: a => a.AllowAccess(_ => ValueTask.FromResult(true)));
+        var locked = await PasskeyEndpointsTests.SeedUserAsync(web, "one@example.com");
+        var other = await PasskeyEndpointsTests.SeedUserAsync(web, "two@example.com");
+        var lockedToken = await web.IssueAdminTokenAsync(locked.UserId, locked.Email, locked.Name);
+
+        web.UseBearerToken(await web.IssueAdminTokenAsync(other.UserId, other.Email, other.Name));
+        var lockResponse = await web.Client.PostAsJsonAsync(
+            $"/authstack/admin/api/users/{locked.UserId}/lock", new { reason = (string?)null });
+        Assert.Equal(System.Net.HttpStatusCode.NoContent, lockResponse.StatusCode);
+
+        web.UseBearerToken(lockedToken);
+        var response = await web.Client.GetAsync("/authstack/admin/api/self");
+
+        Assert.Equal(System.Net.HttpStatusCode.Forbidden, response.StatusCode);
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("user_locked", body.GetProperty("status").GetString());
+    }
+
+    [Fact]
+    public async Task Admin_api_refuses_a_locked_user_before_asking_AllowAccess()
+    {
+        var asked = 0;
+        await using var web = await TestWebApp.CreateAsync(admin: a => a.AllowAccess(_ =>
+        {
+            Interlocked.Increment(ref asked);
+            return ValueTask.FromResult(true);
+        }));
+        var locked = await PasskeyEndpointsTests.SeedUserAsync(
+            web, "one@example.com", lockedAt: DateTimeOffset.UtcNow.ToString("O"));
+        web.UseBearerToken(await web.IssueAdminTokenAsync(locked.UserId, locked.Email, locked.Name));
+
+        var response = await web.Client.GetAsync("/authstack/admin/api/users");
+
+        Assert.Equal(System.Net.HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Equal(0, asked);
+    }
+
+    [Fact]
     public async Task AdminApi_GarbageBearerToken_ReturnsUnauthorized()
     {
         await using var web = await TestWebApp.CreateAsync(admin: a => a.AllowAccess(_ => ValueTask.FromResult(true)));

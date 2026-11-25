@@ -6,9 +6,10 @@ namespace AuthStackId.AuthStack.Services;
 /// <remarks>
 /// Locking sets <see cref="Models.AuthStackUser.LockedAt"/>/<c>LockedBy</c>/<c>LockReason</c> and
 /// deletes every session the user has (<see cref="Storage.IAuthStackSessionStore.DeleteAllForUserAsync"/>).
-/// Every sign-in path (OAuth callback, magic-link, registration completion) and <c>/refresh</c>
-/// refuse a locked user from then on. Access tokens already issued stay valid until they expire —
-/// for immediate effect on every request, opt into <c>UseAuthStackLockGate()</c>.
+/// Every sign-in path (OAuth callback, magic-link, registration completion), <c>/refresh</c>, the
+/// passkey routes and the admin API refuse a locked user from then on. Access tokens already issued
+/// stay valid on the app's own routes until they expire — for immediate effect there, opt into
+/// <c>UseAuthStackLockGate()</c>.
 /// </remarks>
 public interface IAuthStackUserAdmin
 {
