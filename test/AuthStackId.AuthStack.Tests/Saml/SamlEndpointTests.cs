@@ -345,6 +345,20 @@ public sealed class SamlEndpointTests : IDisposable
     }
 
     [Fact]
+    public async Task A_signature_that_cannot_be_read_ends_in_a_redirect_not_an_error()
+    {
+        await using var web = await AppAsync();
+        var request = await LoginAsync(web);
+        var document = _idp.Build(new SamlResponseOptions { InResponseTo = request.Id });
+        var signatureValue = document.GetElementsByTagName("SignatureValue", "http://www.w3.org/2000/09/xmldsig#")[0]!;
+        signatureValue.InnerText = "!!not base64!!";
+
+        var response = await PostAsync(web.Client, SamlTestIdp.Encode(document));
+
+        AssertFailure(response, AuthStackErrorCodes.ProviderSetupError, ProviderSetupReasons.Signature);
+    }
+
+    [Fact]
     public async Task A_callback_without_a_response_is_refused_with_token_invalid()
     {
         await using var web = await AppAsync();

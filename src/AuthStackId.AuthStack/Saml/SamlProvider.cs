@@ -28,7 +28,9 @@ internal sealed class SamlProvider
     private readonly ILogger _logger;
     private readonly SamlIdp? _configuredIdp;
     private readonly SemaphoreSlim _fetch = new(1, 1);
-    private (SamlIdp Idp, DateTimeOffset FetchedAt)? _fetched;
+    private readonly string _signatureAlgorithm = Saml2SecurityAlgorithms.RsaSha256Signature;
+    // Swapped whole, as one reference, so a read without the lock never sees half of a refresh.
+    private FetchedIdp? _fetched;
 
     internal SamlProvider(string id, ProviderEntry entry, IHttpClientFactory http, TimeProvider time, ILogger logger)
     {
@@ -41,7 +43,12 @@ internal sealed class SamlProvider
         EmailDomains = SamlEmailDomains.Of(entry.EmailDomains);
         NameIdFormat = SamlNameIdFormats.FromSetting(entry.NameIdFormat);
         if (entry.SignRequests && SamlCertificates.TryReadSigningPair(entry.SpCertificate, entry.SpPrivateKey, out var signing))
+        {
             SigningCertificate = signing;
+            using var ecdsa = signing.GetECDsaPublicKey();
+            if (ecdsa is not null)
+                _signatureAlgorithm = Saml2SecurityAlgorithms.EcdsaSha256Signature;
+        }
 
         if (string.IsNullOrWhiteSpace(entry.MetadataUrl)
             && SamlCertificates.TryRead(entry.IdpCertificate, out var idpCertificate)
@@ -97,7 +104,7 @@ internal sealed class SamlProvider
             try
             {
                 var idp = await FetchAsync(cancellationToken).ConfigureAwait(false);
-                _fetched = (idp, _time.GetUtcNow());
+                Volatile.Write(ref _fetched, new FetchedIdp(idp, _time.GetUtcNow()));
                 return idp;
             }
             catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or SamlMetadataException
@@ -107,7 +114,7 @@ internal sealed class SamlProvider
                 _logger.LogError(
                     ex, "Could not fetch the metadata of SAML provider {Provider} from {MetadataUrl}",
                     Id, Entry.MetadataUrl);
-                if (_fetched is { } stale)
+                if (Volatile.Read(ref _fetched) is { } stale)
                     return stale.Idp;
                 throw ex as SamlMetadataException
                       ?? new SamlMetadataException($"The metadata of SAML provider '{Id}' could not be fetched.", ex);
@@ -175,15 +182,13 @@ internal sealed class SamlProvider
         {
             config.SignAuthnRequest = true;
             config.SigningCertificate = SigningCertificate;
-            config.SignatureAlgorithm = SigningCertificate.GetECDsaPrivateKey() is null
-                ? Saml2SecurityAlgorithms.RsaSha256Signature
-                : Saml2SecurityAlgorithms.EcdsaSha256Signature;
+            config.SignatureAlgorithm = _signatureAlgorithm;
         }
         return config;
     }
 
     private SamlIdp? Current() =>
-        _fetched is { } fetched
+        Volatile.Read(ref _fetched) is { } fetched
         && _time.GetUtcNow() - fetched.FetchedAt < TimeSpan.FromHours(Entry.MetadataRefreshIntervalHours)
             ? fetched.Idp
             : null;
@@ -233,4 +238,7 @@ internal sealed class SamlProvider
         using var reader = new StreamReader(buffer, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
         return await reader.ReadToEndAsync(cancellationToken).ConfigureAwait(false);
     }
+
+    /// <summary>The IdP as its metadata described it, and when that was fetched.</summary>
+    private sealed record FetchedIdp(SamlIdp Idp, DateTimeOffset FetchedAt);
 }

@@ -94,8 +94,8 @@ internal sealed class SamlResponseReader(ILogger logger, TimeProvider time)
             return SamlReadResult.Fail(AuthStackErrorCodes.TokenInvalid);
         }
 
-        var response = document.DocumentElement!;
-        if (response.LocalName != "Response" || response.NamespaceURI != ProtocolNs
+        if (document.DocumentElement is not { } response
+            || response.LocalName != "Response" || response.NamespaceURI != ProtocolNs
             || response.GetAttribute("Version") != "2.0")
         {
             logger.LogWarning("SAML response for provider {Provider} is not a SAML 2.0 Response", id);
@@ -390,9 +390,13 @@ internal sealed class SamlResponseReader(ILogger logger, TimeProvider time)
                     return (SignatureState.Valid, null);
             }
         }
-        catch (Exception ex) when (ex is InvalidSignatureException or CryptographicException)
+        catch (Exception ex)
         {
-            return (SignatureState.Invalid, ex.Message);
+            // Every exception, not only the library's own: the signature is whatever the sender wrote, and
+            // reading a malformed one throws what the reader of each part throws (a FormatException for a
+            // value that isn't base64, an ArgumentOutOfRangeException for an empty reference). A signature
+            // that can't be read is one that doesn't verify, and the callback must redirect, never fail.
+            return (SignatureState.Invalid, $"it can't be read ({ex.GetType().Name}: {ex.Message})");
         }
         return (SignatureState.Invalid, "it is not signed by a certificate the app trusts");
     }

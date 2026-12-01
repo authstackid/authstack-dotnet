@@ -49,7 +49,7 @@ internal static partial class SamlSettingsValidator
                 $"{setting}:NameIdFormat is '{entry.NameIdFormat}'. It must be 'emailAddress' or 'persistent': " +
                 "a transient NameID changes at every sign-in, so it can't name an account.";
 
-        if (entry.SignRequests && !SamlCertificates.TryReadSigningPair(entry.SpCertificate, entry.SpPrivateKey, out _))
+        if (entry.SignRequests && !CanSign(entry))
             yield return
                 $"{setting}:SignRequests is on, so {setting}:SpCertificate and {setting}:SpPrivateKey must be " +
                 "the app's signing certificate and its private key, both PEM, belonging together. The docs " +
@@ -66,16 +66,15 @@ internal static partial class SamlSettingsValidator
     private static IEnumerable<string> ValidateIdp(string setting, ProviderEntry entry)
     {
         var manual = new[] { entry.IdpEntityId, entry.SsoUrl, entry.IdpCertificate };
-        var hasMetadataUrl = !string.IsNullOrWhiteSpace(entry.MetadataUrl);
 
-        if (hasMetadataUrl)
+        if (entry.MetadataUrl is { } metadataUrl && !string.IsNullOrWhiteSpace(metadataUrl))
         {
             if (manual.Any(value => !string.IsNullOrWhiteSpace(value)))
                 yield return
                     $"{setting} sets MetadataUrl together with IdpEntityId, SsoUrl or IdpCertificate. Set " +
                     "MetadataUrl, from which all three are read, or the three for an IdP without a metadata " +
                     "URL, not both.";
-            if (!IsFetchableUrl(entry.MetadataUrl!))
+            if (!IsFetchableUrl(metadataUrl))
                 yield return
                     $"{setting}:MetadataUrl '{entry.MetadataUrl}' must be an absolute https URL, or http on " +
                     "this machine: the IdP's signing certificate is read from it.";
@@ -101,7 +100,7 @@ internal static partial class SamlSettingsValidator
 
         if (string.IsNullOrWhiteSpace(entry.IdpCertificate))
             yield return $"{setting}:IdpCertificate must be set to the IdP's signing certificate when MetadataUrl isn't.";
-        else if (!SamlCertificates.TryRead(entry.IdpCertificate, out _))
+        else if (!CanRead(entry.IdpCertificate))
             yield return
                 $"{setting}:IdpCertificate can't be read as a certificate. Paste it as PEM, with its " +
                 "-----BEGIN CERTIFICATE----- line, or as the base64 the IdP shows.";
@@ -122,6 +121,22 @@ internal static partial class SamlSettingsValidator
             yield return
                 $"{setting}:EmailDomains entry '{domain}' must be a domain, such as acme.com, with no '@' " +
                 "and no wildcard.";
+    }
+
+    private static bool CanRead(string? certificate)
+    {
+        if (!SamlCertificates.TryRead(certificate, out var read))
+            return false;
+        read.Dispose();
+        return true;
+    }
+
+    private static bool CanSign(ProviderEntry entry)
+    {
+        if (!SamlCertificates.TryReadSigningPair(entry.SpCertificate, entry.SpPrivateKey, out var pair))
+            return false;
+        pair.Dispose();
+        return true;
     }
 
     /// <summary>An absolute https URL, or http to this machine, as an IdP in a container on a developer's

@@ -65,6 +65,24 @@ public class AdminConfigEndpointsTests
     }
 
     [Fact]
+    public async Task GetConfig_SamlProvider_IsConfiguredAndRegistered()
+    {
+        // A SAML entry has no client id or secret, and startup refuses one that can't be built.
+        using var idp = SamlTestIdp.Create();
+        await using var web = await TestWebApp.CreateAsync(
+            admin: a => a.AllowAccess(_ => ValueTask.FromResult(true)),
+            extraConfig: idp.Settings());
+        web.UseBearerToken(await web.IssueAdminTokenAsync());
+
+        var body = await web.Client.GetFromJsonAsync<JsonElement>("/authstack/admin/api/config");
+        var acme = FindProvider(body.GetProperty("providers"), "acme");
+
+        Assert.Equal("saml", acme.GetProperty("type").GetString());
+        Assert.True(acme.GetProperty("configured").GetBoolean());
+        Assert.True(acme.GetProperty("registered").GetBoolean());
+    }
+
+    [Fact]
     public async Task GetConfig_NeverReturnsTheRawClientSecret()
     {
         await using var web = await CreateAsync();

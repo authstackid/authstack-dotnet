@@ -182,6 +182,34 @@ public sealed class SamlResponseReaderTests : IDisposable
         AssertSetupError(Read(SamlTestIdp.Encode(document)), ProviderSetupReasons.Signature);
     }
 
+    public static TheoryData<string> MalformedSignatures => new()
+    {
+        "a signature value that isn't base64",
+        "a digest value that isn't base64",
+        "a certificate in KeyInfo that isn't base64",
+        "an empty reference",
+        "a reference with no URI",
+    };
+
+    [Theory]
+    [MemberData(nameof(MalformedSignatures))]
+    public void A_signature_that_cannot_be_read_is_refused_not_thrown(string what)
+    {
+        var document = _idp.Build(Options);
+        var signature = Assertion(document)["Signature", SignedXml.XmlDsigNamespaceUrl]!;
+        XmlElement Find(string name) => (XmlElement)signature.GetElementsByTagName(name, SignedXml.XmlDsigNamespaceUrl)[0]!;
+        switch (what)
+        {
+            case "a signature value that isn't base64": Find("SignatureValue").InnerText = "!!not base64!!"; break;
+            case "a digest value that isn't base64": Find("DigestValue").InnerText = "!!not base64!!"; break;
+            case "a certificate in KeyInfo that isn't base64": Find("X509Certificate").InnerText = "!!not base64!!"; break;
+            case "an empty reference": Find("Reference").SetAttribute("URI", ""); break;
+            case "a reference with no URI": Find("Reference").RemoveAttribute("URI"); break;
+        }
+
+        AssertSetupError(Read(SamlTestIdp.Encode(document)), ProviderSetupReasons.Signature);
+    }
+
     // ── Signature wrapping ────────────────────────────────────────────────────
 
     [Fact]

@@ -1,8 +1,8 @@
 # AuthStack for ASP.NET Core
 
 The backend of [AuthStack](https://github.com/authstackid/authstack), a library for sign-in integration. It runs
-the sign-in with GitHub, Google, Microsoft, any OpenID Connect provider, magic links and passkeys, issues the
-sessions, keeps the users, and calls your hooks with each event: a sign-in, a sign-out, a lock or an unlock.
+the sign-in with GitHub, Google, Microsoft, any OpenID Connect provider, SAML 2.0 identity providers such as Okta
+and Entra ID, magic links and passkeys, issues the sessions, keeps the users, and calls your hooks with each event: a sign-in, a sign-out, a lock or an unlock.
 
 It runs in your app, and keeps users and sessions in the store you choose: DynamoDB, EF Core, Redis, in memory for
 testing, or your own. The browser side is [AuthStack Web Components](https://github.com/authstackid/authstack-ui),
@@ -50,9 +50,10 @@ invalid or expired key is a warning in the log, never a failure.
 
 Each provider is an entry under `Providers`, keyed by the id the frontend's `signInItems` use. `google`, `github`
 and `microsoft` are known by their id; any other id is an OpenID Connect provider with `Type` `oidc` and a
-`MetadataAddress`. `magic-link` takes an email sender, and `passkey` a `RelyingPartyId`, in place of a client id and
-secret. A person adds a passkey once signed in another way, so `passkey` needs `magic-link` or an OAuth or OpenID
-Connect provider beside it, and the app refuses to start without one.
+`MetadataAddress`, or a SAML identity provider with `Type` `saml`, an `SpEntityId`, the IdP's `MetadataUrl` and the
+`EmailDomains` it may sign in. `magic-link` takes an email sender, and `passkey` a `RelyingPartyId`, in place of a
+client id and secret. A person adds a passkey once signed in another way, so `passkey` needs `magic-link` or an
+OAuth, OpenID Connect or SAML provider beside it, and the app refuses to start without one.
 
 ## Use
 

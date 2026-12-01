@@ -215,8 +215,10 @@ internal static class AdminEndpoints
                 {
                     id = kv.Key,
                     type = kv.Value.Type,
-                    configured = kv.Value.IsConfigured,
-                    registered = registeredIds.Contains(kv.Key),
+                    // A SAML entry has no client id or secret, and startup refuses one that couldn't be built,
+                    // so an entry that is here is a working provider.
+                    configured = kv.Value.IsConfigured || kv.Value.IsSaml,
+                    registered = kv.Value.IsSaml || registeredIds.Contains(kv.Key),
                     clientId = kv.Value.ClientId,
                     clientSecretFingerprint = string.IsNullOrEmpty(kv.Value.ClientSecret)
                         ? null

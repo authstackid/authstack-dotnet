@@ -141,9 +141,20 @@ internal static class SamlEndpoints
             }
 
             var callbackUrl = CallbackUrl(site, prefix, id);
-            var read = new SamlResponseReader(logger, time).Read(encoded, samlProvider, idp, callbackUrl);
-            if (read.Assertion is not { } assertion)
-                return Fail(read.Error!, read.Reason);
+            SamlReadResult read;
+            try
+            {
+                read = new SamlResponseReader(logger, time).Read(encoded, samlProvider, idp, callbackUrl);
+            }
+            catch (Exception ex)
+            {
+                // The reader refuses what it knows to refuse; anything else it meets in what the sender wrote
+                // is refused too, since this route is a navigation and must end in a redirect.
+                logger.LogError(ex, "SAML response for provider {Provider} could not be read", id);
+                return Fail(AuthStackErrorCodes.TokenInvalid);
+            }
+            if (read is not { Assertion: { } assertion })
+                return Fail(read.Error ?? AuthStackErrorCodes.TokenInvalid, read.Reason);
 
             // A response nobody asked for: a tile click in the IdP's dashboard. Nothing from it is used.
             if (assertion.InResponseTo is not { } requestId)
