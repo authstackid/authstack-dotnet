@@ -35,17 +35,10 @@ internal sealed record AuthStackSite(string FrontendUrl, string BackendUrl)
     /// <param name="logger">Where a request on no site is reported.</param>
     public static AuthStackSite? For(HttpContext context, AuthStackOptions options, ILogger logger)
     {
-        if (options.Sites.Count == 0)
-            return new AuthStackSite(options.FrontendUrl, options.BackendUrl);
+        if (Find(context, options) is { } site)
+            return site;
 
         var address = OriginOf(context.Request);
-        var match = address is null
-            ? null
-            : options.Sites.FirstOrDefault(site => string.Equals(
-                OriginOf(site.BackendUrl), address, StringComparison.OrdinalIgnoreCase));
-        if (match is not null)
-            return new AuthStackSite(match.FrontendUrl, match.BackendUrl);
-
         logger.LogWarning(
             "A request on {Address} is on none of the sites in AuthStackOptions.Sites, so it gets no sign-in link, " +
             "redirect or provider start. Add the site, with that address as its BackendUrl, or behind a proxy set up " +
@@ -54,10 +47,33 @@ internal sealed record AuthStackSite(string FrontendUrl, string BackendUrl)
         return null;
     }
 
-    /// <summary>The origin of a configured URL, written as a browser compares it: lower-case, and without
-    /// the scheme's default port.</summary>
-    internal static string? OriginOf(string url) =>
-        Uri.TryCreate(url, UriKind.Absolute, out var uri) ? uri.GetLeftPart(UriPartial.Authority) : null;
+    /// <summary>The site a request was made on, as <see cref="For"/> finds it, without reporting a request
+    /// on none: for a page that only links to the app, such as the admin page, and falls back on its own.</summary>
+    public static AuthStackSite? Find(HttpContext context, AuthStackOptions options)
+    {
+        if (options.Sites.Count == 0)
+            return new AuthStackSite(options.FrontendUrl, options.BackendUrl);
+
+        var address = OriginOf(context.Request);
+        var match = address is null
+            ? null
+            : options.Sites.FirstOrDefault(site => string.Equals(OriginOf(site.BackendUrl), address, StringComparison.Ordinal));
+        return match is null ? null : new AuthStackSite(match.FrontendUrl, match.BackendUrl);
+    }
+
+    /// <summary>The origin of a configured URL, written as it reaches the backend: the scheme and the host in
+    /// lower case, the host in its ASCII form, and the port only when it isn't the scheme's default. A browser
+    /// sends a host such as <c>bücher.example</c> as <c>xn--bcher-kva.example</c>, so the configured one is
+    /// compared in that form too.</summary>
+    internal static string? OriginOf(string url)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri))
+            return null;
+        // IdnHost drops the brackets of an IPv6 address, which the origin keeps.
+        var host = uri.HostNameType == UriHostNameType.IPv6 ? $"[{uri.IdnHost}]" : uri.IdnHost;
+        var port = uri.IsDefaultPort ? string.Empty : $":{uri.Port}";
+        return $"{uri.Scheme}://{host}{port}".ToLowerInvariant();
+    }
 
     /// <summary>The origin a request was made on, or null for a request with no usable host.</summary>
     private static string? OriginOf(HttpRequest request) =>

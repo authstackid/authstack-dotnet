@@ -92,9 +92,9 @@ internal static class AdminEndpoints
         // on a hard reload. The page is safe to serve to anyone — it is code with no data. Never
         // cached: it is what carries AdminVersion to the browser, so a stale copy would keep
         // pointing at assets a newer release has already replaced.
-        adminGroup.MapGet("", (IOptions<AuthStackOptions> options, HttpContext context, ILogger<AuthService> logger) => ServePage(prefix, AdminFrontend(context, options.Value, logger)))
+        adminGroup.MapGet("", (IOptions<AuthStackOptions> options, HttpContext context) => ServePage(prefix, AdminFrontend(context, options.Value)))
             .AddEndpointFilter(NoStoreFilterAsync);
-        adminGroup.MapGet("{**path}", (IOptions<AuthStackOptions> options, HttpContext context, ILogger<AuthService> logger) => ServePage(prefix, AdminFrontend(context, options.Value, logger)))
+        adminGroup.MapGet("{**path}", (IOptions<AuthStackOptions> options, HttpContext context) => ServePage(prefix, AdminFrontend(context, options.Value)))
             .AddEndpointFilter(NoStoreFilterAsync);
 
         // Mapped before the catch-all page route above only in source order; ASP.NET routing picks
@@ -153,9 +153,10 @@ internal static class AdminEndpoints
 
     /// <summary>The app's address that the admin page's "Go to sign-in" leads to: the frontend of the site
     /// the page is served on, or of the first site when it is served on none of them. A link the admin
-    /// follows, never a redirect with a secret, so the first site will do.</summary>
-    private static string AdminFrontend(HttpContext context, AuthStackOptions options, ILogger logger) =>
-        (AuthStackSite.For(context, options, logger) ?? AuthStackSite.All(options)[0]).FrontendBase;
+    /// follows, never a redirect with a secret, so the first site will do, and the page served on the backend's
+    /// own address is no misconfiguration to report.</summary>
+    private static string AdminFrontend(HttpContext context, AuthStackOptions options) =>
+        (AuthStackSite.Find(context, options) ?? AuthStackSite.All(options)[0]).FrontendBase;
 
     private static IResult ServeAsset(string path)
     {
@@ -261,9 +262,7 @@ internal static class AdminEndpoints
 
         if (principal is null)
         {
-            var frontendUrl = AdminFrontend(
-                http, http.RequestServices.GetRequiredService<IOptions<AuthStackOptions>>().Value,
-                http.RequestServices.GetRequiredService<ILogger<AuthService>>());
+            var frontendUrl = AdminFrontend(http, http.RequestServices.GetRequiredService<IOptions<AuthStackOptions>>().Value);
             return Results.Json(
                 new { status = "sign_in_required", signInUrl = frontendUrl },
                 AdminJson,

@@ -96,6 +96,20 @@ public class SitesTests
         Assert.Null(await MagicLinkRedirectAsync(web, Vault));
     }
 
+    [Fact]
+    public async Task A_site_with_a_unicode_host_is_matched_by_the_form_the_browser_sends()
+    {
+        // A browser sends bücher.localhost as xn--bcher-kva.localhost; the configuration may write either.
+        var config = new Dictionary<string, string?>(TwoSites) { ["AuthStack:Sites:1:BackendUrl"] = "http://bücher.localhost" };
+        await using var web = await TestWebApp.CreateAsync(extraConfig: config);
+
+        var login = await web.Client.GetAsync(
+            "http://xn--bcher-kva.localhost/authstack/oauth/login?provider=test", HttpCompletionOption.ResponseHeadersRead);
+
+        Assert.Equal(HttpStatusCode.Redirect, login.StatusCode);
+        Assert.StartsWith("https://test.provider/authorize", login.Headers.Location!.ToString());
+    }
+
     // ── A request on no site ─────────────────────────────────────────────────
 
     [Fact]
@@ -121,6 +135,24 @@ public class SitesTests
         Assert.Empty(web.EmailSender!.Sent);
         Assert.Contains(logs.Entries, entry =>
             entry.Level == LogLevel.Warning && entry.Text.Contains("http://evil.localhost") && entry.Text.Contains("AuthStackOptions.Sites"));
+    }
+
+    [Fact]
+    public async Task An_extension_sign_in_on_no_site_gets_no_provider_start()
+    {
+        const string redirectUri = "https://abcdefghijklmnopabcdefghijklmnop.chromiumapp.org/";
+        var config = new Dictionary<string, string?>(TwoSites) { ["AuthStack:ExtensionRedirectUris:0"] = redirectUri };
+        await using var web = await TestWebApp.CreateAsync(flows: AuthFlows.Web | AuthFlows.Extension, extraConfig: config);
+        var challenge = new string('a', 43);
+
+        var connect = await web.Client.GetAsync(
+            $"http://evil.localhost/authstack/oauth/ext-connect?provider=test&state={challenge}&redirect_uri={Uri.EscapeDataString(redirectUri)}",
+            HttpCompletionOption.ResponseHeadersRead);
+
+        Assert.Equal(HttpStatusCode.BadRequest, connect.StatusCode);
+        Assert.Null(connect.Headers.Location);
+        var body = await connect.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("validation_error", body.GetProperty("error").GetString());
     }
 
     [Fact]

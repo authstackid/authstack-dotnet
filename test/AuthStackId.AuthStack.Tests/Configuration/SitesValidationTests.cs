@@ -53,6 +53,14 @@ public class SitesValidationTests
         Assert.Contains("Sites[1].BackendUrl is at https://example.com, as Sites[0].BackendUrl is", message);
     }
 
+    [Fact]
+    public async Task Refuses_two_sites_at_one_unicode_host_written_two_ways()
+    {
+        var message = await StartupErrorAsync(Sites(("https://bücher.example", null), ("https://xn--bcher-kva.example", null)));
+
+        Assert.Contains("Sites[1].BackendUrl is at https://xn--bcher-kva.example, as Sites[0].BackendUrl is", message);
+    }
+
     [Theory]
     [InlineData("vault.example.com", "must be an absolute http or https URL")]
     [InlineData("https://vault.example.com/api", "must have no path")]
