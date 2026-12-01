@@ -56,20 +56,20 @@ internal static class HookRedirect
         && (url.Length == 1 || url[1] is not ('/' or '\\'))
         && !HasControlOrBackslash(url);
 
+    /// <summary>An http or https URL on the origin of the site's frontend, compared as a request is matched
+    /// to a site: the host in its ASCII form, so <c>bücher.example</c> and <c>xn--bcher-kva.example</c> are
+    /// one host, however the configuration and the hook each write it.</summary>
     private static bool IsOnTheSitesOrigin(string url, AuthStackSite? site)
     {
-        if (site is null)
-            return false;
-        var appBase = site.FrontendBase;
-        if (HasControlOrBackslash(url)
+        if (site is null
+            || HasControlOrBackslash(url)
             || !Uri.TryCreate(url, UriKind.Absolute, out var uri)
             || uri.Scheme is not ("http" or "https")
-            || uri.UserInfo.Length > 0
-            || !Uri.TryCreate(appBase, UriKind.Absolute, out var app))
+            || uri.UserInfo.Length > 0)
             return false;
 
-        return string.Equals(
-            uri.GetLeftPart(UriPartial.Authority), app.GetLeftPart(UriPartial.Authority), StringComparison.OrdinalIgnoreCase);
+        var siteOrigin = AuthStackSite.OriginOf(site.FrontendBase);
+        return siteOrigin is not null && string.Equals(AuthStackSite.OriginOf(url), siteOrigin, StringComparison.Ordinal);
     }
 
     private static bool HasControlOrBackslash(string url) =>

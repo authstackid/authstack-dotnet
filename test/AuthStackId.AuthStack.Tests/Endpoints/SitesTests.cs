@@ -217,6 +217,42 @@ public class SitesTests
         Assert.StartsWith($"{VaultFrontend}/auth/callback#token=", TestWebApp.LinkFrom(Assert.Single(web.EmailSender!.Sent).Html));
     }
 
+    // ── The admin page ───────────────────────────────────────────────────────
+
+    [Theory]
+    [InlineData(App, AppFrontend)]
+    [InlineData(Vault, VaultFrontend)]
+    // The backend's own address, on no site: the first site's, a link to follow, with nothing logged.
+    [InlineData("http://backend.internal", AppFrontend)]
+    public async Task The_admin_page_sends_sign_in_to_the_site_it_is_served_on(string address, string frontend)
+    {
+        var logs = new CapturingLoggerProvider();
+        await using var web = await TestWebApp.CreateAsync(
+            admin: a => a.AllowAccess(_ => ValueTask.FromResult(true)), extraConfig: TwoSites, logs: logs);
+
+        var html = await web.Client.GetStringAsync($"{address}/authstack/admin");
+        var api = await web.Client.GetAsync($"{address}/authstack/admin/api/self");
+
+        Assert.Contains($"frontend-url=\"{frontend}\"", html);
+        Assert.Equal(HttpStatusCode.Unauthorized, api.StatusCode);
+        Assert.Equal(frontend, (await api.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("signInUrl").GetString());
+        Assert.DoesNotContain(logs.Entries, entry => entry.Text.Contains("AuthStackOptions.Sites"));
+    }
+
+    [Fact]
+    public async Task The_admin_config_lists_the_sites()
+    {
+        await using var web = await TestWebApp.CreateAsync(
+            admin: a => a.AllowAccess(_ => ValueTask.FromResult(true)), extraConfig: TwoSites);
+        web.UseBearerToken(await web.IssueAdminTokenAsync());
+
+        var config = await web.Client.GetFromJsonAsync<JsonElement>($"{App}/authstack/admin/api/config");
+
+        var sites = config.GetProperty("settings").GetProperty("sites").EnumerateArray()
+            .Select(site => (site.GetProperty("backendUrl").GetString(), site.GetProperty("frontendUrl").GetString()));
+        Assert.Equal([(App, AppFrontend), (Vault, VaultFrontend)], sites);
+    }
+
     // ── Passkeys ─────────────────────────────────────────────────────────────
 
     [Fact]

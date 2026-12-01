@@ -245,9 +245,9 @@ internal static class AdminEndpoints
 
     /// <summary>AuthStack authenticates its own admin API: it issued the bearer token, so it
     /// validates it with its own key and sets HttpContext.User before calling AllowAccess, without
-    /// relying on the app's own JWT bearer setup. Four answers: no session (401) names FrontendUrl
-    /// to sign in to the app first; a locked user (403 user_locked), before AllowAccess is asked;
-    /// signed in but refused (403); allowed calls through.</summary>
+    /// relying on the app's own JWT bearer setup. Four answers: no session (401) names the app's
+    /// address to sign in to first, as <see cref="AdminFrontend"/> picks it; a locked user (403
+    /// user_locked), before AllowAccess is asked; signed in but refused (403); allowed calls through.</summary>
     private static async ValueTask<object?> AuthorizeAdminApiAsync(
         EndpointFilterInvocationContext context, EndpointFilterDelegate next, AdminOptions admin)
     {

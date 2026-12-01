@@ -78,6 +78,20 @@ public class HookRedirectTests
         Assert.Null(HookRedirect.Of(AuthStackResult.Redirect("https://example.com/notes"), vault, NullLogger.Instance));
     }
 
+    [Theory]
+    // A browser sends bücher.example as xn--bcher-kva.example, and the configuration and the hook may
+    // each write it either way.
+    [InlineData("https://bücher.example", "https://xn--bcher-kva.example/welcome")]
+    [InlineData("https://xn--bcher-kva.example", "https://bücher.example/welcome")]
+    [InlineData("https://bücher.example", "https://BÜCHER.example/welcome")]
+    public void Lets_through_the_sites_unicode_host_in_either_form(string frontend, string url)
+    {
+        var site = new AuthStackSite(FrontendUrl: frontend, BackendUrl: "");
+
+        Assert.Equal(url, HookRedirect.Of(AuthStackResult.Redirect(url), site, NullLogger.Instance));
+        Assert.Null(HookRedirect.Of(AuthStackResult.Redirect("https://bucher.example/welcome"), site, NullLogger.Instance));
+    }
+
     [Fact]
     public void Lets_through_a_path_only_for_a_sign_in_on_none_of_the_apps_sites()
     {

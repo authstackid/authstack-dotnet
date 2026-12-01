@@ -142,6 +142,7 @@ public class AdminConfigEndpointsTests
         Assert.Equal(10, settings.GetProperty("rotationGraceSeconds").GetInt32());
         Assert.Equal("Web", settings.GetProperty("flows").GetString());
         Assert.Equal("http://localhost:5173", settings.GetProperty("frontendUrl").GetString());
+        Assert.Equal(0, settings.GetProperty("sites").GetArrayLength());
         Assert.False(settings.GetProperty("useHashCallback").GetBoolean());
         Assert.Equal("auth_rt", settings.GetProperty("refreshCookieName").GetString());
     }
