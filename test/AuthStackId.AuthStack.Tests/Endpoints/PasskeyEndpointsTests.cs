@@ -402,6 +402,38 @@ public class PasskeyEndpointsTests
         Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
     }
 
+    // ── A Unicode host ───────────────────────────────────────────────────────
+
+    private static readonly Dictionary<string, string?> UnicodeFrontend = new()
+    {
+        ["AuthStack:FrontendUrl"] = "http://bücher.localhost:5173",
+    };
+
+    [Fact]
+    public async Task A_frontend_with_a_unicode_host_takes_the_origin_the_browser_reports()
+    {
+        // A browser reports bücher.localhost as xn--bcher-kva.localhost in clientDataJSON.
+        await using var web = await TestWebApp.CreateAsync(includeMagicLink: true, includePasskeys: true, extraConfig: UnicodeFrontend);
+        using var authenticator = new TestAuthenticator { Origin = "http://xn--bcher-kva.localhost:5173" };
+
+        await AddPasskeyAsync(web, authenticator, "a@example.com");
+        var signedIn = await SignInAsync(web, authenticator);
+
+        Assert.Equal(HttpStatusCode.OK, signedIn.StatusCode);
+    }
+
+    [Theory]
+    [InlineData("bücher.localhost")]
+    [InlineData("xn--bcher-kva.localhost")]
+    public async Task Starts_with_the_relying_party_id_of_a_unicode_frontend_in_either_form(string rpId)
+    {
+        var config = new Dictionary<string, string?>(UnicodeFrontend) { ["AuthStack:Providers:passkey:RelyingPartyId"] = rpId };
+
+        await using var web = await TestWebApp.CreateAsync(includeMagicLink: true, includePasskeys: true, extraConfig: config);
+
+        Assert.NotNull(web);
+    }
+
     // ── PRF ──────────────────────────────────────────────────────────────────
 
     private static Task<TestWebApp> CreatePrfAppAsync() =>

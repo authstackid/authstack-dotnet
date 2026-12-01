@@ -47,12 +47,14 @@ internal sealed class PasskeyOptionsValidator(
                 "AuthStack passkey has no origin to accept ceremonies from. Set Origins, or " +
                 "AuthStackOptions.FrontendUrl or BackendUrl, or Sites.");
 
-        // WebAuthn only lets a page use an RP ID equal to its own host or a parent of it.
+        // WebAuthn only lets a page use an RP ID equal to its own host or a parent of it. The origins'
+        // hosts are in their ASCII form, so the RP ID is compared in that form too, however it is written.
+        var rpHost = Uri.TryCreate("https://" + rpId, UriKind.Absolute, out var rp) ? rp.IdnHost : rpId;
         foreach (var origin in origins)
         {
-            var host = new Uri(origin).Host;
-            if (!host.Equals(rpId, StringComparison.OrdinalIgnoreCase)
-                && !host.EndsWith("." + rpId, StringComparison.OrdinalIgnoreCase))
+            var host = new Uri(origin).IdnHost;
+            if (!host.Equals(rpHost, StringComparison.OrdinalIgnoreCase)
+                && !host.EndsWith("." + rpHost, StringComparison.OrdinalIgnoreCase))
                 errors.Add(
                     $"AuthStack passkey origin '{origin}' is not on RelyingPartyId '{rpId}'. The " +
                     "browser refuses a ceremony whose RP ID is not the page's host or a parent of it.");

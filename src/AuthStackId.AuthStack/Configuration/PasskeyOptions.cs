@@ -29,7 +29,9 @@ public class PasskeyOptions
     public bool IsConfigured => !string.IsNullOrWhiteSpace(RelyingPartyId);
 
     /// <summary>The origins in effect: <see cref="Origins"/>, or each site's frontend origin (its
-    /// backend's when it has no frontend) when none are listed.</summary>
+    /// backend's when it has no frontend) when none are listed. Each is written as the browser reports
+    /// it in a ceremony, the host in its ASCII form: a page on <c>bücher.example</c> reports
+    /// <c>xn--bcher-kva.example</c>.</summary>
     public IReadOnlySet<string> ResolveOrigins(AuthStackOptions options)
     {
         var urls = Origins.Count > 0
@@ -37,8 +39,8 @@ public class PasskeyOptions
             : AuthStackSite.All(options).Select(site => site.FrontendBase);
 
         return urls
-            .Where(u => Uri.TryCreate(u, UriKind.Absolute, out _))
-            .Select(u => new Uri(u).GetLeftPart(UriPartial.Authority))
+            .Select(AuthStackSite.OriginOf)
+            .OfType<string>()
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
     }
 }
