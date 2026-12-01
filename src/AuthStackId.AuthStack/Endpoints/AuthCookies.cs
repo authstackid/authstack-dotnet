@@ -5,8 +5,8 @@ using Microsoft.AspNetCore.Http;
 namespace AuthStackId.AuthStack.Endpoints;
 
 /// <summary>The cookies the sign-in routes set and clear: the refresh cookie, the access token's,
-/// the CSRF cookie that binds an OAuth callback to its browser, and the one that binds a pending
-/// registration.</summary>
+/// the CSRF cookies that bind an OAuth or SAML callback to its browser, the marker of a restarted SAML
+/// sign-in, and the one that binds a pending registration.</summary>
 internal static class AuthCookies
 {
     internal static void AppendRefreshCookie(HttpContext ctx, AuthStackOptions opts, string token, string prefix) =>
@@ -81,6 +81,69 @@ internal static class AuthCookies
             Secure = true,
             SameSite = SameSiteMode.Lax,
             Path = RoutePath.Of(prefix, "oauth/callback"),
+        });
+
+    /// <summary>How long the marker of a restarted SAML sign-in lasts: the round trip to an IdP where the
+    /// person already has a session takes seconds.</summary>
+    internal static readonly TimeSpan SamlRestartLifetime = TimeSpan.FromMinutes(2);
+
+    /// <summary>The path of a SAML provider's callback, the only route its cookies are sent to.</summary>
+    internal static string SamlCallbackPath(string prefix, string providerId) =>
+        RoutePath.Of(prefix, $"saml/{providerId}/callback");
+
+    /// <summary>Hands the browser the token that binds a SAML request's response to it. Named after the
+    /// request's id, as the OAuth cookie is after its state's, and sent only to the provider's callback.</summary>
+    /// <remarks>
+    /// <c>SameSite=None</c>, unlike the OAuth cookie: the IdP returns the browser with a cross-site form
+    /// POST, which carries no Lax cookie, so a Lax one would fail every SAML sign-in with
+    /// <c>csrf_missing</c>. A top-level navigation carries a <c>None</c> cookie, a cross-site POST included;
+    /// blocking third-party cookies concerns frames and subrequests. <c>None</c> requires <c>Secure</c>.
+    /// </remarks>
+    internal static void AppendSamlCsrfCookie(
+        HttpContext ctx, AuthStackOptions opts, string csrfToken, string requestId, string prefix, string providerId) =>
+        ctx.Response.Cookies.Append(CsrfCookieName(opts, requestId), csrfToken, new CookieOptions
+        {
+            HttpOnly = true,
+            Secure = true,
+            SameSite = SameSiteMode.None,
+            Path = SamlCallbackPath(prefix, providerId),
+            MaxAge = TimeSpan.FromMinutes(10),
+        });
+
+    internal static void DeleteSamlCsrfCookie(
+        HttpContext ctx, AuthStackOptions opts, string requestId, string prefix, string providerId) =>
+        ctx.Response.Cookies.Delete(CsrfCookieName(opts, requestId), new CookieOptions
+        {
+            HttpOnly = true,
+            Secure = true,
+            SameSite = SameSiteMode.None,
+            Path = SamlCallbackPath(prefix, providerId),
+        });
+
+    /// <summary>The name of the marker a restarted SAML sign-in leaves, so the callback can tell an IdP that
+    /// ignores the app's request from a tile click.</summary>
+    internal static string SamlRestartCookieName(AuthStackOptions opts) => $"{opts.StateCsrfCookieName}_saml_restart";
+
+    /// <summary>Marks that the callback restarted an unrequested response as a sign-in from the app. An
+    /// unrequested response that finds it means the IdP ignored that sign-in's request. Holds no secret,
+    /// and is cross-site for the same reason as the CSRF cookie.</summary>
+    internal static void AppendSamlRestartCookie(HttpContext ctx, AuthStackOptions opts, string prefix, string providerId) =>
+        ctx.Response.Cookies.Append(SamlRestartCookieName(opts), "1", new CookieOptions
+        {
+            HttpOnly = true,
+            Secure = true,
+            SameSite = SameSiteMode.None,
+            Path = SamlCallbackPath(prefix, providerId),
+            MaxAge = SamlRestartLifetime,
+        });
+
+    internal static void DeleteSamlRestartCookie(HttpContext ctx, AuthStackOptions opts, string prefix, string providerId) =>
+        ctx.Response.Cookies.Delete(SamlRestartCookieName(opts), new CookieOptions
+        {
+            HttpOnly = true,
+            Secure = true,
+            SameSite = SameSiteMode.None,
+            Path = SamlCallbackPath(prefix, providerId),
         });
 
     /// <summary>Hands the browser the secret that binds its pending registration to it (RegistrationBinding).

@@ -40,6 +40,10 @@ internal class StateEntity
     [DynamoDBProperty("codeVerifier")]
     public string? CodeVerifier { get; set; }
 
+    /// <summary>A pending SAML request's CSRF hash.</summary>
+    [DynamoDBProperty("csrfHash")]
+    public string? CsrfHash { get; set; }
+
     [DynamoDBProperty("expiresAt")]
     public string ExpiresAt { get; set; } = string.Empty;
 

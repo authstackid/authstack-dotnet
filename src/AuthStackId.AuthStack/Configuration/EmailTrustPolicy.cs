@@ -24,17 +24,23 @@ public static class EmailTrustPolicy
 
     private static readonly EmailVerification[] ClaimBases = [EmailVerification.VerifiedClaim];
 
+    private static readonly EmailVerification[] SamlBases = [EmailVerification.IdpAsserted];
+
     /// <summary>The bases this provider is able to produce.</summary>
     /// <remarks>
     /// A configured value outside this set is a mistake rather than a policy choice — the provider
     /// would never emit it, so the entry would refuse everyone.
     /// </remarks>
     /// <param name="providerId">The provider's configuration key: <c>google</c>, <c>microsoft</c>,
-    /// <c>github</c>, or the integrator's own id for a generic OIDC provider.</param>
+    /// <c>github</c>, or the integrator's own id for a generic OIDC or SAML provider.</param>
+    /// <param name="entry">The provider's configuration entry, whose type tells a SAML provider from
+    /// the others: its id is the integrator's own and says nothing. Null for a provider with none.</param>
     /// <returns>Every basis the named provider can prove an address by.</returns>
-    public static IReadOnlyList<EmailVerification> Producible(string providerId)
+    public static IReadOnlyList<EmailVerification> Producible(string providerId, ProviderEntry? entry = null)
     {
         ArgumentNullException.ThrowIfNull(providerId);
+        if (entry?.IsSaml == true)
+            return SamlBases;
         return providerId.ToLowerInvariant() switch
         {
             MicrosoftId => MicrosoftBases,
@@ -53,13 +59,14 @@ public static class EmailTrustPolicy
     /// what makes <see cref="AuthStackOptionsValidator"/> refuse to start until it is stated.
     /// </remarks>
     /// <param name="providerId">The provider's configuration key.</param>
+    /// <param name="entry">The provider's configuration entry, or null for a provider with none.</param>
     /// <returns>The default set, empty when the provider has no safe default.</returns>
-    public static IReadOnlyList<EmailVerification> Default(string providerId)
+    public static IReadOnlyList<EmailVerification> Default(string providerId, ProviderEntry? entry = null)
     {
         ArgumentNullException.ThrowIfNull(providerId);
-        return providerId.Equals(MicrosoftId, StringComparison.OrdinalIgnoreCase)
+        return entry?.IsSaml != true && providerId.Equals(MicrosoftId, StringComparison.OrdinalIgnoreCase)
             ? []
-            : Producible(providerId);
+            : Producible(providerId, entry);
     }
 
     /// <summary>The bases this entry permits: the configured set, or the default when none is set.</summary>
@@ -69,7 +76,7 @@ public static class EmailTrustPolicy
     public static IReadOnlyList<EmailVerification> Resolve(string providerId, ProviderEntry entry)
     {
         ArgumentNullException.ThrowIfNull(entry);
-        return entry.EmailTrust ?? Default(providerId);
+        return entry.EmailTrust ?? Default(providerId, entry);
     }
 
     /// <summary>Refuses a sign-in whose verification basis this deployment does not accept.</summary>

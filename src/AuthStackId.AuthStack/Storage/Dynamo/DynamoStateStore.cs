@@ -6,7 +6,7 @@ using AuthStackId.AuthStack.Storage.Dynamo.Entities;
 
 namespace AuthStackId.AuthStack.Storage.Dynamo;
 
-/// <summary>The four kinds of state in one table, each under its own key prefix (<see cref="StateKeys"/>),
+/// <summary>The five kinds of state in one table, each under its own key prefix (<see cref="StateKeys"/>),
 /// with the attributes its kind uses. Spent state-token ids share the table under <c>jti:</c>.</summary>
 internal class DynamoStateStore(DynamoAuthDb db) : IAuthStackStateStore
 {
@@ -19,6 +19,19 @@ internal class DynamoStateStore(DynamoAuthDb db) : IAuthStackStateStore
 
     public async Task<string?> TakeCodeVerifierAsync(string stateId) =>
         (await TakeAsync(StateKeys.CodeVerifier + stateId))?.CodeVerifier;
+
+    public Task SaveSamlRequestAsync(string requestId, PendingSamlRequest request) =>
+        SaveAsync(new StateEntity
+        {
+            StateToken = StateKeys.SamlRequest + requestId,
+            Provider = request.Provider,
+            CsrfHash = request.CsrfHash,
+        });
+
+    public async Task<PendingSamlRequest?> TakeSamlRequestAsync(string requestId) =>
+        await TakeAsync(StateKeys.SamlRequest + requestId) is { Provider: { } provider, CsrfHash: { } csrfHash }
+            ? new PendingSamlRequest(provider, csrfHash)
+            : null;
 
     public Task SaveSignInAsync(string key, CompletedSignIn signIn) =>
         SaveAsync(SignInEntity(StateKeys.SignIn + key, signIn));

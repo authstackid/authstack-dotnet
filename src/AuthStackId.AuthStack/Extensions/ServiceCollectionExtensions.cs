@@ -11,6 +11,7 @@ using AuthStackId.AuthStack.Providers.GitHub;
 using AuthStackId.AuthStack.Providers.Google;
 using AuthStackId.AuthStack.Providers.Microsoft;
 using AuthStackId.AuthStack.Providers.Oidc;
+using AuthStackId.AuthStack.Saml;
 using AuthStackId.AuthStack.Services;
 using AuthStackId.AuthStack.Storage;
 using AuthStackId.AuthStack.Storage.Dynamo;
@@ -78,7 +79,12 @@ public static class ServiceCollectionExtensions
         var opts = new AuthStackOptions();
         configuration.GetSection(AuthStackOptions.SectionName).Bind(opts);
 
-        foreach (var (id, entry) in opts.Providers.Where(kvp => kvp.Value.IsConfigured))
+        // Every SAML lookup goes through this one registry, which reads the SAML entries itself.
+        services.AddSingleton<SamlProviders>();
+        foreach (var (id, entry) in opts.Providers.Where(kvp => kvp.Value.IsSaml))
+            AddProviderHttpClient(services, id, entry); // fetches the IdP's metadata
+
+        foreach (var (id, entry) in opts.Providers.Where(kvp => kvp.Value.IsConfigured && !kvp.Value.IsSaml))
         {
             switch (id.ToLowerInvariant())
             {

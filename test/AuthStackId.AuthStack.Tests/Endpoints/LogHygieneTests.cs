@@ -230,6 +230,39 @@ public class LogHygieneTests
     }
 
     [Fact]
+    public async Task SamlSignInRegistrationAndRefresh_PutNoSecretInAnyLog_RequestLoggingIncluded()
+    {
+        var logs = NewLogsOfEverything();
+        using var idp = SamlTestIdp.Create();
+        await using var web = await TestWebApp.CreateAsync(logs: logs, extraConfig: idp.Settings());
+
+        var login = await web.Client.GetAsync("/authstack/saml/acme/login");
+        var request = SamlTestIdp.ReadRequest(login.Headers.Location!);
+        var csrf = login.Headers.GetValues("Set-Cookie").Single(c => c.StartsWith("auth_state_csrf_", StringComparison.Ordinal))
+            .Split(';')[0].Split('=', 2)[1];
+        // A persistent NameID is an opaque id that would let the person be tracked, and an attribute
+        // value is the IdP's to share, not the log's.
+        var response = idp.Response(new SamlResponseOptions
+        {
+            InResponseTo = request.Id,
+            NameId = "opaque-persistent-id-5150",
+            NameIdFormat = SamlTestIdp.PersistentFormat,
+            Attributes = new() { ["mail"] = ["ann@acme.com"], ["department"] = ["attribute-value-8086"] },
+        });
+        var callback = await web.Client.PostAsync(
+            "/authstack/saml/acme/callback",
+            new FormUrlEncodedContent(new Dictionary<string, string> { ["SAMLResponse"] = response }));
+        var nonce = TestWebApp.NonceFrom(callback);
+        var registrationBinding = web.GetRegistrationCookie()!;
+        (await web.ExchangeAsync(nonce)).EnsureSuccessStatusCode();
+        (await web.Client.PostAsJsonAsync("/authstack/register", new { state = nonce, name = "Ann" })).EnsureSuccessStatusCode();
+        (await web.Client.PostAsync("/authstack/refresh", null)).EnsureSuccessStatusCode();
+
+        AssertRequestsWereLogged(logs, "/authstack/saml/acme/callback");
+        AssertNoneLogged(logs, [csrf, nonce, registrationBinding, web.GetRefreshToken(), "opaque-persistent-id-5150", "attribute-value-8086"]);
+    }
+
+    [Fact]
     public async Task MagicLinkSendVerifyAndRefresh_PutNoSecretInAnyLog_RequestLoggingIncluded()
     {
         var logs = NewLogsOfEverything();

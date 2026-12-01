@@ -1,12 +1,15 @@
 namespace AuthStackId.AuthStack.Storage;
 
-/// <summary>The prefix each kind of state is stored under, in the stores that keep all four in one
+/// <summary>The prefix each kind of state is stored under, in the stores that keep all five in one
 /// table or keyspace, so a key saved as one kind is never found as another
 /// (<see cref="IAuthStackStateStore"/>).</summary>
 internal static class StateKeys
 {
     /// <summary>A sign-in's PKCE code verifier, under its state token's id.</summary>
     internal const string CodeVerifier = "verifier:";
+
+    /// <summary>A SAML request sent to an IdP, under its AuthnRequest's id.</summary>
+    internal const string SamlRequest = "saml:";
 
     /// <summary>A completed sign-in, under the nonce <c>/exchange</c> redeems.</summary>
     internal const string SignIn = "signin:";

@@ -11,8 +11,8 @@ namespace AuthStackId.AuthStack.Tests.Configuration;
 public class PasskeyPairingTests
 {
     private const string Refusal =
-        "AuthStack passkey needs another sign-in method beside it: add a magic-link entry, or an OAuth " +
-        "or OIDC provider, under AuthStack:Providers.";
+        "AuthStack passkey needs another sign-in method beside it: add a magic-link entry, or an OAuth, " +
+        "OIDC or SAML provider, under AuthStack:Providers.";
 
     private static async Task<IReadOnlyList<string>> ProviderIdsAsync(TestWebApp web) =>
         (await web.Client.GetFromJsonAsync<JsonElement>("/authstack/providers"))

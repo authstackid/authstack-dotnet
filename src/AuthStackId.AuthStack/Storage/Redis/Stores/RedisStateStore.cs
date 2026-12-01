@@ -38,6 +38,12 @@ internal class RedisStateStore(
     public Task<string?> TakeCodeVerifierAsync(string stateId) =>
         TakeAsync<string>(StateKeys.CodeVerifier + stateId);
 
+    public Task SaveSamlRequestAsync(string requestId, PendingSamlRequest request) =>
+        SaveAsync(StateKeys.SamlRequest + requestId, request);
+
+    public Task<PendingSamlRequest?> TakeSamlRequestAsync(string requestId) =>
+        TakeAsync<PendingSamlRequest>(StateKeys.SamlRequest + requestId);
+
     public Task SaveSignInAsync(string key, CompletedSignIn signIn) =>
         SaveAsync(StateKeys.SignIn + key, signIn);
 

@@ -79,4 +79,31 @@ public class EmailTrustPolicyTests
         // basis still had to be produced — AuthStackUserInfo cannot be built without one.
         EmailTrustPolicy.Enforce("test", new AuthStackOptions(), EmailVerification.VerifiedClaim);
     }
+
+    [Fact]
+    public void A_saml_entry_produces_and_defaults_to_the_idp_asserted_basis()
+    {
+        var saml = new ProviderEntry { Type = "saml" };
+
+        Assert.Equal([EmailVerification.IdpAsserted], EmailTrustPolicy.Producible("acme", saml));
+        Assert.Equal([EmailVerification.IdpAsserted], EmailTrustPolicy.Default("acme", saml));
+        Assert.Equal([EmailVerification.IdpAsserted], EmailTrustPolicy.Resolve("acme", saml));
+    }
+
+    [Fact]
+    public void A_saml_entry_is_known_by_its_type_whatever_its_id()
+    {
+        // An integrator's SAML id may be any name, a built-in provider's among them.
+        Assert.Equal([EmailVerification.IdpAsserted], EmailTrustPolicy.Default("microsoft", new ProviderEntry { Type = "SAML" }));
+    }
+
+    [Fact]
+    public void Enforce_accepts_a_saml_sign_in_and_refuses_another_basis_for_it()
+    {
+        var options = With("acme", new ProviderEntry { Type = "saml" });
+
+        EmailTrustPolicy.Enforce("acme", options, EmailVerification.IdpAsserted);
+        Assert.Throws<EmailVerificationException>(() =>
+            EmailTrustPolicy.Enforce("acme", options, EmailVerification.VerifiedClaim));
+    }
 }

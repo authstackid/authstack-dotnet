@@ -37,4 +37,15 @@ public enum EmailVerification
     /// the restriction per token from the <c>tid</c> claim rather than from configuration.
     /// </remarks>
     TenantRestricted,
+
+    /// <summary>
+    /// A SAML identity provider the integrator configured stated the address in a signed assertion,
+    /// and the address is in one of the domains its entry lists (<c>EmailDomains</c>).
+    /// </summary>
+    /// <remarks>
+    /// The IdP proves nothing about the address: it states it, as the directory of the company that
+    /// runs it. The domains are what keep one company's IdP from signing in as another's people, since
+    /// an account is found by its address. Only SAML entries produce it.
+    /// </remarks>
+    IdpAsserted,
 }

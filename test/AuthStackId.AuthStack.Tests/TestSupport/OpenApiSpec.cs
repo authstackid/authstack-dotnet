@@ -46,6 +46,7 @@ public sealed partial class OpenApiSpec
 
         Operations = ReadOperations(document);
         ErrorCodes = ReadErrorCodes(document);
+        SetupReasons = ReadEnum(document, "/components/schemas/ProviderSetupReason/enum");
     }
 
     /// <summary>The spec on disk, or null where it isn't found. Throws when <c>AUTHSTACK_SPEC_PATH</c>
@@ -61,6 +62,10 @@ public sealed partial class OpenApiSpec
     /// <summary>The codes <c>ErrorResponse.error</c> allows: those a body or a redirect's
     /// <c>?error=</c> may carry.</summary>
     public IReadOnlySet<string> ErrorCodes { get; }
+
+    /// <summary>The values <c>ProviderSetupReason</c> allows: those a <c>provider_setup_error</c>
+    /// redirect's <c>reason</c> may carry.</summary>
+    public IReadOnlySet<string> SetupReasons { get; }
 
     /// <summary>Reads a spec from its YAML text.</summary>
     public static OpenApiSpec Parse(string yaml)
@@ -181,11 +186,14 @@ public sealed partial class OpenApiSpec
             : null;
     }
 
-    private static HashSet<string> ReadErrorCodes(JsonElement document)
+    private static HashSet<string> ReadErrorCodes(JsonElement document) =>
+        ReadEnum(document, "/components/schemas/ErrorResponse/properties/error/enum");
+
+    private static HashSet<string> ReadEnum(JsonElement document, string pointer)
     {
-        var codes = Resolve(document, "/components/schemas/ErrorResponse/properties/error/enum");
-        return codes.ValueKind == JsonValueKind.Array
-            ? codes.EnumerateArray().Select(c => c.GetString()!).ToHashSet()
+        var values = Resolve(document, pointer);
+        return values.ValueKind == JsonValueKind.Array
+            ? values.EnumerateArray().Select(c => c.GetString()!).ToHashSet()
             : [];
     }
 

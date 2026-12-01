@@ -3,6 +3,7 @@ using AuthStackId.AuthStack.Exceptions;
 using AuthStackId.AuthStack.Models;
 using AuthStackId.AuthStack.Providers;
 using AuthStackId.AuthStack.Providers.Oidc;
+using AuthStackId.AuthStack.Saml;
 using AuthStackId.AuthStack.Services;
 using AuthStackId.AuthStack.Storage;
 using Microsoft.AspNetCore.Builder;
@@ -18,8 +19,8 @@ using static AuthStackId.AuthStack.Endpoints.AuthCookies;
 namespace AuthStackId.AuthStack.Endpoints;
 
 /// <summary>The OAuth and OpenID Connect sign-in: <c>/oauth/login</c> sends the browser to the
-/// provider, <c>/oauth/callback</c> takes it back, and <c>/oauth/ext-connect</c> starts a browser
-/// extension's sign-in.</summary>
+/// provider, or to a SAML provider's own login route, <c>/oauth/callback</c> takes it back, and
+/// <c>/oauth/ext-connect</c> starts a browser extension's sign-in.</summary>
 internal static class OAuthEndpoints
 {
     // oauth is the RouteGroupBuilder already scoped to {prefix}/oauth.
@@ -32,6 +33,7 @@ internal static class OAuthEndpoints
         oauth.MapGet("login", async (
             string? provider,
             IEnumerable<IAuthStackOAuthProvider> providers,
+            SamlProviders samlProviders,
             IAuthService auth,
             IAuthStackStateStore authStates,
             IOptions<AuthStackOptions> options,
@@ -48,7 +50,13 @@ internal static class OAuthEndpoints
             // The name is not passed on: it came from the request.
             var oauthProvider = GetProvider(providers, provider);
             if (oauthProvider is null)
+            {
+                // A SAML provider is started the same way, so a sign-in button or a retry built from the
+                // provider id alone reaches it too.
+                if (await samlProviders.FindAsync(provider) is { } samlProvider)
+                    return Results.Redirect(SamlEndpoints.LoginUrl(site, prefix, samlProvider.Id));
                 return Results.Redirect(FrontendCallback.Failure(options.Value, site, AuthStackErrorCodes.ProviderUnknown));
+            }
 
             return await RedirectToProviderAsync(
                 oauthProvider, provider, extension: null, auth, authStates, options.Value, site, context, prefix, logger);
@@ -216,32 +224,7 @@ internal static class OAuthEndpoints
 
             // Web flow: one-time nonce exchange — tokens are never placed in the browser URL. A new
             // person confirms at /register first, so no account is made here.
-            var nonce = auth.CreateRefreshToken();
-            var found = await signIn.FindOrCreateAsync(userInfo.Email, providerId, userInfo.Subject, newAccount: null);
-
-            if (found.Account is { } account)
-            {
-                // Returning user — sign in directly.
-                var signedIn = await signIn.SignInAsync(account, site);
-                await authStates.SaveSignInAsync(
-                    nonce, new CompletedSignIn(signedIn.User.UserId, signedIn.SessionId, signedIn.RedirectUrl));
-            }
-            else if (found.Refusal == SignInRefusal.UserLocked)
-                return Fail(AuthStackErrorCodes.UserLocked, providerId);
-            else
-            {
-                // New user — store the verified identity and wait for registration confirmation.
-                // The whole AuthStackUserInfo travels, so the basis and subject reach the user
-                // record rather than being lost between here and /register. It is kept under a key
-                // only this browser can derive, from the nonce and a secret in its own cookie: the
-                // nonce goes to the frontend in a URL, which can leak (RegistrationBinding).
-                var binding = auth.CreateRefreshToken();
-                var key = RegistrationBinding.StoreKey(nonce, binding);
-                await authStates.SaveRegistrationAsync(key, new PendingRegistration(providerId, userInfo));
-                AppendRegistrationCookie(context, options.Value, binding, prefix);
-            }
-
-            return new SecretRedirect(FrontendCallback.Success(options.Value, site, nonce));
+            return await WebSignIn.FinishAsync(userInfo, providerId, signIn, auth, authStates, options.Value, site, context, prefix);
         });
 
         // Extension flow endpoints — only registered when Extension flow is enabled

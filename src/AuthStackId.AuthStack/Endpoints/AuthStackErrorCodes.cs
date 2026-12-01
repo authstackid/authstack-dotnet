@@ -46,6 +46,11 @@ public static class AuthStackErrorCodes
     /// the provider refused.</summary>
     public const string ProviderDenied = "provider_denied";
 
+    /// <summary>A SAML provider's setup doesn't match the app's, on either side: the redirect also
+    /// carries <c>reason</c>, one of <see cref="ProviderSetupReasons"/>, naming the check that failed,
+    /// for the IT admin testing the setup.</summary>
+    public const string ProviderSetupError = "provider_setup_error";
+
     /// <summary>The magic link is expired, already used, or unknown. One code for all three.</summary>
     public const string LinkExpired = "link_expired";
 

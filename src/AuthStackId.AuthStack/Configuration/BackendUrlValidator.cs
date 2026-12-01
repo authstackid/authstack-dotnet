@@ -4,8 +4,8 @@ using Microsoft.Extensions.Options;
 
 namespace AuthStackId.AuthStack.Configuration;
 
-/// <summary>Refuses to start without <see cref="AuthStackOptions.BackendUrl"/> when an OAuth provider
-/// is enabled: the redirect URI sent to the provider is built from it. An app on several sites has one
+/// <summary>Refuses to start without <see cref="AuthStackOptions.BackendUrl"/> when an OAuth or SAML
+/// provider is enabled: the redirect URI sent to the provider, or the SAML callback URL, is built from it. An app on several sites has one
 /// in each of <see cref="AuthStackOptions.Sites"/>, which <see cref="AuthStackOptionsValidator"/>
 /// requires.</summary>
 /// <remarks>
@@ -24,13 +24,14 @@ internal sealed class BackendUrlValidator(IServiceProviderIsService services) : 
             return ValidateOptionsResult.Success;
 
         // Asks the container rather than reading Providers, so a provider the app registers itself
-        // counts too, and nothing is built to find out.
-        if (!services.IsService(typeof(IAuthStackOAuthProvider)))
+        // counts too, and nothing is built to find out. A SAML entry is no registered provider, and
+        // its callback URL is built from BackendUrl the same way.
+        if (!services.IsService(typeof(IAuthStackOAuthProvider)) && !options.Providers.Values.Any(entry => entry.IsSaml))
             return ValidateOptionsResult.Success;
 
         return ValidateOptionsResult.Fail(
-            "AuthStackOptions.BackendUrl must be configured when OAuth providers are enabled. " +
-            "The redirect URI sent to an OAuth provider is built from it, never from the request's " +
-            "Host header, which whoever sends the request controls.");
+            "AuthStackOptions.BackendUrl must be configured when OAuth or SAML providers are enabled. " +
+            "The redirect URI sent to an OAuth provider, and a SAML provider's callback URL, are built " +
+            "from it, never from the request's Host header, which whoever sends the request controls.");
     }
 }

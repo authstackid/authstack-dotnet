@@ -1,0 +1,260 @@
+using AuthStackId.AuthStack.Configuration;
+using AuthStackId.AuthStack.Exceptions;
+using AuthStackId.AuthStack.Models;
+using AuthStackId.AuthStack.Providers;
+using AuthStackId.AuthStack.Saml;
+using AuthStackId.AuthStack.Services;
+using AuthStackId.AuthStack.Storage;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using static AuthStackId.AuthStack.Endpoints.AuthCookies;
+
+namespace AuthStackId.AuthStack.Endpoints;
+
+/// <summary>SAML 2.0 sign-in: <c>/saml/{provider}/login</c> sends the browser to the IdP with an
+/// AuthnRequest, <c>/saml/{provider}/callback</c> takes the IdP's response, and
+/// <c>/saml/{provider}/metadata</c> is the SP metadata the IdP imports.</summary>
+/// <remarks>
+/// <para>
+/// The response is tied to the browser that started the sign-in by the AuthnRequest's id, which comes
+/// back as <c>InResponseTo</c> inside the signed response and names the stored request, and by a CSRF
+/// cookie named after that id. No RelayState is sent: SAML limits it to 80 bytes.
+/// </para>
+/// <para>
+/// A response nobody asked for, from a tile in the IdP's dashboard, signs no one in: the callback starts a
+/// sign-in from the app instead, which the IdP answers at once since the person has a session there.
+/// Signed in straight from it, anyone with an account at the same IdP could have their own response
+/// posted from a victim's browser (login CSRF).
+/// </para>
+/// </remarks>
+internal static class SamlEndpoints
+{
+    /// <summary>The logger category of the SAML routes.</summary>
+    internal const string LogCategory = "AuthStackId.AuthStack.Saml";
+
+    // saml is the RouteGroupBuilder already scoped to {prefix}/saml.
+    internal static void MapSamlRoutes(RouteGroupBuilder saml, string prefix)
+    {
+        // GET /saml/{provider}/login — a navigation, so a request it can't serve redirects to the frontend
+        // with ?error= rather than answering a body.
+        saml.MapGet("{provider}/login", async (
+            string provider,
+            SamlProviders providers,
+            IAuthStackStateStore states,
+            IOptions<AuthStackOptions> options,
+            HttpContext context,
+            ILoggerFactory loggers) =>
+        {
+            var logger = loggers.CreateLogger(LogCategory);
+            if (AuthStackSite.For(context, options.Value, logger) is not { } site)
+                return NotOnASite();
+
+            // The name is not passed on: it came from the request.
+            if (await providers.FindAsync(provider, context.RequestAborted) is not { } samlProvider)
+                return Results.Redirect(FrontendCallback.Failure(options.Value, site, AuthStackErrorCodes.ProviderUnknown));
+
+            SamlIdp idp;
+            try
+            {
+                idp = await samlProvider.GetIdpAsync(context.RequestAborted);
+            }
+            catch (SamlMetadataException)
+            {
+                // Logged where it was fetched. Nothing the person did, as when a discovery document fails.
+                return Results.Redirect(FrontendCallback.Failure(
+                    options.Value, site, AuthStackErrorCodes.ProviderError, samlProvider.Id));
+            }
+
+            // An xs:ID must not start with a digit, so the random token gets a leading underscore.
+            var requestId = "_" + SecretTokens.New();
+            var csrfToken = SecretTokens.New();
+            await states.SaveSamlRequestAsync(
+                requestId, new PendingSamlRequest(samlProvider.Id, SecretTokens.Sha256Hex(csrfToken)));
+            AppendSamlCsrfCookie(context, options.Value, csrfToken, requestId, prefix, samlProvider.Id);
+
+            var signInUrl = samlProvider.BuildSignInUrl(idp, requestId, CallbackUrl(site, prefix, samlProvider.Id));
+            logger.LogDebug("SAML AuthnRequest {RequestId} built for provider {Provider}", requestId, samlProvider.Id);
+            return Results.Redirect(signInUrl);
+        });
+
+        // POST /saml/{provider}/callback — the IdP posts the browser here with a form, so every failure
+        // redirects to the frontend with ?error=, and a setup mistake with &reason= too. The form is read
+        // by hand: bound as a parameter, ASP.NET would ask for an antiforgery token no IdP sends.
+        saml.MapPost("{provider}/callback", async (
+            string provider,
+            SamlProviders providers,
+            IAuthService auth,
+            IAuthStackStateStore states,
+            SignInService signIn,
+            IOptions<AuthStackOptions> options,
+            TimeProvider time,
+            HttpContext context,
+            ILoggerFactory loggers) =>
+        {
+            var logger = loggers.CreateLogger(LogCategory);
+            var opts = options.Value;
+            if (AuthStackSite.For(context, opts, logger) is not { } site)
+                return NotOnASite();
+
+            if (await providers.FindAsync(provider, context.RequestAborted) is not { } samlProvider)
+            {
+                logger.LogWarning("SAML callback for provider {Provider}, which is not configured", provider);
+                return Results.Redirect(FrontendCallback.Failure(opts, site, AuthStackErrorCodes.ProviderUnknown));
+            }
+            var id = samlProvider.Id;
+
+            IResult Fail(string code, string? reason = null) =>
+                Results.Redirect(FrontendCallback.Failure(opts, site, code, id, reason));
+
+            // A restart leaves a marker for one round trip. Whatever this response is, that round trip is
+            // over, so the marker goes; a new restart below sets it again.
+            var restartPending = context.Request.Cookies.ContainsKey(SamlRestartCookieName(opts));
+            if (restartPending)
+                DeleteSamlRestartCookie(context, opts, prefix, id);
+
+            string? encoded = null;
+            if (context.Request.HasFormContentType)
+            {
+                try
+                {
+                    var form = await context.Request.ReadFormAsync(context.RequestAborted);
+                    encoded = form["SAMLResponse"].FirstOrDefault();
+                }
+                catch (InvalidDataException ex)
+                {
+                    logger.LogWarning("SAML callback for provider {Provider} with an unreadable form: {Error}", id, ex.Message);
+                    return Fail(AuthStackErrorCodes.TokenInvalid);
+                }
+            }
+
+            SamlIdp idp;
+            try
+            {
+                idp = await samlProvider.GetIdpAsync(context.RequestAborted);
+            }
+            catch (SamlMetadataException)
+            {
+                return Fail(AuthStackErrorCodes.ProviderError);
+            }
+
+            var callbackUrl = CallbackUrl(site, prefix, id);
+            var read = new SamlResponseReader(logger, time).Read(encoded, samlProvider, idp, callbackUrl);
+            if (read.Assertion is not { } assertion)
+                return Fail(read.Error!, read.Reason);
+
+            // A response nobody asked for: a tile click in the IdP's dashboard. Nothing from it is used.
+            if (assertion.InResponseTo is not { } requestId)
+            {
+                if (restartPending)
+                {
+                    logger.LogWarning(
+                        "SAML IdP for provider {Provider} answered without InResponseTo while the app's request was " +
+                        "pending: it ignores the app's requests, as an IdP set for IdP-initiated sign-in only does. " +
+                        "Set it to answer AuthnRequests",
+                        id);
+                    return Fail(AuthStackErrorCodes.ProviderSetupError, ProviderSetupReasons.Request);
+                }
+                logger.LogInformation("Unrequested SAML response for provider {Provider}, restarted as a sign-in from the app", id);
+                AppendSamlRestartCookie(context, opts, prefix, id);
+                return Results.Redirect(LoginUrl(site, prefix, id));
+            }
+
+            // Single use, before anything else is done with it: a second response to the same request finds
+            // nothing.
+            var pending = await states.TakeSamlRequestAsync(requestId);
+            if (pending is null || !pending.Provider.Equals(id, StringComparison.OrdinalIgnoreCase))
+            {
+                logger.LogWarning(
+                    "SAML response for provider {Provider} answers a request that isn't pending: expired, answered " +
+                    "already, or another provider's",
+                    id);
+                return Fail(AuthStackErrorCodes.StateReplayed);
+            }
+
+            var csrfToken = context.Request.Cookies[CsrfCookieName(opts, requestId)];
+            DeleteSamlCsrfCookie(context, opts, requestId, prefix, id);
+            if (string.IsNullOrEmpty(csrfToken))
+            {
+                logger.LogWarning(
+                    "SAML callback for provider {Provider} without the CSRF cookie of its request. The site must be " +
+                    "served over HTTPS, and the sign-in must start on the host the callback is on",
+                    id);
+                return Fail(AuthStackErrorCodes.CsrfMissing);
+            }
+            if (!string.Equals(SecretTokens.Sha256Hex(csrfToken), pending.CsrfHash, StringComparison.Ordinal))
+            {
+                logger.LogWarning("SAML callback for provider {Provider} with a CSRF cookie that doesn't match its request", id);
+                return Fail(AuthStackErrorCodes.CsrfInvalid);
+            }
+
+            if (SamlPerson.From(assertion, out var problem) is not { } person)
+            {
+                logger.LogWarning("SAML response for provider {Provider} names no address: {Problem}", id, problem);
+                return Fail(AuthStackErrorCodes.ProviderSetupError, ProviderSetupReasons.NameId);
+            }
+
+            var domain = SamlEmailDomains.DomainOf(person.Email);
+            if (domain is null || !samlProvider.EmailDomains.Contains(domain))
+            {
+                logger.LogWarning(
+                    "SAML response for provider {Provider} names an address in {Domain}, which isn't in its " +
+                    "EmailDomains",
+                    id, domain ?? "(no domain)");
+                return Fail(AuthStackErrorCodes.EmailUnverified);
+            }
+
+            var identity = new AuthStackUserInfo(
+                person.Email,
+                AuthStackLimits.Clamp(person.Name, AuthStackLimits.NameLength),
+                EmailVerification.IdpAsserted,
+                person.Subject);
+            try
+            {
+                EmailTrustPolicy.Enforce(id, opts, identity.VerifiedBy);
+            }
+            catch (EmailVerificationException ex)
+            {
+                logger.LogWarning("Refused sign-in for provider {Provider}: {Reason}", ex.Provider, ex.Reason);
+                return Fail(AuthStackErrorCodes.EmailUnverified);
+            }
+
+            return await WebSignIn.FinishAsync(identity, id, signIn, auth, states, opts, site, context, prefix);
+        }).DisableAntiforgery();
+
+        // GET /saml/{provider}/metadata — the SP metadata the IdP's admin imports. Not a sign-in
+        // navigation, so an unknown provider is a 404 body.
+        saml.MapGet("{provider}/metadata", async (
+            string provider,
+            SamlProviders providers,
+            IOptions<AuthStackOptions> options,
+            HttpContext context) =>
+        {
+            if (await providers.FindAsync(provider, context.RequestAborted) is not { } samlProvider)
+                return ContractResults.Error(
+                    StatusCodes.Status404NotFound, AuthStackErrorCodes.ProviderUnknown,
+                    $"No SAML provider named '{provider}'.");
+
+            var callbacks = AuthStackSite.All(options.Value)
+                .Select(site => CallbackUrl(site, prefix, samlProvider.Id))
+                .ToList();
+            return Results.Content(samlProvider.BuildSpMetadata(callbacks), "application/samlmetadata+xml");
+        });
+    }
+
+    /// <summary>A site's callback for a SAML provider, the assertion consumer service URL: built from the
+    /// site's configured address, never the request's Host.</summary>
+    internal static string CallbackUrl(AuthStackSite site, string prefix, string providerId) =>
+        $"{site.BackendUrl}{SamlCallbackPath(prefix, providerId)}";
+
+    /// <summary>A site's route that starts a SAML provider's sign-in.</summary>
+    internal static string LoginUrl(AuthStackSite site, string prefix, string providerId) =>
+        $"{site.BackendUrl}{RoutePath.Of(prefix, $"saml/{providerId}/login")}";
+
+    private static IResult NotOnASite() =>
+        ContractResults.Error(
+            StatusCodes.Status400BadRequest, AuthStackErrorCodes.ValidationError,
+            "This address is not one of the app's sites, so no sign-in starts or ends here.");
+}

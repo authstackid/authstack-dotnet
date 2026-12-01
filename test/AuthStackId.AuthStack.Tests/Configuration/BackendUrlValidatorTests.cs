@@ -34,7 +34,7 @@ public class BackendUrlValidatorTests
         var error = await Assert.ThrowsAsync<OptionsValidationException>(() => TestWebApp.CreateAsync(
             includeTestProvider: true, extraConfig: NoBackendUrl));
 
-        Assert.Contains("AuthStackOptions.BackendUrl must be configured when OAuth providers are enabled", error.Message);
+        Assert.Contains("AuthStackOptions.BackendUrl must be configured when OAuth or SAML providers are enabled", error.Message);
     }
 
     [Fact]
@@ -50,7 +50,7 @@ public class BackendUrlValidatorTests
         var error = await Assert.ThrowsAsync<OptionsValidationException>(() => TestWebApp.CreateAsync(
             includeTestProvider: false, extraConfig: config));
 
-        Assert.Contains("AuthStackOptions.BackendUrl must be configured when OAuth providers are enabled", error.Message);
+        Assert.Contains("AuthStackOptions.BackendUrl must be configured when OAuth or SAML providers are enabled", error.Message);
     }
 
     [Fact]

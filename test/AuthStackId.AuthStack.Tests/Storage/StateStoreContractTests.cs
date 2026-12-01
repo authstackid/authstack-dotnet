@@ -239,22 +239,85 @@ public class StateStoreContractTests
         Assert.Single(results, registration => registration is not null);
     }
 
+    // ── SAML requests ─────────────────────────────────────────────────────────
+
+    private static readonly PendingSamlRequest AcmeRequest = new("acme", new string('a', 64));
+
+    [SkippableTheory]
+    [MemberData(nameof(Backends))]
+    public async Task A_saml_request_is_taken_whole_and_once(StoreKind kind)
+    {
+        await using var backend = await StoreBackend.CreateAsync(kind);
+        await backend.States.SaveSamlRequestAsync("_request-1", AcmeRequest);
+
+        Assert.Equal(AcmeRequest, await backend.States.TakeSamlRequestAsync("_request-1"));
+        Assert.Null(await backend.States.TakeSamlRequestAsync("_request-1"));
+    }
+
+    [SkippableTheory]
+    [MemberData(nameof(Backends))]
+    public async Task An_unknown_saml_request_is_null(StoreKind kind)
+    {
+        await using var backend = await StoreBackend.CreateAsync(kind);
+
+        Assert.Null(await backend.States.TakeSamlRequestAsync("_never-sent"));
+    }
+
+    [SkippableTheory]
+    [MemberData(nameof(Backends))]
+    public async Task A_saml_request_past_its_expiry_is_not_handed_out(StoreKind kind)
+    {
+        await using var backend = await StoreBackend.CreateAsync(kind);
+        await backend.States.SaveSamlRequestAsync("_request-1", AcmeRequest);
+        await backend.ExpireStateAsync(StateKeys.SamlRequest + "_request-1");
+
+        Assert.Null(await backend.States.TakeSamlRequestAsync("_request-1"));
+    }
+
+    [SkippableTheory]
+    [MemberData(nameof(Backends))]
+    public async Task Concurrent_takers_of_one_saml_request_give_it_to_exactly_one(StoreKind kind)
+    {
+        await using var backend = await StoreBackend.CreateAsync(kind);
+        await backend.States.SaveSamlRequestAsync("_request-1", AcmeRequest);
+
+        var results = await Task.WhenAll(
+            Enumerable.Range(0, 8).Select(_ => backend.States.TakeSamlRequestAsync("_request-1")));
+
+        Assert.Single(results, request => request is not null);
+    }
+
     // ── The kinds stay apart ──────────────────────────────────────────────────
 
     [SkippableTheory]
     [MemberData(nameof(Backends))]
-    public async Task One_key_saved_as_each_kind_is_four_states(StoreKind kind)
+    public async Task One_key_saved_as_each_kind_is_five_states(StoreKind kind)
     {
         await using var backend = await StoreBackend.CreateAsync(kind);
         await backend.States.SaveCodeVerifierAsync("key-1", "verifier-1");
+        await backend.States.SaveSamlRequestAsync("key-1", AcmeRequest);
         await backend.States.SaveSignInAsync("key-1", new CompletedSignIn("user-1", "session-1", null));
         await backend.States.SaveExtensionSignInAsync("key-1", new CompletedSignIn("user-2", "session-2", null));
         await backend.States.SaveRegistrationAsync("key-1", Grace);
 
         Assert.Equal("verifier-1", await backend.States.TakeCodeVerifierAsync("key-1"));
+        Assert.Equal(AcmeRequest, await backend.States.TakeSamlRequestAsync("key-1"));
         Assert.Equal("user-1", (await backend.States.TakeSignInAsync("key-1"))?.UserId);
         Assert.Equal("user-2", (await backend.States.TakeExtensionSignInAsync("key-1"))?.UserId);
         Assert.Equal(Grace, await backend.States.TakeRegistrationAsync("key-1"));
+    }
+
+    [SkippableTheory]
+    [MemberData(nameof(Backends))]
+    public async Task A_saml_request_is_never_found_as_a_verifier_or_a_sign_in(StoreKind kind)
+    {
+        await using var backend = await StoreBackend.CreateAsync(kind);
+        await backend.States.SaveSamlRequestAsync("key-1", AcmeRequest);
+
+        Assert.Null(await backend.States.TakeCodeVerifierAsync("key-1"));
+        Assert.Null(await backend.States.TakeSignInAsync("key-1"));
+        Assert.Null(await backend.States.TakeRegistrationAsync("key-1"));
+        Assert.Equal(AcmeRequest, await backend.States.TakeSamlRequestAsync("key-1"));
     }
 
     [SkippableTheory]
