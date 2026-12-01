@@ -1,3 +1,4 @@
+using System.Globalization;
 using Amazon.DynamoDBv2;
 using Amazon.Runtime;
 using AuthStackId.AuthStack.Configuration;
@@ -175,6 +176,10 @@ public static class ServiceCollectionExtensions
         if (passkeyOpts.IsConfigured)
         {
             services.Configure<PasskeyOptions>(passkeySection);
+            // The browser works with a host in its ASCII form, in the RP ID it checks against the
+            // page and hashes for the authenticator, so Fido2, the ceremony options and the PRF salt
+            // all take it in that form, however the configuration writes it.
+            services.PostConfigure<PasskeyOptions>(options => options.RelyingPartyId = AsciiDomain(options.RelyingPartyId));
             services.AddSingleton<IValidateOptions<PasskeyOptions>, PasskeyOptionsValidator>();
             services.AddOptions<PasskeyOptions>().ValidateOnStart();
 
@@ -288,5 +293,22 @@ public static class ServiceCollectionExtensions
         var trimmed = url?.Trim() ?? string.Empty;
         var withoutSlashes = trimmed.TrimEnd('/');
         return withoutSlashes.Length == 0 ? trimmed : withoutSlashes;
+    }
+
+    /// <summary>A domain in its ASCII form, such as <c>xn--bcher-kva.example</c> for <c>bücher.example</c>.
+    /// An ASCII domain stays as written, and so does one that isn't a domain, for the validator to
+    /// refuse.</summary>
+    private static string AsciiDomain(string domain)
+    {
+        if (domain.All(char.IsAscii))
+            return domain;
+        try
+        {
+            return new IdnMapping().GetAscii(domain);
+        }
+        catch (ArgumentException)
+        {
+            return domain;
+        }
     }
 }

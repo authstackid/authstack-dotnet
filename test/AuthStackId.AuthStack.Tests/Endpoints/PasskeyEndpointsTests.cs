@@ -409,29 +409,24 @@ public class PasskeyEndpointsTests
         ["AuthStack:FrontendUrl"] = "http://bücher.localhost:5173",
     };
 
-    [Fact]
-    public async Task A_frontend_with_a_unicode_host_takes_the_origin_the_browser_reports()
+    [Theory]
+    [InlineData("localhost", "localhost")]
+    [InlineData("bücher.localhost", "xn--bcher-kva.localhost")]
+    [InlineData("xn--bcher-kva.localhost", "xn--bcher-kva.localhost")]
+    public async Task A_frontend_with_a_unicode_host_signs_in_with_the_relying_party_id_in_either_form(string rpId, string asciiRpId)
     {
-        // A browser reports bücher.localhost as xn--bcher-kva.localhost in clientDataJSON.
-        await using var web = await TestWebApp.CreateAsync(includeMagicLink: true, includePasskeys: true, extraConfig: UnicodeFrontend);
-        using var authenticator = new TestAuthenticator { Origin = "http://xn--bcher-kva.localhost:5173" };
+        // A browser reports bücher.localhost as xn--bcher-kva.localhost, in the origin and the RP ID
+        // whose hash the authenticator signs.
+        var config = new Dictionary<string, string?>(UnicodeFrontend) { ["AuthStack:Providers:passkey:RelyingPartyId"] = rpId };
+        await using var web = await TestWebApp.CreateAsync(includeMagicLink: true, includePasskeys: true, extraConfig: config);
+        using var authenticator = new TestAuthenticator { Origin = "http://xn--bcher-kva.localhost:5173", RpId = asciiRpId };
 
         await AddPasskeyAsync(web, authenticator, "a@example.com");
+        var begin = await ReadJsonAsync(await web.Client.PostAsync("/authstack/passkey/login/begin", null));
         var signedIn = await SignInAsync(web, authenticator);
 
+        Assert.Equal(asciiRpId, begin.GetProperty("options").GetProperty("rpId").GetString());
         Assert.Equal(HttpStatusCode.OK, signedIn.StatusCode);
-    }
-
-    [Theory]
-    [InlineData("bücher.localhost")]
-    [InlineData("xn--bcher-kva.localhost")]
-    public async Task Starts_with_the_relying_party_id_of_a_unicode_frontend_in_either_form(string rpId)
-    {
-        var config = new Dictionary<string, string?>(UnicodeFrontend) { ["AuthStack:Providers:passkey:RelyingPartyId"] = rpId };
-
-        await using var web = await TestWebApp.CreateAsync(includeMagicLink: true, includePasskeys: true, extraConfig: config);
-
-        Assert.NotNull(web);
     }
 
     // ── PRF ──────────────────────────────────────────────────────────────────
