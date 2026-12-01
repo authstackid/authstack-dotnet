@@ -112,7 +112,8 @@ internal static class ExchangeEndpoints
             SignInService signIn,
             IAuthService auth,
             IOptions<AuthStackOptions> options,
-            HttpContext context) =>
+            HttpContext context,
+            ILogger<AuthService> logger) =>
         {
             if (json.Failed)
                 return json.Error;
@@ -160,7 +161,7 @@ internal static class ExchangeEndpoints
                         StatusCodes.Status409Conflict, AuthStackErrorCodes.RegistrationConflict,
                         "An account with this email already exists.");
 
-            var signedIn = await signIn.SignInAsync(account);
+            var signedIn = await signIn.SignInAsync(account, AuthStackSite.For(context, options.Value, logger));
             return TokenResponse.For(
                 context, options.Value, auth, signedIn.User, signedIn.SessionId, prefix, redirectUrl: signedIn.RedirectUrl);
         });

@@ -12,8 +12,9 @@ public class PasskeyOptions
     /// <summary>The name the browser shows in its passkey prompt.</summary>
     public string RelyingPartyName { get; set; } = string.Empty;
 
-    /// <summary>The origins (scheme://host[:port]) the ceremonies may run on. Empty takes
-    /// AuthStackOptions.FrontendUrl, or BackendUrl when that is empty too.</summary>
+    /// <summary>The origins (scheme://host[:port]) the ceremonies may run on. Empty takes the frontend
+    /// of every site in AuthStackOptions.Sites, or for an app on one site AuthStackOptions.FrontendUrl,
+    /// or BackendUrl when that is empty too.</summary>
     public List<string> Origins { get; set; } = [];
 
     /// <summary>How long a register or sign-in challenge stays valid.</summary>
@@ -27,13 +28,13 @@ public class PasskeyOptions
 
     public bool IsConfigured => !string.IsNullOrWhiteSpace(RelyingPartyId);
 
-    /// <summary>The origins in effect: <see cref="Origins"/>, or the frontend's or backend's
-    /// origin when none are listed.</summary>
+    /// <summary>The origins in effect: <see cref="Origins"/>, or each site's frontend origin (its
+    /// backend's when it has no frontend) when none are listed.</summary>
     public IReadOnlySet<string> ResolveOrigins(AuthStackOptions options)
     {
         var urls = Origins.Count > 0
             ? Origins
-            : [string.IsNullOrWhiteSpace(options.FrontendUrl) ? options.BackendUrl : options.FrontendUrl];
+            : AuthStackSite.All(options).Select(site => site.FrontendBase);
 
         return urls
             .Where(u => Uri.TryCreate(u, UriKind.Absolute, out _))

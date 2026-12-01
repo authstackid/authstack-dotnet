@@ -35,8 +35,16 @@ internal static class MagicLinkEndpoints
             EmailSendTimes sendTimes,
             IOptions<MagicLinkOptions> mlOptions,
             IOptions<AuthStackOptions> options,
+            HttpContext context,
             ILogger<AuthService> logger) =>
         {
+            // The link opens the frontend of the site the request is on. A request on none of the
+            // app's sites gets no link, and counts no send against the address.
+            if (AuthStackSite.For(context, options.Value, logger) is not { } site)
+                return ContractResults.Error(
+                    StatusCodes.Status400BadRequest, AuthStackErrorCodes.ValidationError,
+                    "This address is not one of the app's sites, so no sign-in link is sent from here.");
+
             if (json.Failed)
                 return json.Error;
             if (!SignInEmail.TryNormalize(json.Value.Email, out var email))
@@ -78,7 +86,7 @@ internal static class MagicLinkEndpoints
             }
 
             var started = Stopwatch.GetTimestamp();
-            var link = BuildCallbackUrl(options.Value, rawToken);
+            var link = BuildCallbackUrl(options.Value, site, rawToken);
             var ctx  = new MagicLinkTemplateContext
             {
                 Link             = link,
@@ -131,7 +139,8 @@ internal static class MagicLinkEndpoints
             SignInService signIn,
             IAuthService auth,
             IOptions<AuthStackOptions> options,
-            HttpContext context) =>
+            HttpContext context,
+            ILogger<AuthService> logger) =>
         {
             if (json.Failed)
                 return json.Error;
@@ -159,7 +168,7 @@ internal static class MagicLinkEndpoints
                 return ContractResults.Error(
                     StatusCodes.Status403Forbidden, AuthStackErrorCodes.UserLocked, "This account has been locked.");
 
-            var signedIn = await signIn.SignInAsync(account);
+            var signedIn = await signIn.SignInAsync(account, AuthStackSite.For(context, options.Value, logger));
             return TokenResponse.For(
                 context, options.Value, auth, signedIn.User, signedIn.SessionId, prefix,
                 status: "ok", redirectUrl: signedIn.RedirectUrl);
@@ -168,12 +177,13 @@ internal static class MagicLinkEndpoints
 
     // ── Helpers ───────────────────────────────────────────────────────────────
 
-    // The link carries a live token, so its base comes from configuration only (FrontendUrl, or
-    // BackendUrl when that is empty): taken from the Host header, anyone could have a genuine email
-    // deliver a victim's token to a host of their own. It opens the frontend's callback route with the
-    // token in the URL fragment, which no server ever receives (FrontendCallback.MagicLink).
-    private static string BuildCallbackUrl(AuthStackOptions options, string rawToken) =>
-        FrontendCallback.MagicLink(options, rawToken);
+    // The link carries a live token, so its base comes from configuration only (the site's FrontendUrl,
+    // or its BackendUrl when that is empty): taken from the Host header, anyone could have a genuine
+    // email deliver a victim's token to a host of their own. The request's address only picks which of
+    // the configured sites it is (AuthStackSite). It opens the frontend's callback route with the token
+    // in the URL fragment, which no server ever receives (FrontendCallback.MagicLink).
+    private static string BuildCallbackUrl(AuthStackOptions options, AuthStackSite site, string rawToken) =>
+        FrontendCallback.MagicLink(options, site, rawToken);
 
     // The same answer for a new address, a known one and a locked one, which gets no link but waits
     // as long as sending one takes.

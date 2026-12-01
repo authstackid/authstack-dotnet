@@ -54,6 +54,22 @@ public class AuthStackOptions
     /// </remarks>
     public List<string> ExtensionRedirectUris { get; set; } = [];
 
+    /// <summary>The sites of an app that signs in on several with one backend, such as
+    /// <c>https://example.com</c> and <c>https://vault.example.com</c>, each forwarding AuthStack's
+    /// routes to it. Leave empty for an app on one site, which sets <see cref="FrontendUrl"/> and
+    /// <see cref="BackendUrl"/> instead; startup refuses both at once.</summary>
+    /// <remarks>
+    /// Each request is matched to the site whose <see cref="SiteEntry.BackendUrl"/> is the address the
+    /// browser used, its scheme and host, and the magic link, the return after a provider, the check of
+    /// a hook's redirect and the provider's callback URI are built from that site. A request on an
+    /// address no site names gets no link, no redirect and no provider start. Configuration still
+    /// decides every address a token can go to: a forged Host header can at most pick another of the
+    /// app's own sites. Behind a proxy that sends the backend another host, the app sets up ASP.NET
+    /// Core's forwarded headers, so the request carries the browser's host from
+    /// <c>X-Forwarded-Host</c> and <c>X-Forwarded-Proto</c>.
+    /// </remarks>
+    public List<SiteEntry> Sites { get; set; } = [];
+
     /// <summary>Base URL of this backend (e.g. "https://api.example.com"), used to build the OAuth
     /// callback URI and, when FrontendUrl is empty, the post-auth redirect target and the link in a
     /// magic-link email. Required when an OAuth provider is enabled: that URI is never built from

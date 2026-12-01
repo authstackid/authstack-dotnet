@@ -40,7 +40,10 @@ The settings go in `appsettings.json`, under `AuthStack`:
 allowed origin, so it must match the browser's origin exactly: scheme, host and port. When set, both are absolute
 `http` or `https` URLs with no query or fragment, `BackendUrl` with no path either, and the app refuses to start with
 anything else. To serve the routes under a path, put it in the prefix: `MapOAuthRoutes("api/authstack")`. A trailing
-slash is trimmed; your own CORS policy reads `FrontendUrl` as written, so trim it there too. `FrontendCallbackPath`,
+slash is trimmed; your own CORS policy reads `FrontendUrl` as written, so trim it there too. An app that signs in on
+several sites with this one backend, each forwarding `/authstack` to it, lists them in `Sites` instead, each with its
+own `BackendUrl` and `FrontendUrl`; each request is on the site whose `BackendUrl` is the address the browser used,
+and each site's callback is registered with each provider. `FrontendCallbackPath`,
 `/auth/callback` by default, is the frontend route every sign-in ends on. `LicenseKey` is the license key from the
 portal: with a valid one the `X-AuthStack` header says `ok` and the sign-in component drops its credit. A missing,
 invalid or expired key is a warning in the log, never a failure.

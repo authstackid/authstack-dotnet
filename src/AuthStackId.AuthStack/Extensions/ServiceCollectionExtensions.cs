@@ -40,6 +40,11 @@ public static class ServiceCollectionExtensions
         {
             options.BackendUrl = TrimBaseUrl(options.BackendUrl);
             options.FrontendUrl = TrimBaseUrl(options.FrontendUrl);
+            foreach (var site in options.Sites)
+            {
+                site.BackendUrl = TrimBaseUrl(site.BackendUrl);
+                site.FrontendUrl = TrimBaseUrl(site.FrontendUrl);
+            }
         });
 
         // Fail fast at startup if required options are missing or insecure.

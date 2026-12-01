@@ -25,6 +25,9 @@ public class TestOAuthProvider : IAuthStackOAuthProvider
 
     public string? LastCodeChallenge { get; private set; }
     public string? LastCodeVerifier  { get; private set; }
+    /// <summary>The redirect URI the last code exchange named, which has to be the one the sign-in
+    /// started with.</summary>
+    public string? LastRedirectUri   { get; private set; }
 
     public string BuildAuthorizationUrl(string redirectUri, string state, string? oidcNonce = null, string? codeChallenge = null)
     {
@@ -37,6 +40,7 @@ public class TestOAuthProvider : IAuthStackOAuthProvider
     public Task<AuthStackUserInfo> ExchangeCodeAsync(string code, string redirectUri, string? oidcNonce = null, string? codeVerifier = null)
     {
         LastCodeVerifier = codeVerifier;
+        LastRedirectUri = redirectUri;
         if (ExchangeException is not null)
             throw ExchangeException;
         return Task.FromResult(UserInfo);

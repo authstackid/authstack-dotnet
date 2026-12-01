@@ -44,11 +44,20 @@ public sealed class AuthStackOptionsValidator : IValidateOptions<AuthStackOption
         // The browser is sent back to the frontend after sign-in, and that address comes from
         // configuration only: taken from the Host header, it would be an open redirect.
         // BackendUrlValidator adds the flows that need BackendUrl itself.
-        if (string.IsNullOrWhiteSpace(options.FrontendUrl) && string.IsNullOrWhiteSpace(options.BackendUrl))
+        var oneSite = !string.IsNullOrWhiteSpace(options.FrontendUrl) || !string.IsNullOrWhiteSpace(options.BackendUrl);
+        if (options.Sites.Count > 0)
+        {
+            if (oneSite)
+                errors.Add(
+                    "AuthStackOptions.Sites is set together with FrontendUrl or BackendUrl. Set Sites for an app " +
+                    "that signs in on several sites, or FrontendUrl and BackendUrl for an app on one, not both.");
+            errors.AddRange(ValidateSites(options.Sites));
+        }
+        else if (!oneSite)
             errors.Add(
-                "Either AuthStackOptions.FrontendUrl or AuthStackOptions.BackendUrl must be configured. " +
-                "The browser is redirected there after sign-in, and AuthStack never takes that " +
-                "address from the request's Host header, which whoever sends the request controls.");
+                "Either AuthStackOptions.FrontendUrl or AuthStackOptions.BackendUrl must be configured, or Sites " +
+                "for an app on several sites. The browser is redirected there after sign-in, and AuthStack " +
+                "never takes that address from the request's Host header, which whoever sends the request controls.");
 
         errors.AddRange(ValidateBaseUrl(
             nameof(AuthStackOptions.BackendUrl), options.BackendUrl,
@@ -124,9 +133,10 @@ public sealed class AuthStackOptionsValidator : IValidateOptions<AuthStackOption
     /// never refresh. A path of the app's own goes in the prefix instead. A value that isn't an http
     /// or https URL is <see cref="ValidateBaseUrl"/>'s to refuse, and a blank one is unset.
     /// </remarks>
-    /// <param name="value">The configured <see cref="AuthStackOptions.BackendUrl"/>.</param>
+    /// <param name="value">The configured <see cref="AuthStackOptions.BackendUrl"/>, or a site's.</param>
+    /// <param name="setting">The setting's name, for the message.</param>
     /// <returns>The refusal; empty when the URL has no path.</returns>
-    private static IEnumerable<string> ValidateBackendUrlPath(string value)
+    private static IEnumerable<string> ValidateBackendUrlPath(string value, string setting = nameof(AuthStackOptions.BackendUrl))
     {
         if (!TryParseHttpUrl(value, out var parsed) || parsed.AbsolutePath == "/")
             yield break;
@@ -138,11 +148,53 @@ public sealed class AuthStackOptionsValidator : IValidateOptions<AuthStackOption
             ? path
             : $"{path}/authstack";
         yield return
-            $"AuthStackOptions.BackendUrl '{value}' must have no path: set it to the backend's origin, " +
+            $"AuthStackOptions.{setting} '{value}' must have no path: set it to the backend's origin, " +
             $"{parsed.GetLeftPart(UriPartial.Authority)}, and put the path in the prefix instead, such as " +
             $"MapOAuthRoutes(\"{prefix}\"). AuthStack's cookies name the routes' path from the " +
             $"prefix alone, so routes reached under '/{path}' would get none of them, and every sign-in " +
             "through a provider would fail.";
+    }
+
+    /// <summary>Refuses a site with no backend address, with one that isn't a usable base URL, and two
+    /// sites at one backend origin.</summary>
+    /// <remarks>
+    /// A request is matched to its site by the origin of the site's backend address, the one the
+    /// browser uses for AuthStack's routes there, so every site needs one, and no two can share it:
+    /// a request at that origin couldn't tell them apart.
+    /// </remarks>
+    /// <param name="sites">The configured <see cref="AuthStackOptions.Sites"/>.</param>
+    /// <returns>One message per refusal; empty when the list is usable.</returns>
+    private static IEnumerable<string> ValidateSites(IReadOnlyList<SiteEntry> sites)
+    {
+        var origins = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        for (var i = 0; i < sites.Count; i++)
+        {
+            var site = sites[i];
+            var backend = $"Sites[{i}].BackendUrl";
+            if (string.IsNullOrWhiteSpace(site.BackendUrl))
+                yield return
+                    $"AuthStackOptions.{backend} must be configured. A request is matched to its site by this " +
+                    "address, the one the browser uses for AuthStack's routes on the site, and the redirect URI " +
+                    "sent to an OAuth provider is built from it.";
+
+            foreach (var error in ValidateBaseUrl(backend, site.BackendUrl, "https://vault.example.com", "the redirect URI sent to an OAuth provider"))
+                yield return error;
+            foreach (var error in ValidateBackendUrlPath(site.BackendUrl, backend))
+                yield return error;
+            foreach (var error in ValidateBaseUrl(
+                $"Sites[{i}].FrontendUrl", site.FrontendUrl, "https://vault.example.com",
+                "the address a sign-in and a magic-link email on the site end on"))
+                yield return error;
+
+            if (!TryParseHttpUrl(site.BackendUrl, out _) || AuthStackSite.OriginOf(site.BackendUrl) is not { } origin)
+                continue;
+            if (origins.TryGetValue(origin, out var first))
+                yield return
+                    $"AuthStackOptions.{backend} is at {origin}, as Sites[{first}].BackendUrl is. A request is " +
+                    "matched to its site by that origin, so two sites can't share one.";
+            else
+                origins[origin] = i;
+        }
     }
 
     /// <summary>Parses an absolute http or https URL. On Unix, <see cref="Uri.TryCreate(string, UriKind, out Uri)"/>

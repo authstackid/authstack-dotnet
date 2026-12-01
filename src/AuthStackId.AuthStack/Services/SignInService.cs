@@ -5,7 +5,6 @@ using AuthStackId.AuthStack.Models;
 using AuthStackId.AuthStack.Statistics;
 using AuthStackId.AuthStack.Storage;
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Options;
 
 namespace AuthStackId.AuthStack.Services;
 
@@ -27,7 +26,6 @@ internal sealed class SignInService(
     IAuthStackHooks hooks,
     IAuthStackStatsStore stats,
     IAuthService auth,
-    IOptions<AuthStackOptions> options,
     ILogger<SignInService> logger)
 {
     /// <summary>The account of an address a sign-in method has just proved, or a new one when the address
@@ -85,9 +83,12 @@ internal sealed class SignInService(
     /// <summary>Signs the account in: records the sign-in on an account that already existed, runs
     /// <see cref="IAuthStackHooks.OnSignedInAsync"/>, counts the sign-in, and makes the session.</summary>
     /// <param name="account">From <see cref="FindOrCreateAsync"/> or <see cref="ForUser"/>.</param>
+    /// <param name="site">The site the sign-in is on, which a redirect the hook returns has to stay on;
+    /// null for a request on none of the app's sites, which lets through a path only
+    /// (<see cref="HookRedirect"/>).</param>
     /// <param name="credentialId">The passkey that signed in, so removing it ends the session; null for
     /// any other method.</param>
-    internal async Task<SignedIn> SignInAsync(SignInAccount account, string? credentialId = null)
+    internal async Task<SignedIn> SignInAsync(SignInAccount account, AuthStackSite? site, string? credentialId = null)
     {
         var user = account.User;
         var now = DateTimeOffset.UtcNow.ToString("O");
@@ -108,7 +109,7 @@ internal sealed class SignInService(
         var sessionId = auth.CreateRefreshToken();
         await sessions.CreateAsync(user.UserId, sessionId, account.Provider, now, credentialId);
 
-        return new SignedIn(user, sessionId, HookRedirect.Of(hookResult, options.Value, logger));
+        return new SignedIn(user, sessionId, HookRedirect.Of(hookResult, site, logger));
     }
 
     private static AuthStackUser MakeUser(string email, string provider, string? subject, NewAccount newAccount)

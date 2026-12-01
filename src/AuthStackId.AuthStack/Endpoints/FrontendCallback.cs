@@ -16,10 +16,10 @@ namespace AuthStackId.AuthStack.Endpoints;
 /// </para>
 /// <para>
 /// The address comes from configuration only, never the request's Host header, which whoever sends
-/// the request controls: <see cref="AuthStackOptions.FrontendUrl"/>, or
-/// <see cref="AuthStackOptions.BackendUrl"/> when that is empty, then
-/// <see cref="AuthStackOptions.FrontendCallbackPath"/>. Startup refuses a setup with neither base
-/// (AuthStackOptionsValidator), so this cannot become an open redirector.
+/// the request controls: the frontend of the site the sign-in is on (<see cref="AuthStackSite"/>), then
+/// <see cref="AuthStackOptions.FrontendCallbackPath"/>. The request's address only picks which of the
+/// configured sites that is, and startup refuses a site with no base (AuthStackOptionsValidator), so
+/// this cannot become an open redirector.
 /// </para>
 /// <para>
 /// Only an error code and, where it is useful, a provider id travel in a failure URL — never an
@@ -31,19 +31,19 @@ namespace AuthStackId.AuthStack.Endpoints;
 internal static class FrontendCallback
 {
     /// <summary>The callback route with the nonce the frontend redeems at /exchange, in the fragment.</summary>
-    internal static string Success(AuthStackOptions options, string nonce) =>
-        WithSecret(options, "nonce", nonce);
+    internal static string Success(AuthStackOptions options, AuthStackSite site, string nonce) =>
+        WithSecret(options, site, "nonce", nonce);
 
     /// <summary>The callback route a magic link in an email opens, with the token in the fragment. The
     /// page posts the token to /magic-link/verify.</summary>
-    internal static string MagicLink(AuthStackOptions options, string token) =>
-        WithSecret(options, "token", token);
+    internal static string MagicLink(AuthStackOptions options, AuthStackSite site, string token) =>
+        WithSecret(options, site, "token", token);
 
     /// <summary>The callback route reporting a failed sign-in.</summary>
     /// <param name="provider">The provider to name, or null when there is none to name or the id
     /// came from the request rather than from a resolved provider.</param>
-    internal static string Failure(AuthStackOptions options, string code, string? provider = null) =>
-        Build(options, FailureQuery(code, provider));
+    internal static string Failure(AuthStackOptions options, AuthStackSite site, string code, string? provider = null) =>
+        Build(options, site, FailureQuery(code, provider));
 
     /// <summary>The <c>error</c> and, when given, <c>provider</c> pairs a failure carries, for the
     /// frontend and for an extension's redirect URI alike.</summary>
@@ -58,22 +58,19 @@ internal static class FrontendCallback
         return pairs;
     }
 
-    private static string Build(AuthStackOptions options, IEnumerable<KeyValuePair<string, string?>> query)
+    private static string Build(AuthStackOptions options, AuthStackSite site, IEnumerable<KeyValuePair<string, string?>> query)
     {
         var hash = options.UseHashCallback ? "/#" : string.Empty;
-        return $"{FrontendBase(options)}{hash}{options.FrontendCallbackPath}{QueryString.Create(query)}";
+        return $"{site.FrontendBase}{hash}{options.FrontendCallbackPath}{QueryString.Create(query)}";
     }
 
     /// <summary>The callback route with one secret value. With hash routing the whole route is already
     /// after the <c>#</c>, so the value follows its <c>?</c>; otherwise the value is the fragment itself.</summary>
-    private static string WithSecret(AuthStackOptions options, string name, string value)
+    private static string WithSecret(AuthStackOptions options, AuthStackSite site, string name, string value)
     {
         var pair = QueryString.Create(name, value);
         return options.UseHashCallback
-            ? $"{FrontendBase(options)}/#{options.FrontendCallbackPath}{pair}"
-            : $"{FrontendBase(options)}{options.FrontendCallbackPath}#{pair.Value![1..]}";
+            ? $"{site.FrontendBase}/#{options.FrontendCallbackPath}{pair}"
+            : $"{site.FrontendBase}{options.FrontendCallbackPath}#{pair.Value![1..]}";
     }
-
-    internal static string FrontendBase(AuthStackOptions options) =>
-        string.IsNullOrEmpty(options.FrontendUrl) ? options.BackendUrl : options.FrontendUrl;
 }
