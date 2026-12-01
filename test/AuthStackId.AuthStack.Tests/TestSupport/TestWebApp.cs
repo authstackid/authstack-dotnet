@@ -249,6 +249,15 @@ public class TestWebApp : IAsyncDisposable
         return Uri.UnescapeDataString(match.Groups[1].Value);
     }
 
+    /// <summary>The whole link of a magic-link email, up to and including its token: which frontend it
+    /// opens is what a test of the link's address checks.</summary>
+    public static string LinkFrom(string html)
+    {
+        var match = Regex.Match(html, "https?://[^\"<\\s]+#token=[^&\"<\\s]+");
+        Assert.True(match.Success, "The magic-link email must carry a link with its token in the URL fragment.");
+        return match.Value;
+    }
+
     /// <summary>Creates a CSRF-bound state JWT and seeds the matching cookie in the jar —
     /// the same two-step setup that /login performs, usable from any test that needs to call /callback.</summary>
     public string CreateTestState(string provider = "test")

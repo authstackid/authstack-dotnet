@@ -13,7 +13,7 @@ namespace AuthStackId.AuthStack.Tests.Endpoints;
 /// own, so the backend lets through only a path on the app or a URL on the app's own origin.</summary>
 public class HookRedirectTests
 {
-    private static readonly AuthStackOptions Configured = new() { FrontendUrl = "https://app.example.com" };
+    private static readonly AuthStackSite Configured = new(FrontendUrl: "https://app.example.com", BackendUrl: "");
 
     [Theory]
     [InlineData("/")]
@@ -61,10 +61,42 @@ public class HookRedirectTests
     [Fact]
     public void Takes_the_backend_url_as_the_apps_own_origin_when_there_is_no_frontend_url()
     {
-        var options = new AuthStackOptions { BackendUrl = "https://api.example.com" };
+        var site = new AuthStackSite(FrontendUrl: "", BackendUrl: "https://api.example.com");
 
-        Assert.Equal("https://api.example.com/x", HookRedirect.Of(AuthStackResult.Redirect("https://api.example.com/x"), options, NullLogger.Instance));
-        Assert.Null(HookRedirect.Of(AuthStackResult.Redirect("https://app.example.com/x"), options, NullLogger.Instance));
+        Assert.Equal("https://api.example.com/x", HookRedirect.Of(AuthStackResult.Redirect("https://api.example.com/x"), site, NullLogger.Instance));
+        Assert.Null(HookRedirect.Of(AuthStackResult.Redirect("https://app.example.com/x"), site, NullLogger.Instance));
+    }
+
+    [Fact]
+    public void Lets_through_only_the_origin_of_the_site_the_sign_in_is_on()
+    {
+        // Two sites of one app: a session made on the vault is the vault's alone, so its hook can't send
+        // the person on to the other site.
+        var vault = new AuthStackSite(FrontendUrl: "https://vault.example.com", BackendUrl: "https://vault.example.com");
+
+        Assert.Equal("https://vault.example.com/items", HookRedirect.Of(AuthStackResult.Redirect("https://vault.example.com/items"), vault, NullLogger.Instance));
+        Assert.Null(HookRedirect.Of(AuthStackResult.Redirect("https://example.com/notes"), vault, NullLogger.Instance));
+    }
+
+    [Theory]
+    // A browser sends bücher.example as xn--bcher-kva.example, and the configuration and the hook may
+    // each write it either way.
+    [InlineData("https://bücher.example", "https://xn--bcher-kva.example/welcome")]
+    [InlineData("https://xn--bcher-kva.example", "https://bücher.example/welcome")]
+    [InlineData("https://bücher.example", "https://BÜCHER.example/welcome")]
+    public void Lets_through_the_sites_unicode_host_in_either_form(string frontend, string url)
+    {
+        var site = new AuthStackSite(FrontendUrl: frontend, BackendUrl: "");
+
+        Assert.Equal(url, HookRedirect.Of(AuthStackResult.Redirect(url), site, NullLogger.Instance));
+        Assert.Null(HookRedirect.Of(AuthStackResult.Redirect("https://bucher.example/welcome"), site, NullLogger.Instance));
+    }
+
+    [Fact]
+    public void Lets_through_a_path_only_for_a_sign_in_on_none_of_the_apps_sites()
+    {
+        Assert.Equal("/onboarding", HookRedirect.Of(AuthStackResult.Redirect("/onboarding"), site: null, NullLogger.Instance));
+        Assert.Null(HookRedirect.Of(AuthStackResult.Redirect("https://app.example.com/welcome"), site: null, NullLogger.Instance));
     }
 
     [Fact]

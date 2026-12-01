@@ -107,7 +107,8 @@ internal static class PasskeySignInEndpoints
             await credentials.UpdateSignCountAsync(
                 credential.CredentialId, result.SignCount, DateTimeOffset.UtcNow.ToString("O"));
 
-            var signedIn = await signIn.SignInAsync(account, credential.CredentialId);
+            var signedIn = await signIn.SignInAsync(
+                account, AuthStackSite.For(context, options.Value, logger), credential.CredentialId);
             return TokenResponse.For(
                 context, options.Value, auth, signedIn.User, signedIn.SessionId, prefix, redirectUrl: signedIn.RedirectUrl);
         });

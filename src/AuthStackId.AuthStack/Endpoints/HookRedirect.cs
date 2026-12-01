@@ -15,32 +15,34 @@ namespace AuthStackId.AuthStack.Endpoints;
 /// </para>
 /// <para>
 /// A URL passes when it is a path on the app (starts with one <c>/</c>), or an absolute http or https
-/// URL on the app's own origin: <see cref="AuthStackOptions.FrontendUrl"/>, or
-/// <see cref="AuthStackOptions.BackendUrl"/> when that is empty. The frontend follows nothing else, so
-/// a destination on another origin would only be dropped there. Anything that fails is dropped, so the
-/// person lands where the frontend's <c>redirects.signedIn</c> sends them, and the app learns why from
-/// a warning in its log.
+/// URL on the origin of the site the sign-in is on (<see cref="AuthStackSite.FrontendBase"/>). The
+/// frontend follows nothing else, so a destination on another origin would only be dropped there, and
+/// on an app with several sites, a URL on another of them is dropped too: the session the sign-in made
+/// is that site's alone. A sign-in on no site lets through a path only. Anything that fails is dropped,
+/// so the person lands where the frontend's <c>redirects.signedIn</c> sends them, and the app learns why
+/// from a warning in its log.
 /// </para>
 /// </remarks>
 internal static class HookRedirect
 {
     /// <summary>The destination the hook chose, or null when it chose none or chose one that fails the check.</summary>
     /// <param name="result">What <c>OnSignedInAsync</c> returned.</param>
-    /// <param name="options">The configuration that names the origins allowed.</param>
+    /// <param name="site">The site the sign-in is on, whose origin is allowed; null for a request on
+    /// none of the app's sites.</param>
     /// <param name="logger">Where the refusal is reported.</param>
-    public static string? Of(AuthStackResult result, AuthStackOptions options, ILogger logger)
+    public static string? Of(AuthStackResult result, AuthStackSite? site, ILogger logger)
     {
         var url = result.RedirectUrl;
         if (string.IsNullOrEmpty(url))
             return null;
 
-        if (IsPathOnTheApp(url) || IsOnTheAppsOrigin(url, options))
+        if (IsPathOnTheApp(url) || IsOnTheSitesOrigin(url, site))
             return url;
 
         // The URL is not logged: a hook may put a token or an address in it. Its origin says where it
         // pointed.
         logger.LogWarning(
-            "The OnSignedInAsync hook returned a redirect URL that is not a path on the app and not on the app's own origin, so it is ignored. "
+            "The OnSignedInAsync hook returned a redirect URL that is not a path on the app and not on the origin of the site the sign-in is on, so it is ignored. "
             + "Origin: {Origin}.",
             Uri.TryCreate(url, UriKind.Absolute, out var parsed) ? parsed.GetLeftPart(UriPartial.Authority) : "(not an absolute URL)");
         return null;
@@ -54,18 +56,20 @@ internal static class HookRedirect
         && (url.Length == 1 || url[1] is not ('/' or '\\'))
         && !HasControlOrBackslash(url);
 
-    private static bool IsOnTheAppsOrigin(string url, AuthStackOptions options)
+    /// <summary>An http or https URL on the origin of the site's frontend, compared as a request is matched
+    /// to a site: the host in its ASCII form, so <c>bücher.example</c> and <c>xn--bcher-kva.example</c> are
+    /// one host, however the configuration and the hook each write it.</summary>
+    private static bool IsOnTheSitesOrigin(string url, AuthStackSite? site)
     {
-        var appBase = string.IsNullOrEmpty(options.FrontendUrl) ? options.BackendUrl : options.FrontendUrl;
-        if (HasControlOrBackslash(url)
+        if (site is null
+            || HasControlOrBackslash(url)
             || !Uri.TryCreate(url, UriKind.Absolute, out var uri)
             || uri.Scheme is not ("http" or "https")
-            || uri.UserInfo.Length > 0
-            || !Uri.TryCreate(appBase, UriKind.Absolute, out var app))
+            || uri.UserInfo.Length > 0)
             return false;
 
-        return string.Equals(
-            uri.GetLeftPart(UriPartial.Authority), app.GetLeftPart(UriPartial.Authority), StringComparison.OrdinalIgnoreCase);
+        var siteOrigin = AuthStackSite.OriginOf(site.FrontendBase);
+        return siteOrigin is not null && string.Equals(AuthStackSite.OriginOf(url), siteOrigin, StringComparison.Ordinal);
     }
 
     private static bool HasControlOrBackslash(string url) =>

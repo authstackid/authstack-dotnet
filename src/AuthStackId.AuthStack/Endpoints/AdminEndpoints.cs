@@ -92,9 +92,9 @@ internal static class AdminEndpoints
         // on a hard reload. The page is safe to serve to anyone — it is code with no data. Never
         // cached: it is what carries AdminVersion to the browser, so a stale copy would keep
         // pointing at assets a newer release has already replaced.
-        adminGroup.MapGet("", (IOptions<AuthStackOptions> options) => ServePage(prefix, options.Value))
+        adminGroup.MapGet("", (IOptions<AuthStackOptions> options, HttpContext context) => ServePage(prefix, AdminFrontend(context, options.Value)))
             .AddEndpointFilter(NoStoreFilterAsync);
-        adminGroup.MapGet("{**path}", (IOptions<AuthStackOptions> options) => ServePage(prefix, options.Value))
+        adminGroup.MapGet("{**path}", (IOptions<AuthStackOptions> options, HttpContext context) => ServePage(prefix, AdminFrontend(context, options.Value)))
             .AddEndpointFilter(NoStoreFilterAsync);
 
         // Mapped before the catch-all page route above only in source order; ASP.NET routing picks
@@ -127,7 +127,7 @@ internal static class AdminEndpoints
     /// mount point deep links resolve their relatively-referenced assets against, the version, and
     /// the app's address — so the resource itself stays a byte-for-byte frozen copy of what
     /// authstack-ui built.</summary>
-    private static IResult ServePage(string prefix, AuthStackOptions options)
+    private static IResult ServePage(string prefix, string frontendUrl)
     {
         using var stream = ResourceAssembly.GetManifestResourceStream(ResourceRoot + "index.html");
         if (stream is null)
@@ -147,9 +147,16 @@ internal static class AdminEndpoints
             // Where the page's "Go to sign-in" leads. A page with no session cannot read it from the
             // config, which sits behind the admin check. It is an HTML attribute value, so it is
             // encoded; the same address the sign-in redirects use.
-            .Replace("%ADMIN_FRONTEND_URL%", WebUtility.HtmlEncode(FrontendCallback.FrontendBase(options)));
+            .Replace("%ADMIN_FRONTEND_URL%", WebUtility.HtmlEncode(frontendUrl));
         return Results.Content(html, "text/html; charset=utf-8");
     }
+
+    /// <summary>The app's address that the admin page's "Go to sign-in" leads to: the frontend of the site
+    /// the page is served on, or of the first site when it is served on none of them. A link the admin
+    /// follows, never a redirect with a secret, so the first site will do, and the page served on the backend's
+    /// own address is no misconfiguration to report.</summary>
+    private static string AdminFrontend(HttpContext context, AuthStackOptions options) =>
+        (AuthStackSite.Find(context, options) ?? AuthStackSite.All(options)[0]).FrontendBase;
 
     private static IResult ServeAsset(string path)
     {
@@ -227,6 +234,7 @@ internal static class AdminEndpoints
                 flows = opts.Flows.ToString(),
                 frontendUrl = opts.FrontendUrl,
                 backendUrl = opts.BackendUrl,
+                sites = opts.Sites.Select(site => new { frontendUrl = site.FrontendUrl, backendUrl = site.BackendUrl }),
                 useHashCallback = opts.UseHashCallback,
                 refreshCookieName = opts.RefreshCookieName,
                 useAccessTokenCookie = opts.UseAccessTokenCookie,
@@ -237,9 +245,9 @@ internal static class AdminEndpoints
 
     /// <summary>AuthStack authenticates its own admin API: it issued the bearer token, so it
     /// validates it with its own key and sets HttpContext.User before calling AllowAccess, without
-    /// relying on the app's own JWT bearer setup. Four answers: no session (401) names FrontendUrl
-    /// to sign in to the app first; a locked user (403 user_locked), before AllowAccess is asked;
-    /// signed in but refused (403); allowed calls through.</summary>
+    /// relying on the app's own JWT bearer setup. Four answers: no session (401) names the app's
+    /// address to sign in to first, as <see cref="AdminFrontend"/> picks it; a locked user (403
+    /// user_locked), before AllowAccess is asked; signed in but refused (403); allowed calls through.</summary>
     private static async ValueTask<object?> AuthorizeAdminApiAsync(
         EndpointFilterInvocationContext context, EndpointFilterDelegate next, AdminOptions admin)
     {
@@ -254,7 +262,7 @@ internal static class AdminEndpoints
 
         if (principal is null)
         {
-            var frontendUrl = http.RequestServices.GetRequiredService<IOptions<AuthStackOptions>>().Value.FrontendUrl;
+            var frontendUrl = AdminFrontend(http, http.RequestServices.GetRequiredService<IOptions<AuthStackOptions>>().Value);
             return Results.Json(
                 new { status = "sign_in_required", signInUrl = frontendUrl },
                 AdminJson,

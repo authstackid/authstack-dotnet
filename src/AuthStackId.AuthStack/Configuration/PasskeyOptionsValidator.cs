@@ -45,9 +45,11 @@ internal sealed class PasskeyOptionsValidator(
         if (origins.Count == 0)
             errors.Add(
                 "AuthStack passkey has no origin to accept ceremonies from. Set Origins, or " +
-                "AuthStackOptions.FrontendUrl or BackendUrl.");
+                "AuthStackOptions.FrontendUrl or BackendUrl, or Sites.");
 
-        // WebAuthn only lets a page use an RP ID equal to its own host or a parent of it.
+        // WebAuthn only lets a page use an RP ID equal to its own host or a parent of it. Both are in
+        // their ASCII form here: the origins as ResolveOrigins writes them, and the RP ID as it was
+        // post-configured.
         foreach (var origin in origins)
         {
             var host = new Uri(origin).Host;

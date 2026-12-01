@@ -38,16 +38,20 @@ internal static class OAuthEndpoints
             HttpContext context,
             ILogger<AuthService> logger) =>
         {
+            // The site first: a failure below is sent back to it, and the provider's callback is on it.
+            if (AuthStackSite.For(context, options.Value, logger) is not { } site)
+                return NotOnASite();
+
             if (string.IsNullOrWhiteSpace(provider))
-                return Results.Redirect(FrontendCallback.Failure(options.Value, AuthStackErrorCodes.ValidationError));
+                return Results.Redirect(FrontendCallback.Failure(options.Value, site, AuthStackErrorCodes.ValidationError));
 
             // The name is not passed on: it came from the request.
             var oauthProvider = GetProvider(providers, provider);
             if (oauthProvider is null)
-                return Results.Redirect(FrontendCallback.Failure(options.Value, AuthStackErrorCodes.ProviderUnknown));
+                return Results.Redirect(FrontendCallback.Failure(options.Value, site, AuthStackErrorCodes.ProviderUnknown));
 
             return await RedirectToProviderAsync(
-                oauthProvider, provider, extension: null, auth, authStates, options.Value, context, prefix, logger);
+                oauthProvider, provider, extension: null, auth, authStates, options.Value, site, context, prefix, logger);
         });
 
         // GET /oauth/callback?code=...&state=... — or ?error=...&state=... when the sign-in didn't
@@ -65,13 +69,18 @@ internal static class OAuthEndpoints
             HttpContext context,
             ILogger<AuthService> logger) =>
         {
+            // The provider sends the browser back to the callback on the site the sign-in began on,
+            // so this is that site: the redirect URI given to the provider was built from it.
+            if (AuthStackSite.For(context, options.Value, logger) is not { } site)
+                return NotOnASite();
+
             // The one failure with no provider to name and no extension redirect URI to send it to:
             // the state token is what would have told us both. So it goes to the frontend even for
             // an extension's sign-in.
             if (string.IsNullOrEmpty(state))
             {
                 logger.LogWarning("Callback without a state token");
-                return Results.Redirect(FrontendCallback.Failure(options.Value, AuthStackErrorCodes.TokenInvalid));
+                return Results.Redirect(FrontendCallback.Failure(options.Value, site, AuthStackErrorCodes.TokenInvalid));
             }
 
             StateTokenPayload payload;
@@ -80,7 +89,7 @@ internal static class OAuthEndpoints
             {
                 // Its message names the validation that failed, so it stays in the log.
                 logger.LogWarning("Callback state token rejected: {Reason}", ex.Message);
-                return Results.Redirect(FrontendCallback.Failure(options.Value, AuthStackErrorCodes.TokenInvalid));
+                return Results.Redirect(FrontendCallback.Failure(options.Value, site, AuthStackErrorCodes.TokenInvalid));
             }
 
             // Every failure below redirects rather than answering a body, because this endpoint is
@@ -90,7 +99,7 @@ internal static class OAuthEndpoints
             IResult Fail(string failureCode, string? providerName = null) =>
                 Results.Redirect(payload.Extension is { } extension
                     ? BuildExtensionFailureUri(extension, failureCode, providerName)
-                    : FrontendCallback.Failure(options.Value, failureCode, providerName));
+                    : FrontendCallback.Failure(options.Value, site, failureCode, providerName));
 
             // Enforce single-use before any external calls: a valid JWT signature is not enough —
             // the same signed token could be replayed within its 5-min window if not consumed here.
@@ -148,7 +157,7 @@ internal static class OAuthEndpoints
             AuthStackUserInfo userInfo;
             try
             {
-                userInfo = await oauthProvider.ExchangeCodeAsync(code, BuildCallbackUri(options.Value, prefix), payload.OidcNonce, codeVerifier);
+                userInfo = await oauthProvider.ExchangeCodeAsync(code, BuildCallbackUri(site, prefix), payload.OidcNonce, codeVerifier);
                 // The provider proved the address; the configuration decides whether that proof is
                 // one this deployment accepts. Inside the try so both refusals leave the same way.
                 EmailTrustPolicy.Enforce(providerId, options.Value, userInfo.VerifiedBy);
@@ -192,7 +201,7 @@ internal static class OAuthEndpoints
                 // made it first.
                 if (lookup.Account is not { } extAccount)
                     return Fail(AuthStackErrorCodes.UserLocked, providerId);
-                var extSignedIn = await signIn.SignInAsync(extAccount);
+                var extSignedIn = await signIn.SignInAsync(extAccount, site);
 
                 // The nonce goes only to the extension's redirect URI, and the sign-in is stored under
                 // a key only the holder of the extension's verifier can derive from it. Whoever started
@@ -213,7 +222,7 @@ internal static class OAuthEndpoints
             if (found.Account is { } account)
             {
                 // Returning user — sign in directly.
-                var signedIn = await signIn.SignInAsync(account);
+                var signedIn = await signIn.SignInAsync(account, site);
                 await authStates.SaveSignInAsync(
                     nonce, new CompletedSignIn(signedIn.User.UserId, signedIn.SessionId, signedIn.RedirectUrl));
             }
@@ -232,7 +241,7 @@ internal static class OAuthEndpoints
                 AppendRegistrationCookie(context, options.Value, binding, prefix);
             }
 
-            return new SecretRedirect(FrontendCallback.Success(options.Value, nonce));
+            return new SecretRedirect(FrontendCallback.Success(options.Value, site, nonce));
         });
 
         // Extension flow endpoints — only registered when Extension flow is enabled
@@ -258,6 +267,9 @@ internal static class OAuthEndpoints
                 // Bodies, not redirects, unlike /oauth/login: until the redirect URI is checked there
                 // is nowhere safe to send the browser, and the extension reads launchWebAuthFlow's
                 // failure either way.
+                if (AuthStackSite.For(context, options.Value, logger) is not { } site)
+                    return NotOnASite();
+
                 if (string.IsNullOrEmpty(state) || !ExtensionExchange.IsChallenge(state))
                     return ContractResults.Error(
                         StatusCodes.Status400BadRequest, AuthStackErrorCodes.ValidationError,
@@ -279,7 +291,7 @@ internal static class OAuthEndpoints
 
                 return await RedirectToProviderAsync(
                     oauthProvider, oauthProvider.Name, new ExtensionRequest(state, redirectUri),
-                    auth, authStates, options.Value, context, prefix, logger);
+                    auth, authStates, options.Value, site, context, prefix, logger);
             });
         }
     }
@@ -304,6 +316,7 @@ internal static class OAuthEndpoints
     /// </remarks>
     /// <param name="provider">The provider id the state JWT names.</param>
     /// <param name="extension">What the extension sent, for an extension's sign-in; null for the web flow.</param>
+    /// <param name="site">The site the sign-in begins on, whose callback the provider sends the browser to.</param>
     private static async Task<IResult> RedirectToProviderAsync(
         IAuthStackOAuthProvider oauthProvider,
         string provider,
@@ -311,6 +324,7 @@ internal static class OAuthEndpoints
         IAuthService auth,
         IAuthStackStateStore authStates,
         AuthStackOptions options,
+        AuthStackSite site,
         HttpContext context,
         string prefix,
         ILogger logger)
@@ -329,7 +343,7 @@ internal static class OAuthEndpoints
         var (codeVerifier, codeChallenge) = PkceHelper.Generate();
         await authStates.SaveCodeVerifierAsync(stateNonce, codeVerifier);
 
-        var callbackUri = BuildCallbackUri(options, prefix);
+        var callbackUri = BuildCallbackUri(site, prefix);
         string authorizationUrl;
         try
         {
@@ -344,7 +358,7 @@ internal static class OAuthEndpoints
             logger.LogWarning(ex, "Could not start a sign-in with provider {Provider}", oauthProvider.Name);
             DeleteCsrfCookie(context, options, stateNonce, prefix);
             return Results.Redirect(extension is null
-                ? FrontendCallback.Failure(options, AuthStackErrorCodes.ProviderError, oauthProvider.Name)
+                ? FrontendCallback.Failure(options, site, AuthStackErrorCodes.ProviderError, oauthProvider.Name)
                 : BuildExtensionFailureUri(extension, AuthStackErrorCodes.ProviderError, oauthProvider.Name));
         }
 
@@ -352,13 +366,21 @@ internal static class OAuthEndpoints
     }
 
     // Outbound URLs come from configuration only, never the request's Host header, which whoever
-    // sends the request controls. Startup refuses a setup that leaves either base empty where it is
-    // needed (AuthStackOptionsValidator, BackendUrlValidator). FrontendCallback builds the
-    // frontend's.
+    // sends the request controls: the request's address only picks which configured site it is on
+    // (AuthStackSite). Startup refuses a setup that leaves either base empty where it is needed
+    // (AuthStackOptionsValidator, BackendUrlValidator). FrontendCallback builds the frontend's.
 
     // Must match the actual route: /{prefix}/oauth/callback (the oauth sub-group sits between prefix and callback)
-    private static string BuildCallbackUri(AuthStackOptions options, string prefix) =>
-        $"{options.BackendUrl}{RoutePath.Of(prefix, "oauth/callback")}";
+    private static string BuildCallbackUri(AuthStackSite site, string prefix) =>
+        $"{site.BackendUrl}{RoutePath.Of(prefix, "oauth/callback")}";
+
+    /// <summary>The answer to a sign-in route on an address that is none of the app's sites: a body,
+    /// since there is no frontend to send the browser back to, and nothing started. The log names the
+    /// setting (<see cref="AuthStackSite.For"/>).</summary>
+    private static IResult NotOnASite() =>
+        ContractResults.Error(
+            StatusCodes.Status400BadRequest, AuthStackErrorCodes.ValidationError,
+            "This address is not one of the app's sites, so no sign-in starts or ends here.");
 
     /// <summary>Builds the URL that reports a failed extension sign-in: the extension's own redirect
     /// URI, carrying the same <c>error</c> and <c>provider</c> as the frontend's failure URL.</summary>
