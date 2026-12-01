@@ -177,7 +177,7 @@ internal static class OAuthEndpoints
                 logger.LogWarning(
                     "Refused sign-in for provider {Provider}: {Reason}", ex.Provider, ex.Reason);
                 // A message means the provider named something the person can act on, so the two
-                // cases are different screens: one offers a retry, the other only the alternatives.
+                // cases are different screens: one offers a retry, the other only the way back.
                 return Fail(
                     ex.UserMessage is null
                         ? AuthStackErrorCodes.EmailUnverified
