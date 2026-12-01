@@ -35,6 +35,12 @@ internal static class SamlEndpoints
     /// <summary>The logger category of the SAML routes.</summary>
     internal const string LogCategory = "AuthStackId.AuthStack.Saml";
 
+    /// <summary>How many restarts in a row an unrequested response may follow before the callback takes
+    /// the IdP to be ignoring the app's requests. An IdP that does goes round within seconds; a person
+    /// who gave up at a prompt the restart led to and clicks the tile again, or who opened the tile
+    /// twice, follows one restart, not three.</summary>
+    internal const int RestartsBeforeLoop = 3;
+
     // saml is the RouteGroupBuilder already scoped to {prefix}/saml.
     internal static void MapSamlRoutes(RouteGroupBuilder saml, string prefix)
     {
@@ -106,14 +112,22 @@ internal static class SamlEndpoints
             }
             var id = samlProvider.Id;
 
-            IResult Fail(string code, string? reason = null) =>
-                Results.Redirect(FrontendCallback.Failure(opts, site, code, id, reason));
-
-            // A restart leaves a marker for one round trip. Whatever this response is, that round trip is
-            // over, so the marker goes; a new restart below sets it again.
-            var restartPending = context.Request.Cookies.ContainsKey(SamlRestartCookieName(opts));
-            if (restartPending)
+            // A restart leaves a marker that counts the restarts in a row. A response that names its
+            // request, or any failure, ends the run and the marker goes; a restart below counts one more.
+            var restarts = SamlRestartsInARow(context, opts);
+            void EndRestarts()
+            {
+                if (restarts == 0)
+                    return;
                 DeleteSamlRestartCookie(context, opts, prefix, id);
+                restarts = 0;
+            }
+
+            IResult Fail(string code, string? reason = null)
+            {
+                EndRestarts();
+                return Results.Redirect(FrontendCallback.Failure(opts, site, code, id, reason));
+            }
 
             string? encoded = null;
             if (context.Request.HasFormContentType)
@@ -159,19 +173,20 @@ internal static class SamlEndpoints
             // A response nobody asked for: a tile click in the IdP's dashboard. Nothing from it is used.
             if (assertion.InResponseTo is not { } requestId)
             {
-                if (restartPending)
+                if (restarts >= RestartsBeforeLoop)
                 {
                     logger.LogWarning(
-                        "SAML IdP for provider {Provider} answered without InResponseTo while the app's request was " +
-                        "pending: it ignores the app's requests, as an IdP set for IdP-initiated sign-in only does. " +
-                        "Set it to answer AuthnRequests",
-                        id);
+                        "SAML IdP for provider {Provider} answered {Restarts} restarted sign-ins in a row without " +
+                        "InResponseTo: it ignores the app's requests, as an IdP set for IdP-initiated sign-in only " +
+                        "does. Set it to answer AuthnRequests",
+                        id, restarts);
                     return Fail(AuthStackErrorCodes.ProviderSetupError, ProviderSetupReasons.Request);
                 }
                 logger.LogInformation("Unrequested SAML response for provider {Provider}, restarted as a sign-in from the app", id);
-                AppendSamlRestartCookie(context, opts, prefix, id);
+                AppendSamlRestartCookie(context, opts, prefix, id, restarts + 1);
                 return Results.Redirect(LoginUrl(site, prefix, id));
             }
+            EndRestarts();
 
             // Single use, before anything else is done with it: a second response to the same request finds
             // nothing.

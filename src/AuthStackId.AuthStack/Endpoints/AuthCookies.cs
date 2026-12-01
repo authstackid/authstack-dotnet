@@ -1,3 +1,4 @@
+using System.Globalization;
 using AuthStackId.AuthStack.Configuration;
 using AuthStackId.AuthStack.Services;
 using Microsoft.AspNetCore.Http;
@@ -83,8 +84,8 @@ internal static class AuthCookies
             Path = RoutePath.Of(prefix, "oauth/callback"),
         });
 
-    /// <summary>How long the marker of a restarted SAML sign-in lasts: the round trip to an IdP where the
-    /// person already has a session takes seconds.</summary>
+    /// <summary>How long the marker of a restarted SAML sign-in lasts, from the latest restart: the round
+    /// trip to an IdP where the person already has a session takes seconds.</summary>
     internal static readonly TimeSpan SamlRestartLifetime = TimeSpan.FromMinutes(2);
 
     /// <summary>The path of a SAML provider's callback, the only route its cookies are sent to.</summary>
@@ -124,11 +125,12 @@ internal static class AuthCookies
     /// ignores the app's request from a tile click.</summary>
     internal static string SamlRestartCookieName(AuthStackOptions opts) => $"{opts.StateCsrfCookieName}_saml_restart";
 
-    /// <summary>Marks that the callback restarted an unrequested response as a sign-in from the app. An
-    /// unrequested response that finds it means the IdP ignored that sign-in's request. Holds no secret,
-    /// and is cross-site for the same reason as the CSRF cookie.</summary>
-    internal static void AppendSamlRestartCookie(HttpContext ctx, AuthStackOptions opts, string prefix, string providerId) =>
-        ctx.Response.Cookies.Append(SamlRestartCookieName(opts), "1", new CookieOptions
+    /// <summary>Marks that the callback restarted an unrequested response as a sign-in from the app, with
+    /// the number of restarts in a row. Holds no secret, and is cross-site for the same reason as the CSRF
+    /// cookie.</summary>
+    internal static void AppendSamlRestartCookie(
+        HttpContext ctx, AuthStackOptions opts, string prefix, string providerId, int restarts) =>
+        ctx.Response.Cookies.Append(SamlRestartCookieName(opts), restarts.ToString(CultureInfo.InvariantCulture), new CookieOptions
         {
             HttpOnly = true,
             Secure = true,
@@ -136,6 +138,15 @@ internal static class AuthCookies
             Path = SamlCallbackPath(prefix, providerId),
             MaxAge = SamlRestartLifetime,
         });
+
+    /// <summary>The restarts in a row the marker counts, 0 without one. A value this code didn't write
+    /// counts as one restart.</summary>
+    internal static int SamlRestartsInARow(HttpContext ctx, AuthStackOptions opts) =>
+        ctx.Request.Cookies.TryGetValue(SamlRestartCookieName(opts), out var value)
+            ? int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var restarts) && restarts > 0
+                ? restarts
+                : 1
+            : 0;
 
     internal static void DeleteSamlRestartCookie(HttpContext ctx, AuthStackOptions opts, string prefix, string providerId) =>
         ctx.Response.Cookies.Delete(SamlRestartCookieName(opts), new CookieOptions

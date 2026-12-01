@@ -381,6 +381,7 @@ public sealed class SamlEndpointTests : IDisposable
         Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
         Assert.Equal("http://localhost" + Login, response.Headers.Location!.ToString());
         var marker = CookieHeader(response, "auth_state_csrf_saml_restart=");
+        Assert.StartsWith("auth_state_csrf_saml_restart=1;", marker, StringComparison.Ordinal);
         Assert.Contains("samesite=none", marker, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("max-age=120", marker, StringComparison.OrdinalIgnoreCase);
         // Nothing from it signed anyone in.
@@ -408,12 +409,40 @@ public sealed class SamlEndpointTests : IDisposable
         var logs = new CapturingLoggerProvider();
         await using var web = await AppAsync(logs: logs);
 
-        var restart = await PostAsync(web.Client, _idp.Response(new SamlResponseOptions()));
-        await LoginAsync(web, restart.Headers.Location!.PathAndQuery);
+        // The IdP answers every restart with another response nobody asked for.
+        for (var round = 1; round <= SamlEndpoints.RestartsBeforeLoop; round++)
+        {
+            var restart = await PostAsync(web.Client, _idp.Response(new SamlResponseOptions()));
+            Assert.Equal("http://localhost" + Login, restart.Headers.Location!.ToString());
+            Assert.StartsWith($"auth_state_csrf_saml_restart={round};", CookieHeader(restart, "auth_state_csrf_saml_restart="), StringComparison.Ordinal);
+            await LoginAsync(web, restart.Headers.Location!.PathAndQuery);
+        }
         var again = await PostAsync(web.Client, _idp.Response(new SamlResponseOptions()));
 
         AssertFailure(again, AuthStackErrorCodes.ProviderSetupError, ProviderSetupReasons.Request);
-        Assert.Contains(logs.Entries, e => e.Level == LogLevel.Warning && e.Message.Contains("without InResponseTo"));
+        Assert.Contains("expires=Thu, 01 Jan 1970", CookieHeader(again, "auth_state_csrf_saml_restart="), StringComparison.OrdinalIgnoreCase);
+        Assert.Contains(logs.Entries, e => e.Level == LogLevel.Warning && e.Message.Contains("3 restarted sign-ins in a row without InResponseTo"));
+    }
+
+    [Fact]
+    public async Task A_tile_click_again_after_a_restart_abandoned_at_the_idp_restarts_again()
+    {
+        // The restart led to a prompt at the IdP, the person gave up on it and clicked the tile again, or
+        // opened the tile twice: no loop, and no setup error that blames the IdP.
+        await using var web = await AppAsync();
+        await SeedUserAsync(web);
+
+        var first = await PostAsync(web.Client, _idp.Response(new SamlResponseOptions()));
+        await LoginAsync(web, first.Headers.Location!.PathAndQuery);
+        var second = await PostAsync(web.Client, _idp.Response(new SamlResponseOptions()));
+        var request = await LoginAsync(web, second.Headers.Location!.PathAndQuery);
+
+        Assert.Equal("http://localhost" + Login, second.Headers.Location!.ToString());
+        Assert.StartsWith("auth_state_csrf_saml_restart=2;", CookieHeader(second, "auth_state_csrf_saml_restart="), StringComparison.Ordinal);
+        var callback = await PostAsync(web.Client, _idp.Response(new SamlResponseOptions { InResponseTo = request.Id }));
+        Assert.Contains("expires=Thu, 01 Jan 1970", CookieHeader(callback, "auth_state_csrf_saml_restart="), StringComparison.OrdinalIgnoreCase);
+        var exchange = await (await web.ExchangeAsync(TestWebApp.NonceFrom(callback))).Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("ok", exchange.GetProperty("status").GetString());
     }
 
     [Fact]
