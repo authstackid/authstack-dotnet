@@ -446,6 +446,19 @@ public sealed class SamlEndpointTests : IDisposable
     }
 
     [Fact]
+    public async Task A_refused_response_after_a_restart_ends_the_restarts()
+    {
+        await using var web = await AppAsync();
+
+        var restart = await PostAsync(web.Client, _idp.Response(new SamlResponseOptions()));
+        var request = await LoginAsync(web, restart.Headers.Location!.PathAndQuery);
+        var callback = await PostAsync(web.Client, _idp.Response(new SamlResponseOptions { InResponseTo = request.Id, Audience = "https://wrong.example.test" }));
+
+        AssertFailure(callback, AuthStackErrorCodes.ProviderSetupError, ProviderSetupReasons.Audience);
+        Assert.Contains("expires=Thu, 01 Jan 1970", CookieHeader(callback, "auth_state_csrf_saml_restart="), StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
     public async Task A_tile_click_after_an_abandoned_sign_in_still_restarts()
     {
         // A CSRF cookie of a sign-in the person gave up on at the IdP is no restart pending.
