@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <title>Sign-in result</title>
+</head>
+<body>
+    <!-- The frontend callback route, as an app's <authstack-callback> would serve it, cut down to what
+         the browser tests read: the nonce redeemed at /exchange, registration for a new person, and the
+         outcome in #result. -->
+    <p id="result">working</p>
+    <script>
+        (async () => {
+            const result = document.getElementById('result');
+            const query = new URLSearchParams(location.search);
+            if (query.has('error')) {
+                result.textContent = `error:${query.get('error')}:${query.get('reason') ?? ''}`;
+                return;
+            }
+            const nonce = new URLSearchParams(location.hash.slice(1)).get('nonce');
+            const post = async (path, body) => (await fetch(`/authstack/${path}`, {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(body),
+            })).json();
+            let answer = await post('exchange', { state: nonce });
+            let how = 'returning';
+            if (answer.status === 'registration_required') {
+                answer = await post('register', { state: nonce, name: answer.name ?? 'New person' });
+                how = 'registered';
+            }
+            result.textContent = answer.accessToken ? `signed-in:${how}` : `refused:${JSON.stringify(answer)}`;
+        })();
+    </script>
+</body>
+</html>

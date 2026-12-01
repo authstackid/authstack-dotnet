@@ -65,6 +65,15 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
+      # For the SAML browser test, started first so it is up by the time that test runs. The test realm
+      # is imported from the repo (test/AuthStackId.AuthStack.BrowserTests/keycloak).
+      - name: Start Keycloak
+        run: >-
+          docker run -d --name keycloak -p 8080:8080
+          -e KC_BOOTSTRAP_ADMIN_USERNAME=admin -e KC_BOOTSTRAP_ADMIN_PASSWORD=admin
+          -v "$GITHUB_WORKSPACE/test/AuthStackId.AuthStack.BrowserTests/keycloak:/opt/keycloak/data/import:ro"
+          quay.io/keycloak/keycloak:26.8.1 start-dev --import-realm
+
       - name: Setup .NET
         uses: actions/setup-dotnet@v5
         with:
@@ -78,3 +87,18 @@ jobs:
 
       - name: Test
         run: dotnet test AuthStackId.AuthStack.sln -c Release --no-build
+
+      # SAML sign-in in Chromium against Keycloak: only a browser shows whether the callback's CSRF cookie
+      # survives the IdP's cross-site form post. The test step above skips these tests, as it leaves
+      # AUTHSTACK_TEST_KEYCLOAK unset.
+      - name: Install Chromium
+        run: pwsh test/AuthStackId.AuthStack.BrowserTests/bin/Release/net10.0/playwright.ps1 install --with-deps chromium
+
+      - name: SAML browser test
+        env:
+          AUTHSTACK_TEST_KEYCLOAK: http://127.0.0.1:8080
+        run: |
+          descriptor=http://127.0.0.1:8080/realms/authstack-test/protocol/saml/descriptor
+          for i in $(seq 60); do curl -sf -o /dev/null "$descriptor" && break; sleep 3; done
+          curl -sf -o /dev/null "$descriptor" || { docker logs keycloak; exit 1; }
+          dotnet test test/AuthStackId.AuthStack.BrowserTests -c Release --no-build
