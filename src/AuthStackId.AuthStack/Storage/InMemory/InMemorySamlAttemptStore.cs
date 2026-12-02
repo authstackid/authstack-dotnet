@@ -51,6 +51,12 @@ public class InMemorySamlAttemptStore : IAuthStackSamlAttemptStore
         }
     }
 
+    public Task DeleteAsync(string provider, CancellationToken ct = default)
+    {
+        _rings.TryRemove(provider, out _);
+        return Task.CompletedTask;
+    }
+
     private Ring RingOf(string provider) => _rings.GetOrAdd(provider, static _ => new Ring());
 
     private sealed class Ring

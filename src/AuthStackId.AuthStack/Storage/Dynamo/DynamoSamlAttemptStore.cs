@@ -112,6 +112,24 @@ internal class DynamoSamlAttemptStore(DynamoAuthDb db) : IAuthStackSamlAttemptSt
         return attempts;
     }
 
+    /// <summary>Deletes the slots and the counter, in batches of 25, the most one request takes.</summary>
+    public async Task DeleteAsync(string provider, CancellationToken ct = default)
+    {
+        var slots = Enumerable.Range(0, SamlAttemptRing.Size).Select(Slot).Append(CounterSlot);
+        foreach (var batch in slots.Chunk(25))
+        {
+            var requests = batch
+                .Select(slot => new WriteRequest { DeleteRequest = new DeleteRequest { Key = Key(provider, slot) } })
+                .ToList();
+            var pending = new Dictionary<string, List<WriteRequest>> { [TableName] = requests };
+            while (pending.Count > 0)
+            {
+                var response = await db.RawClient.BatchWriteItemAsync(new BatchWriteItemRequest { RequestItems = pending }, ct);
+                pending = response.UnprocessedItems ?? new Dictionary<string, List<WriteRequest>>();
+            }
+        }
+    }
+
     private static Dictionary<string, AttributeValue> Key(string provider, string slot) => new()
     {
         ["provider"] = new AttributeValue { S = provider },

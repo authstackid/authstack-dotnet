@@ -178,6 +178,25 @@ public class SamlAttemptStoreContractTests
 
     [SkippableTheory]
     [MemberData(nameof(Backends))]
+    public async Task A_deleted_ring_is_empty_and_starts_again_from_the_first_slot(StoreKind kind)
+    {
+        await using var backend = await AttemptBackend.CreateAsync(kind);
+        await backend.Store.NextSlotAsync("acme");
+        await backend.Store.NextSlotAsync("acme");
+        await backend.Store.WriteAsync(0, Start("_000abc"));
+        await backend.Store.WriteAsync(1, Start("_001abc"));
+        await backend.Store.WriteAsync(0, Start("_000xyz", provider: "globex"));
+
+        await backend.Store.DeleteAsync("acme");
+
+        Assert.Empty(await backend.Store.ListAsync("acme"));
+        Assert.Equal(0, await backend.Store.NextSlotAsync("acme"));
+        // Another provider's ring stays.
+        Assert.Single(await backend.Store.ListAsync("globex"));
+    }
+
+    [SkippableTheory]
+    [MemberData(nameof(Backends))]
     public async Task A_flood_of_login_requests_leaves_the_ring_at_its_size(StoreKind kind)
     {
         await using var backend = await AttemptBackend.CreateAsync(kind);

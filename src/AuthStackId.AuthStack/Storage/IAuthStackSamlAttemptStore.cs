@@ -35,6 +35,10 @@ public interface IAuthStackSamlAttemptStore
 
     /// <summary>Every attempt in a provider's ring, in no particular order.</summary>
     Task<IReadOnlyList<SamlAttempt>> ListAsync(string provider, CancellationToken ct = default);
+
+    /// <summary>Removes a provider's ring and its counter, as when the provider is deleted in the admin area.
+    /// A provider added later under the same id starts a ring of its own.</summary>
+    Task DeleteAsync(string provider, CancellationToken ct = default);
 }
 
 /// <summary>The size of a provider's ring of SAML attempts.</summary>

@@ -114,6 +114,13 @@ internal class EfCoreSamlAttemptStore(IDbContextFactory<AuthStackDbContext> fact
         return rows.Select(SamlAttemptJson.Read).OfType<SamlAttempt>().ToList();
     }
 
+    public async Task DeleteAsync(string provider, CancellationToken ct = default)
+    {
+        await using var ctx = factory.CreateDbContext();
+        await ctx.SamlAttempts.Where(a => a.Provider == provider).ExecuteDeleteAsync(ct);
+        await ctx.SamlAttemptCounters.Where(c => c.Provider == provider).ExecuteDeleteAsync(ct);
+    }
+
     private static Task<int> OverwriteAsync(
         AuthStackDbContext ctx, int slot, SamlAttempt attempt, bool answered, string json, CancellationToken ct) =>
         ctx.SamlAttempts

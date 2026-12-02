@@ -27,6 +27,7 @@ public class AuthStackDbContext(
     internal DbSet<PasskeyChallengeRow> PasskeyChallenges => Set<PasskeyChallengeRow>();
     internal DbSet<SamlAttemptRow> SamlAttempts => Set<SamlAttemptRow>();
     internal DbSet<SamlAttemptCounterRow> SamlAttemptCounters => Set<SamlAttemptCounterRow>();
+    internal DbSet<SamlProviderRow> SamlProviders => Set<SamlProviderRow>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -175,6 +176,13 @@ public class AuthStackDbContext(
             e.ToTable($"{_prefix}saml_attempt_counters");
             e.HasKey(c => c.Provider);
             e.Property(c => c.Provider).HasMaxLength(64);
+        });
+
+        modelBuilder.Entity<SamlProviderRow>(e =>
+        {
+            e.ToTable($"{_prefix}saml_providers");
+            e.HasKey(p => p.Id);
+            e.Property(p => p.Id).HasMaxLength(64);
         });
     }
 }
