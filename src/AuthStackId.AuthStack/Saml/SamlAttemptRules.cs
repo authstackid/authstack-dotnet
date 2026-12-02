@@ -100,7 +100,8 @@ internal static class SamlAttemptRules
                 "against the bare domain."),
             AuthStackErrorCodes.CsrfInvalid => new SamlLine(
                 "csrf_invalid", SamlSides.Neither,
-                "The answer came with the cookie of another sign-in in the same browser. Trying again works."),
+                "The sign-in's cookie came back with another value than the app set: changed in the browser or on " +
+                "the way. Trying again works."),
             AuthStackErrorCodes.UserLocked => new SamlLine(
                 "user_locked", SamlSides.Neither, "The account is locked in the admin area."),
             AuthStackErrorCodes.TokenInvalid => new SamlLine(

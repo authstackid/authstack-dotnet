@@ -1104,7 +1104,7 @@ var AuthStackAdmin = (function (exports) {
         provider_error: 'IdP error',
         state_replayed: 'Request not found',
         csrf_missing: 'Sign-in cookie missing',
-        csrf_invalid: "Another sign-in's cookie",
+        csrf_invalid: 'Sign-in cookie changed',
         email_unverified: 'Address outside the domains',
         token_invalid: 'Unreadable response',
         user_locked: 'Account locked',

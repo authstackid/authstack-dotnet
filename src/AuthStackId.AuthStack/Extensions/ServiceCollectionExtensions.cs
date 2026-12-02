@@ -135,7 +135,8 @@ public static class ServiceCollectionExtensions
         services.TryAddSingleton<IAuthStackAuditStore, NoOpAuditStore>();
 
         // Default no-op record of SAML attempts — a custom store set may have none. What the SAML routes
-        // write goes through SamlAttemptRecord, which writes only with the admin area on.
+        // write goes through SamlAttemptRecord, which writes only with the admin area on and a store other than
+        // this one.
         services.TryAddSingleton<IAuthStackSamlAttemptStore, NoOpSamlAttemptStore>();
         services.AddSingleton<SamlAttemptRecord>();
 

@@ -573,7 +573,7 @@ public sealed class SamlAttemptRecordTests : IDisposable
     }
 
     [Fact]
-    public async Task Another_sign_ins_csrf_cookie_points_at_neither_side()
+    public async Task A_changed_csrf_cookie_points_at_neither_side()
     {
         await using var web = await AppAsync();
         var request = await LoginAsync(web);
