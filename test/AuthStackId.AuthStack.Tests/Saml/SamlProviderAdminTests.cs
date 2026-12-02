@@ -224,7 +224,7 @@ public sealed class SamlProviderAdminTests : IDisposable
     }
 
     [Fact]
-    public async Task Every_change_is_logged_naming_the_admin_and_the_provider()
+    public async Task Every_change_is_logged_naming_the_admin_by_user_id_and_the_provider()
     {
         var logs = new CapturingLoggerProvider();
         await using var web = await AppAsync(logs: logs);
@@ -240,13 +240,14 @@ public sealed class SamlProviderAdminTests : IDisposable
             .Where(e => e.Level == LogLevel.Information && e.Message.StartsWith("SAML provider acme", StringComparison.Ordinal))
             .Select(e => e.Message)
             .ToList();
+        Assert.DoesNotContain(logs.Entries, e => e.Message.Contains("admin@example.com"));
         Assert.Equal(
             [
-                "SAML provider acme added in the admin area by admin@example.com",
-                "SAML provider acme changed in the admin area by admin@example.com",
-                "SAML provider acme turned off in the admin area by admin@example.com",
-                "SAML provider acme turned on in the admin area by admin@example.com",
-                "SAML provider acme deleted in the admin area by admin@example.com",
+                "SAML provider acme added in the admin area by user admin-1",
+                "SAML provider acme changed in the admin area by user admin-1",
+                "SAML provider acme turned off in the admin area by user admin-1",
+                "SAML provider acme turned on in the admin area by user admin-1",
+                "SAML provider acme deleted in the admin area by user admin-1",
             ],
             lines);
     }
@@ -468,6 +469,40 @@ public sealed class SamlProviderAdminTests : IDisposable
 
         AssertFailure(await SignInAsync(web), AuthStackErrorCodes.ProviderSetupError, ProviderSetupReasons.Signature);
         AssertSignedIn(await SignInAsync(web, new SamlResponseOptions { SignWith = other.Certificate }));
+    }
+
+    [Theory]
+    [InlineData("acme:version")]
+    [InlineData("acme%3Aversion")]
+    [InlineData("-acme")]
+    public async Task An_id_no_stored_provider_can_have_never_reaches_the_store(string id)
+    {
+        // A store that fails every read: a lookup that reached it would answer 500, not provider_unknown.
+        await using var web = await AppAsync(SettingsEntry("globex", "globex.com"), new UnreadableStore());
+
+        AssertFailure(await web.Client.GetAsync($"/authstack/saml/{id}/login"), AuthStackErrorCodes.ProviderUnknown);
+        AssertFailure(await web.Client.GetAsync($"/authstack/oauth/login?provider={id}"), AuthStackErrorCodes.ProviderUnknown);
+        Assert.Equal(HttpStatusCode.NotFound, (await web.Client.GetAsync($"/authstack/saml/{id}/metadata")).StatusCode);
+    }
+
+    [Fact]
+    public async Task An_id_longer_than_a_stored_one_can_be_never_reaches_the_store()
+    {
+        await using var web = await AppAsync(SettingsEntry("globex", "globex.com"), new UnreadableStore());
+
+        AssertFailure(
+            await web.Client.GetAsync($"/authstack/saml/{new string('a', 3000)}/login"), AuthStackErrorCodes.ProviderUnknown);
+    }
+
+    [Fact]
+    public async Task An_id_in_another_case_finds_the_stored_provider()
+    {
+        await using var web = await AppAsync();
+        await CreateAsync(web, AcmeForm());
+
+        var login = await web.Client.GetAsync("/authstack/saml/ACME/login");
+
+        Assert.StartsWith(SamlTestIdp.SsoUrl + "?", login.Headers.Location!.ToString());
     }
 
     // ── Sign-in by email domain ──────────────────────────────────────────────

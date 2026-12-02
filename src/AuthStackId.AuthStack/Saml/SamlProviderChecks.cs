@@ -138,7 +138,10 @@ internal sealed class SamlProviderChecks(SamlProviders providers, IOptions<AuthS
         }
         catch (SamlMetadataException ex)
         {
-            var why = ex.InnerException?.Message ?? ex.Message;
+            // The fetch's own words, as one sentence of the message: "Connection refused (host:port)" has no stop.
+            var why = (ex.InnerException?.Message ?? ex.Message).TrimEnd();
+            if (!why.EndsWith('.'))
+                why += ".";
             return
             [
                 new SamlFieldError(

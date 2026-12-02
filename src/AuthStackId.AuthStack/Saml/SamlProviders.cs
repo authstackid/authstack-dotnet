@@ -65,9 +65,6 @@ internal sealed class SamlProviders
     /// store call registered one.</summary>
     public IAuthStackSamlProviderStore? Store => _store;
 
-    /// <summary>The SAML entries of the settings, in the order the settings list them.</summary>
-    public IReadOnlyCollection<SamlProvider> FromSettings => _fromSettings.Values;
-
     /// <summary>The SAML provider with this id people may sign in with, or null when there is none or it
     /// is off.</summary>
     public async Task<SamlProvider?> FindAsync(string id, CancellationToken cancellationToken = default) =>
@@ -84,7 +81,12 @@ internal sealed class SamlProviders
         if (_store is null)
             return null;
 
+        // The id comes from the request's path, so it is anything anyone typed. A stored provider's is a
+        // slug the admin area checked, so anything else is no stored provider, and never reaches the store,
+        // where such a key could name something else (Redis's "{id}:version") or be over a key's size.
         var key = id.ToLowerInvariant();
+        if (key.Length > SamlProviderChecks.MaxIdLength || !SamlSettingsValidator.IsSlug(key))
+            return null;
         if (await _store.GetAsync(key, cancellationToken) is { } stored)
             return Build(stored);
         _built.TryRemove(key, out _);

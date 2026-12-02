@@ -195,7 +195,7 @@ internal static class AdminSamlEndpoints
             return Refused(StatusCodes.Status409Conflict, "id_taken",
                 $"A SAML provider with the id '{candidate.Id}' was added here meanwhile. Choose another id.");
 
-        logger.LogInformation("SAML provider {Provider} added in the admin area by {Admin}", created.Id, actor);
+        logger.LogInformation("SAML provider {Provider} added in the admin area by user {Admin}", created.Id, AdminId(context));
         return Results.Json(Record(created), AdminJson, statusCode: StatusCodes.Status201Created);
     }
 
@@ -233,7 +233,7 @@ internal static class AdminSamlEndpoints
         if (await registry.Store!.UpdateAsync(Normalized(candidate), context.RequestAborted) is not { } updated)
             return Changed();
 
-        logger.LogInformation("SAML provider {Provider} changed in the admin area by {Admin}", updated.Id, actor);
+        logger.LogInformation("SAML provider {Provider} changed in the admin area by user {Admin}", updated.Id, AdminId(context));
         return Results.Json(Record(updated), AdminJson);
     }
 
@@ -255,8 +255,8 @@ internal static class AdminSamlEndpoints
             if (await registry.Store!.UpdateAsync(changed, context.RequestAborted) is not null)
             {
                 logger.LogInformation(
-                    "SAML provider {Provider} turned {State} in the admin area by {Admin}",
-                    current.Id, enabled ? "on" : "off", actor);
+                    "SAML provider {Provider} turned {State} in the admin area by user {Admin}",
+                    current.Id, enabled ? "on" : "off", AdminId(context));
                 return Results.NoContent();
             }
         }
@@ -279,8 +279,7 @@ internal static class AdminSamlEndpoints
         if (!await registry.Store!.DeleteAsync(current.Id, context.RequestAborted))
             return Results.NotFound();
 
-        var actor = Actor(context);
-        logger.LogInformation("SAML provider {Provider} deleted in the admin area by {Admin}", current.Id, actor);
+        logger.LogInformation("SAML provider {Provider} deleted in the admin area by user {Admin}", current.Id, AdminId(context));
         try
         {
             await attempts.DeleteAsync(current.Id, context.RequestAborted);
@@ -363,9 +362,14 @@ internal static class AdminSamlEndpoints
 
     private static string? Blank(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
-    /// <summary>Who made a change: the admin's address, or their user id when the token names none.</summary>
+    /// <summary>Who made a change, as the admin area shows it with the provider: the admin's address, or
+    /// their user id when the token names none.</summary>
     private static string Actor(HttpContext context) =>
-        context.User.FindFirst("email")?.Value is { Length: > 0 } email ? email : context.User.FindFirst("sub")?.Value ?? "unknown";
+        context.User.FindFirst("email")?.Value is { Length: > 0 } email ? email : AdminId(context);
+
+    /// <summary>Who made a change, as the log names them: their user id, as every other admin action's line
+    /// does. An address is personal data, and stays out of the log.</summary>
+    private static string AdminId(HttpContext context) => context.User.FindFirst("sub")?.Value ?? "unknown";
 
     private static IResult Invalid(IReadOnlyList<SamlFieldError> errors) =>
         Results.Json(new
