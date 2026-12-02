@@ -289,10 +289,11 @@ public sealed class SamlProviderAdminTests : IDisposable
     }
 
     [Fact]
-    public async Task A_metadata_url_that_serves_no_metadata_is_refused_when_saved()
+    public async Task A_metadata_url_that_serves_no_metadata_is_refused_when_saved_and_logs_no_error()
     {
         var idpServer = new StubHandler(_ => new HttpResponseMessage(HttpStatusCode.NotFound));
-        await using var web = await AppAsync(services: s =>
+        var logs = new CapturingLoggerProvider("AuthStackId.AuthStack");
+        await using var web = await AppAsync(logs: logs, services: s =>
             s.AddHttpClient(ProviderHttpClient.StoredSaml).ConfigurePrimaryHttpMessageHandler(() => idpServer));
         using var admin = await AdminAsync(web);
 
@@ -302,6 +303,8 @@ public sealed class SamlProviderAdminTests : IDisposable
         });
 
         await AssertRefusedAsync(response, "metadataUrl", "Metadata URL 'https://idp.example.test/metadata' couldn't be read as the IdP's metadata");
+        // The refusal tells the admin; their typo is no Error in the app's log.
+        Assert.False(logs.Entries.Any(entry => entry.Level >= LogLevel.Error), logs.Dump());
     }
 
     [Fact]

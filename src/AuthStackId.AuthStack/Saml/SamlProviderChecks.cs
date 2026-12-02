@@ -1,5 +1,6 @@
 using AuthStackId.AuthStack.Configuration;
 using AuthStackId.AuthStack.Storage;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 
 namespace AuthStackId.AuthStack.Saml;
@@ -129,11 +130,13 @@ internal sealed class SamlProviderChecks(SamlProviders providers, IOptions<AuthS
     }
 
     /// <summary>Fetches and reads the IdP's metadata, so a wrong metadata URL is refused now.</summary>
+    /// <remarks>The fetch logs nothing: a URL it can't read is the admin's typo, which the refusal shows
+    /// them, not the Error a failed fetch logs at sign-in.</remarks>
     private async Task<IEnumerable<SamlFieldError>> FetchMetadataAsync(StoredSamlProvider candidate, CancellationToken ct)
     {
         try
         {
-            await providers.Candidate(candidate).GetIdpAsync(ct);
+            await providers.Candidate(candidate, NullLogger.Instance).GetIdpAsync(ct);
             return [];
         }
         catch (SamlMetadataException ex)

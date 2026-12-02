@@ -122,8 +122,10 @@ internal sealed class SamlProviders
 
     /// <summary>A provider built from a stored record, which isn't kept: for the checks a save makes before
     /// the record is stored, such as fetching the IdP's metadata.</summary>
-    public SamlProvider Candidate(StoredSamlProvider record) =>
-        new(record.Id, EntryOf(record), _app, _http, _time, _logger, record);
+    /// <param name="record">The record, stored or about to be.</param>
+    /// <param name="logger">Where it logs; the registry's own when null.</param>
+    public SamlProvider Candidate(StoredSamlProvider record, ILogger? logger = null) =>
+        new(record.Id, EntryOf(record), _app, _http, _time, logger ?? _logger, record);
 
     /// <summary>The setup of a stored provider as a SAML entry of the settings, without the three fields
     /// that belong to the app: <see cref="SamlProvider"/> takes those from <c>AuthStack:Saml</c>.</summary>
