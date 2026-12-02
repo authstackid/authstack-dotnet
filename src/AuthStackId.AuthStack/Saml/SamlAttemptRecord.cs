@@ -13,7 +13,9 @@ namespace AuthStackId.AuthStack.Saml;
 /// <remarks>
 /// <para>
 /// The record is read only in the admin area, so without <c>AddAdmin</c> and its access check nothing is
-/// written, and the log is what's left. A write that fails is logged and never stops a sign-in.
+/// written, and the log is what's left. Nor is anything written when the store is the no-op one, as for an
+/// app's own store set without one, so no reference names an attempt that wasn't kept. A write that fails
+/// is logged and never stops a sign-in.
 /// </para>
 /// <para>
 /// An attempt's id is the AuthnRequest's id, and carries the slot of its ring: an underscore, since an
@@ -34,9 +36,11 @@ internal sealed class SamlAttemptRecord(
 
     private const int SlotDigits = 3;
 
-    private readonly bool _on = services.GetService<AdminOptions>() is { AccessCheck: not null };
+    private readonly bool _on = services.GetService<AdminOptions>() is { AccessCheck: not null }
+        && store is not NoOpSamlAttemptStore;
 
-    /// <summary>Whether attempts are recorded: the admin area, which reads them, is on.</summary>
+    /// <summary>Whether attempts are recorded: the admin area, which reads them, is on, and the store keeps
+    /// them.</summary>
     public bool IsOn => _on;
 
     /// <summary>Makes the id of a new AuthnRequest, and records its start.</summary>

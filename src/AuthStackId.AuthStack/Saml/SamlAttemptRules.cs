@@ -170,7 +170,7 @@ internal static class SamlAttemptRules
     private static SamlLine RecipientLine(SamlAttempt attempt, SamlFacts facts)
     {
         var expected = attempt.CallbackUrl;
-        if (facts.Destination is { } destination && !SameUrl(destination, expected))
+        if (facts.Destination is { } destination && !SamlResponseReader.SameUrl(destination, expected))
             return OwnAddress(destination);
         if (facts.Destination is not null)
             return new SamlLine(
@@ -186,11 +186,6 @@ internal static class SamlAttemptRules
             "so the address the IdP used works and the app's idea of its own address is wrong: BackendUrl or the " +
             "site in Sites, or the proxy's forwarded headers.");
     }
-
-    private static bool SameUrl(string received, string expected) =>
-        Uri.TryCreate(received, UriKind.Absolute, out var a)
-        && Uri.TryCreate(expected, UriKind.Absolute, out var b)
-        && string.Equals(a.AbsoluteUri, b.AbsoluteUri, StringComparison.Ordinal);
 
     private static SamlLine SignatureLine(SamlFacts facts)
     {

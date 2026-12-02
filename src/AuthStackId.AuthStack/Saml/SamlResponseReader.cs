@@ -431,7 +431,9 @@ internal sealed class SamlResponseReader(ILogger logger, TimeProvider time)
         return attributes.ToDictionary(a => a.Key, a => (IReadOnlyList<string>)a.Value, StringComparer.Ordinal);
     }
 
-    private static bool SameUrl(string received, string expected) =>
+    /// <summary>Whether a URL the response names is the one expected, as the recipient check compares them;
+    /// the rules that explain a refusal compare the same way.</summary>
+    internal static bool SameUrl(string received, string expected) =>
         Uri.TryCreate(received, UriKind.Absolute, out var a)
         && Uri.TryCreate(expected, UriKind.Absolute, out var b)
         && string.Equals(a.AbsoluteUri, b.AbsoluteUri, StringComparison.Ordinal);

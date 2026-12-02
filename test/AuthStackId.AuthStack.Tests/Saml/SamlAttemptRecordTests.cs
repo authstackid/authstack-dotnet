@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using System.Security.Cryptography.Xml;
 using System.Text.Json;
 using System.Web;
+using AuthStackId.AuthStack.Configuration;
 using AuthStackId.AuthStack.Endpoints;
 using AuthStackId.AuthStack.Models;
 using AuthStackId.AuthStack.Providers;
@@ -78,13 +79,14 @@ public sealed class SamlAttemptRecordTests : IDisposable
     private static async Task<JsonElement> NewestAsync(TestWebApp web) =>
         (await PageAsync(web)).GetProperty("attempts")[0];
 
-    private static async Task SeedUserAsync(TestWebApp web)
+    private static async Task SeedUserAsync(TestWebApp web, bool locked = false)
     {
         using var scope = web.GetServiceScope();
         var now = DateTimeOffset.UtcNow.ToString("O");
         await scope.ServiceProvider.GetRequiredService<IAuthStackUserStore>().CreateAsync(new AuthStackUser
         {
             UserId = "user-ann", Email = "ann@acme.com", Name = "Ann", CreatedAt = now, LastLoginAt = now,
+            LockedAt = locked ? now : null,
         });
     }
 
@@ -248,6 +250,21 @@ public sealed class SamlAttemptRecordTests : IDisposable
 
         Assert.Equal(AuthStackErrorCodes.CsrfMissing, Query(failed, "error"));
         Assert.Null(Query(failed, "ref"));
+    }
+
+    [Fact]
+    public async Task A_setup_error_carries_no_reference_when_the_store_keeps_no_attempts()
+    {
+        // An app's own store set without an attempt store falls back to the no-op one.
+        await using var web = await AppAsync(
+            services: s => s.AddSingleton<IAuthStackSamlAttemptStore, NoOpSamlAttemptStore>());
+        var request = await LoginAsync(web);
+
+        var failed = await PostAsync(web.Client, _idp.Response(Answer(request) with { Audience = "https://other.example.test" }));
+
+        Assert.Equal(AuthStackErrorCodes.ProviderSetupError, Query(failed, "error"));
+        Assert.Null(Query(failed, "ref"));
+        Assert.False((await PageAsync(web)).GetProperty("recording").GetBoolean());
     }
 
     // ── What is never kept ────────────────────────────────────────────────────
@@ -553,6 +570,30 @@ public sealed class SamlAttemptRecordTests : IDisposable
         await PostAsync(web.CreateBareClient(), _idp.Response(Answer(request)));
 
         AssertLine(await NewestAsync(web), "csrf_missing", "sp");
+    }
+
+    [Fact]
+    public async Task Another_sign_ins_csrf_cookie_points_at_neither_side()
+    {
+        await using var web = await AppAsync();
+        var request = await LoginAsync(web);
+        using var client = web.CreateBareClient();
+        client.DefaultRequestHeaders.Add("Cookie", $"{AuthCookies.CsrfCookieName(new AuthStackOptions(), request.Id)}=forged");
+
+        await PostAsync(client, _idp.Response(Answer(request)));
+
+        AssertLine(await NewestAsync(web), "csrf_invalid", "neither");
+    }
+
+    [Fact]
+    public async Task A_locked_account_points_at_neither_side()
+    {
+        await using var web = await AppAsync();
+        await SeedUserAsync(web, locked: true);
+
+        await SignInAsync(web);
+
+        AssertLine(await NewestAsync(web), "user_locked", "neither");
     }
 
     [Fact]
