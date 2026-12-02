@@ -68,6 +68,9 @@ internal class RedisSamlAttemptStore(IConnectionMultiplexer mux, IOptions<RedisO
         return values.Select(value => SamlAttemptJson.Read(value)).OfType<SamlAttempt>().ToList();
     }
 
+    public Task DeleteAsync(string provider, CancellationToken ct = default) =>
+        _db.KeyDeleteAsync([RingKey(provider), CounterKey(provider)]);
+
     private string RingKey(string provider) => $"{_prefix}saml_attempts:{provider}";
 
     private string CounterKey(string provider) => $"{_prefix}saml_attempts_next:{provider}";

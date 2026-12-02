@@ -20,4 +20,6 @@ internal sealed class NoOpSamlAttemptStore : IAuthStackSamlAttemptStore
 
     public Task<IReadOnlyList<SamlAttempt>> ListAsync(string provider, CancellationToken ct = default) =>
         Task.FromResult(Empty);
+
+    public Task DeleteAsync(string provider, CancellationToken ct = default) => Task.CompletedTask;
 }

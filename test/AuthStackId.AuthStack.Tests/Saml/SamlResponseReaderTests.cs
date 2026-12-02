@@ -33,7 +33,7 @@ public sealed class SamlResponseReaderTests : IDisposable
             EmailDomains = ["acme.com"],
         };
         var logger = _logs.CreateLogger(SamlEndpoints.LogCategory);
-        var provider = new SamlProvider(SamlTestIdp.ProviderId, entry, http, TimeProvider.System, logger);
+        var provider = new SamlProvider(SamlTestIdp.ProviderId, entry, new SamlOptions(), http, TimeProvider.System, logger);
         var idp = provider.GetIdpAsync().GetAwaiter().GetResult();
         return new SamlResponseReader(logger, time ?? TimeProvider.System).Read(encoded, provider, idp, SamlTestIdp.CallbackUrl);
     }

@@ -120,11 +120,7 @@ internal static class AdminEndpoints
         api.MapDelete("users/{userId}/sessions/{fingerprint}", AdminUsersEndpoints.RevokeSession);
         api.MapGet("stats", AdminStatsEndpoints.GetStats);
         api.MapPost("setup/backfill", AdminStatsEndpoints.RunBackfill);
-        api.MapGet("saml/{provider}", (
-            string provider, SamlProviders providers, IAuthStackSamlAttemptStore store, IOptions<AuthStackOptions> options,
-            TimeProvider time, HttpContext context) =>
-            AdminSamlEndpoints.GetProvider(provider, prefix, providers, store, options, time, context));
-        api.MapGet("saml/{provider}/attempts/{reference}", AdminSamlEndpoints.FindAttempt);
+        AdminSamlEndpoints.Map(api, prefix);
     }
 
     // ── Page and assets ──────────────────────────────────────────────────────────

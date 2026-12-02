@@ -3,8 +3,9 @@ using Microsoft.Playwright;
 namespace AuthStackId.AuthStack.BrowserTests;
 
 /// <summary>SAML sign-in in Chromium against Keycloak: from the app, as a new person and a returning one,
-/// with a signed response, a signed assertion and a persistent NameID, and from Keycloak's tile, which the
-/// callback restarts as a sign-in from the app.</summary>
+/// with a signed response, a signed assertion and a persistent NameID, from Keycloak's tile, which the
+/// callback restarts as a sign-in from the app, and through "Sign in with SSO" to a provider added in the
+/// admin area.</summary>
 /// <remarks>
 /// Keycloak is on another site than the app (<see cref="KeycloakServer"/>), so each response reaches the
 /// callback as a cross-site form post, and only a <c>SameSite=None</c> CSRF cookie goes with it. One test
@@ -52,7 +53,7 @@ public sealed class SamlBrowserTests
     public async Task A_new_person_signs_in_through_a_signed_response_and_registers()
     {
         KeycloakServer.SkipUnlessConfigured();
-        await using var app = await SamlTestApp.StartAsync();
+        await using var app = await SamlTestApp.StartAsync("kc-response");
         var (playwright, browser) = await LaunchAsync();
         using (playwright)
         await using (browser)
@@ -65,7 +66,7 @@ public sealed class SamlBrowserTests
     public async Task A_returning_person_signs_in_through_a_signed_assertion()
     {
         KeycloakServer.SkipUnlessConfigured();
-        await using var app = await SamlTestApp.StartAsync();
+        await using var app = await SamlTestApp.StartAsync("kc-assertion");
         var (playwright, browser) = await LaunchAsync();
         using (playwright)
         await using (browser)
@@ -78,7 +79,7 @@ public sealed class SamlBrowserTests
     public async Task A_persistent_name_id_signs_in_by_its_address_attribute()
     {
         KeycloakServer.SkipUnlessConfigured();
-        await using var app = await SamlTestApp.StartAsync();
+        await using var app = await SamlTestApp.StartAsync("kc-persistent");
         var (playwright, browser) = await LaunchAsync();
         using (playwright)
         await using (browser)
@@ -91,7 +92,7 @@ public sealed class SamlBrowserTests
     public async Task A_tile_click_at_the_idp_ends_signed_in_through_the_restart()
     {
         KeycloakServer.SkipUnlessConfigured();
-        await using var app = await SamlTestApp.StartAsync();
+        await using var app = await SamlTestApp.StartAsync("kc-response");
         var (playwright, browser) = await LaunchAsync();
         using (playwright)
         await using (browser)
@@ -113,7 +114,7 @@ public sealed class SamlBrowserTests
     public async Task A_response_for_another_audience_shows_a_reference_that_finds_its_attempt()
     {
         KeycloakServer.SkipUnlessConfigured();
-        await using var app = await SamlTestApp.StartAsync();
+        await using var app = await SamlTestApp.StartAsync(SamlTestApp.WrongAudience);
         var (playwright, browser) = await LaunchAsync();
         using (playwright)
         await using (browser)
@@ -136,6 +137,35 @@ public sealed class SamlBrowserTests
             Assert.Contains(
                 "http://localhost:5299/saml/kc-elsewhere",
                 attempt.GetProperty("facts").GetProperty("audiences").EnumerateArray().Select(a => a.GetString()));
+        }
+    }
+
+    [SkippableFact]
+    public async Task A_provider_added_through_the_admin_api_signs_in_through_sign_in_with_sso()
+    {
+        KeycloakServer.SkipUnlessConfigured();
+        await using var app = await SamlTestApp.StartAsync(null);
+        await app.AddStoredProviderAsync();
+        var (playwright, browser) = await LaunchAsync();
+        using (playwright)
+        await using (browser)
+        {
+            var context = await browser.NewContextAsync();
+            var page = await context.NewPageAsync();
+            await page.GotoAsync($"{SamlTestApp.Url}/sign-in");
+
+            // A domain no provider has finds none.
+            await page.Locator("#email").FillAsync("eve@elsewhere.test");
+            await page.Locator("#sso").ClickAsync();
+            await Assertions.Expect(page.Locator("#message")).ToHaveTextAsync("sso_not_found");
+
+            // Ann's domain finds the provider added through the admin API, whose login sends her to Keycloak.
+            await page.Locator("#email").FillAsync("ann@acme.test");
+            await page.Locator("#sso").ClickAsync();
+            await SignInAtKeycloakAsync(page, "ann");
+
+            Assert.Equal("signed-in:returning", await OutcomeAsync(page));
+            Assert.Contains(app.Logs.Lines, line => line.Contains($"SAML AuthnRequest") && line.Contains(SamlTestApp.Stored));
         }
     }
 }

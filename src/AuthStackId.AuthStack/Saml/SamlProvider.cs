@@ -2,6 +2,7 @@ using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using AuthStackId.AuthStack.Configuration;
 using AuthStackId.AuthStack.Providers;
+using AuthStackId.AuthStack.Storage;
 using ITfoxtec.Identity.Saml2;
 using ITfoxtec.Identity.Saml2.Schemas;
 using ITfoxtec.Identity.Saml2.Schemas.Metadata;
@@ -10,8 +11,9 @@ using Microsoft.IdentityModel.Tokens.Saml2;
 
 namespace AuthStackId.AuthStack.Saml;
 
-/// <summary>One SAML identity provider the app signs in with: its entry's settings, the IdP's metadata,
-/// fetched and kept, and the documents the app sends it.</summary>
+/// <summary>One SAML identity provider the app signs in with: its setup, from a SAML entry in the settings
+/// or a provider added in the admin area, the IdP's metadata, fetched and kept, and the documents the app
+/// sends it.</summary>
 /// <remarks>
 /// Not an <see cref="Providers.IAuthStackOAuthProvider"/>: SAML has no code exchange, and the IdP returns
 /// the browser with a form post. The routes are <c>SamlEndpoints</c>, and every one of them finds a
@@ -32,17 +34,29 @@ internal sealed class SamlProvider
     // Swapped whole, as one reference, so a read without the lock never sees half of a refresh.
     private FetchedIdp? _fetched;
 
-    internal SamlProvider(string id, ProviderEntry entry, IHttpClientFactory http, TimeProvider time, ILogger logger)
+    /// <param name="id">The provider's id.</param>
+    /// <param name="entry">Its setup. A stored provider's is made from its record (<see cref="SamlProviders"/>).</param>
+    /// <param name="app">The app-wide SAML settings: the entity ID, and the signing certificate and key, for
+    /// an entry that doesn't set them, which a stored provider never does.</param>
+    /// <param name="stored">The record of a provider added in the admin area; null for one from the settings.</param>
+    internal SamlProvider(
+        string id, ProviderEntry entry, SamlOptions app, IHttpClientFactory http, TimeProvider time, ILogger logger,
+        StoredSamlProvider? stored = null)
     {
         Id = id;
         Entry = entry;
+        Stored = stored;
         _http = http;
         _time = time;
         _logger = logger;
-        SpEntityId = entry.SpEntityId ?? string.Empty;
+        SpEntityId = (string.IsNullOrWhiteSpace(entry.SpEntityId) ? app.SpEntityId : entry.SpEntityId) ?? string.Empty;
         EmailDomains = SamlEmailDomains.Of(entry.EmailDomains);
         NameIdFormat = SamlNameIdFormats.FromSetting(entry.NameIdFormat);
-        if (entry.SignRequests && SamlCertificates.TryReadSigningPair(entry.SpCertificate, entry.SpPrivateKey, out var signing))
+        // The entry's own pair when it sets either half, which startup checks; else the app's.
+        var (certificatePem, keyPem) = string.IsNullOrWhiteSpace(entry.SpCertificate) && string.IsNullOrWhiteSpace(entry.SpPrivateKey)
+            ? (app.SpCertificate, app.SpPrivateKey)
+            : (entry.SpCertificate, entry.SpPrivateKey);
+        if (entry.SignRequests && SamlCertificates.TryReadSigningPair(certificatePem, keyPem, out var signing))
         {
             SigningCertificate = signing;
             using var ecdsa = signing.GetECDsaPublicKey();
@@ -61,6 +75,12 @@ internal sealed class SamlProvider
 
     /// <summary>The entry's settings.</summary>
     public ProviderEntry Entry { get; }
+
+    /// <summary>The record of a provider added in the admin area; null for a SAML entry of the settings.</summary>
+    public StoredSamlProvider? Stored { get; }
+
+    /// <summary>The name the admin area shows: a stored provider's own, else the id.</summary>
+    public string Name => Stored?.Name ?? Id;
 
     /// <summary>The URI that names the app to the IdP: the AuthnRequest's issuer, and the audience an
     /// assertion must name.</summary>
@@ -107,9 +127,10 @@ internal sealed class SamlProvider
                 Volatile.Write(ref _fetched, new FetchedIdp(idp, _time.GetUtcNow()));
                 return idp;
             }
-            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or SamlMetadataException
+            catch (Exception ex) when (ex is HttpRequestException or SamlMetadataException
                                            or System.Xml.XmlException or Saml2RequestException or ArgumentException
-                                           or FormatException or System.Security.Cryptography.CryptographicException)
+                                           or FormatException or System.Security.Cryptography.CryptographicException
+                                       || (ex is OperationCanceledException && !cancellationToken.IsCancellationRequested))
             {
                 _logger.LogError(
                     ex, "Could not fetch the metadata of SAML provider {Provider} from {MetadataUrl}",
@@ -195,12 +216,17 @@ internal sealed class SamlProvider
 
     private async Task<SamlIdp> FetchAsync(CancellationToken cancellationToken)
     {
-        var client = _http.CreateClient(ProviderHttpClient.NameFor(Id));
+        // A provider of the settings has a client of its own, registered with its timeout. One added in the
+        // admin area came after the clients were registered, so it shares one with no timeout, and the
+        // timeout is the token's. Either way the fetch, the body included, ends at HttpTimeoutSeconds.
+        var client = _http.CreateClient(Stored is null ? ProviderHttpClient.NameFor(Id) : ProviderHttpClient.StoredSaml);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(Entry.HttpTimeoutSeconds));
         using var response = await client
-            .GetAsync(Entry.MetadataUrl, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
+            .GetAsync(Entry.MetadataUrl, HttpCompletionOption.ResponseHeadersRead, timeout.Token)
             .ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
-        var xml = await ReadBoundedAsync(response.Content, cancellationToken).ConfigureAwait(false);
+        var xml = await ReadBoundedAsync(response.Content, timeout.Token).ConfigureAwait(false);
 
         var entity = new EntityDescriptor().ReadIdPSsoDescriptor(xml);
         var descriptor = entity.IdPSsoDescriptor

@@ -51,6 +51,10 @@ public static class AuthStackErrorCodes
     /// for the IT admin testing the setup.</summary>
     public const string ProviderSetupError = "provider_setup_error";
 
+    /// <summary>No SAML provider that is on has the address's domain, so there is no single sign-on for it:
+    /// <c>/saml/discover</c> answers it with a 404.</summary>
+    public const string SsoNotFound = "sso_not_found";
+
     /// <summary>The magic link is expired, already used, or unknown. One code for all three.</summary>
     public const string LinkExpired = "link_expired";
 

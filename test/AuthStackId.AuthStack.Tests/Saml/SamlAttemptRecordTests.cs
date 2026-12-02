@@ -19,7 +19,7 @@ namespace AuthStackId.AuthStack.Tests.Saml;
 public sealed class SamlAttemptRecordTests : IDisposable
 {
     private const string Login = "/authstack/saml/acme/login";
-    private const string Page = "/authstack/admin/api/saml/acme";
+    private const string Page = "/authstack/admin/api/saml/providers/acme";
 
     private readonly SamlTestIdp _idp = SamlTestIdp.Create();
     private readonly TestTimeProvider _clock = new();
@@ -207,7 +207,7 @@ public sealed class SamlAttemptRecordTests : IDisposable
         using var admin = web.CreateBareClient();
         admin.DefaultRequestHeaders.Authorization = new("Bearer", await web.IssueAdminTokenAsync());
 
-        Assert.Equal(HttpStatusCode.NotFound, (await admin.GetAsync("/authstack/admin/api/saml/nobody")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await admin.GetAsync("/authstack/admin/api/saml/providers/nobody")).StatusCode);
     }
 
     // ── The reference ─────────────────────────────────────────────────────────

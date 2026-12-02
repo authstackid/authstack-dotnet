@@ -14,6 +14,11 @@ public static class AuthStackBuilderRedisExtensions
     /// passkey challenges, and the record of SAML attempts).
     /// Future ephemeral store types are automatically covered by this call.
     /// <para>
+    /// Also the store of the SAML providers added in the admin area, which are kept for good, unless a store
+    /// call made before this one registered one: the users' store, such as <c>AddUserStoreEfCore</c>, keeps
+    /// them then, whichever is called first. A Redis that keeps them must persist its data.
+    /// </para>
+    /// <para>
     /// The app must separately register <c>IConnectionMultiplexer</c> in DI before building the
     /// service provider — typically:
     /// <code>services.AddSingleton&lt;IConnectionMultiplexer&gt;(ConnectionMultiplexer.Connect(...));</code>
@@ -40,6 +45,8 @@ public static class AuthStackBuilderRedisExtensions
         builder.Services.AddSingleton<IAuthStackMagicLinkStore, RedisMagicLinkStore>();
         builder.Services.AddSingleton<IAuthStackChallengeStore, RedisChallengeStore>();
         builder.Services.AddSingleton<IAuthStackSamlAttemptStore, RedisSamlAttemptStore>();
+        // TryAdd: a durable store called before keeps the providers, and one called after replaces this.
+        builder.Services.TryAddSingleton<IAuthStackSamlProviderStore, RedisSamlProviderStore>();
         return builder;
     }
 }

@@ -28,6 +28,7 @@ public class JsonBodyTests
         ("POST", "/authstack/passkey/register/complete"),
         ("POST", "/authstack/passkey/login/complete"),
         ("PATCH", "/authstack/passkey/devices/any-credential"),
+        ("POST", "/authstack/saml/discover"),
     ];
 
     private static readonly string[] BadBodyKinds = ["none", "empty", "text/plain", "unparseable", "an array", "null", "UTF-16", "invalid UTF-8"];

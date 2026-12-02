@@ -13,6 +13,7 @@ internal readonly record struct DynamoTestTable(
     string Name, string HashKey, bool HasUserIdIndex = false, bool HasEmailIndex = false, string? RangeKey = null)
 {
     public static DynamoTestTable SamlAttempts { get; } = new("authstack-saml-attempts", "provider", RangeKey: "slot");
+    public static DynamoTestTable SamlProviders { get; } = new("authstack-saml-providers", "id");
     public static DynamoTestTable PasskeyChallenges { get; } = new("authstack-passkey-challenges", "challengeId");
     public static DynamoTestTable PasskeyCredentials { get; } = new("authstack-passkey-credentials", "credentialId", HasUserIdIndex: true);
     public static DynamoTestTable States { get; } = new("authstack-states", "stateToken");

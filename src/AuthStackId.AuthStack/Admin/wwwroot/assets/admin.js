@@ -207,6 +207,22 @@ var AuthStackAdmin = (function (exports) {
                 return { ok: false, status: res.status };
             return { ok: true, data: undefined };
         }
+        /** POSTs or PUTs a JSON body and decodes the answer, a refusal's included, for a form that shows
+         *  what each field was refused for. */
+        async sendJson(method, path, body) {
+            const res = await this.authFetch(path, {
+                method,
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(body),
+            });
+            if (res === null)
+                return { ok: false, status: 401, refusal: null };
+            const answer = await res.json().catch(() => null);
+            if (res.ok)
+                return { ok: true, status: res.status, data: answer };
+            const refusal = answer && typeof answer === 'object' && 'message' in answer ? answer : null;
+            return { ok: false, status: res.status, refusal };
+        }
         postJson(path, body) {
             return this.writeJson('POST', path, body);
         }
@@ -231,8 +247,15 @@ var AuthStackAdmin = (function (exports) {
             return { page: 'users' };
         if (parts[0] === 'config')
             return { page: 'config' };
+        // The add form has a top-level path of its own: any word under /saml/ could be a provider's id.
+        if (parts[0] === 'saml-add')
+            return { page: 'saml-add' };
+        if (parts[0] === 'saml' && parts[1] && parts[2] === 'edit')
+            return { page: 'saml-edit', providerId: decodeSegment(parts[1]) };
         if (parts[0] === 'saml' && parts[1])
             return { page: 'saml', providerId: decodeSegment(parts[1]) };
+        if (parts[0] === 'saml')
+            return { page: 'saml-list' };
         return { page: 'dashboard' };
     }
     // An address can be typed or mangled by hand. A stray `%` is not a valid escape and makes
@@ -1090,7 +1113,7 @@ var AuthStackAdmin = (function (exports) {
         t$1('admin-config-page')
     ], AdminConfigPage);
 
-    var _AdminSamlPage_providerId_accessor_storage, _AdminSamlPage__page_accessor_storage, _AdminSamlPage__loading_accessor_storage, _AdminSamlPage__error_accessor_storage, _AdminSamlPage__notFound_accessor_storage, _AdminSamlPage__referenceInput_accessor_storage, _AdminSamlPage__found_accessor_storage, _AdminSamlPage__findError_accessor_storage;
+    var _AdminSamlPage_providerId_accessor_storage, _AdminSamlPage__page_accessor_storage, _AdminSamlPage__loading_accessor_storage, _AdminSamlPage__error_accessor_storage, _AdminSamlPage__notFound_accessor_storage, _AdminSamlPage__referenceInput_accessor_storage, _AdminSamlPage__found_accessor_storage, _AdminSamlPage__findError_accessor_storage, _AdminSamlPage__working_accessor_storage, _AdminSamlPage__actionError_accessor_storage;
     var AdminSamlPage_1;
     const OUTCOME_LABELS = {
         signed_in: 'Signed in',
@@ -1124,7 +1147,8 @@ var AuthStackAdmin = (function (exports) {
     /**
      * One SAML provider: the values to give the IdP, what the app trusts, and the record of recent
      * sign-in attempts, each refused or unanswered one with the side to fix and what to change. An
-     * attempt is found by the reference its error screen showed the customer's IT admin.
+     * attempt is found by the reference its error screen showed the customer's IT admin. A provider added
+     * here is edited, turned off and on, and deleted here; one from the settings is changed there.
      */
     let AdminSamlPage = AdminSamlPage_1 = class AdminSamlPage extends i$1 {
         constructor() {
@@ -1137,6 +1161,8 @@ var AuthStackAdmin = (function (exports) {
             _AdminSamlPage__referenceInput_accessor_storage.set(this, '');
             _AdminSamlPage__found_accessor_storage.set(this, null);
             _AdminSamlPage__findError_accessor_storage.set(this, null);
+            _AdminSamlPage__working_accessor_storage.set(this, false);
+            _AdminSamlPage__actionError_accessor_storage.set(this, null);
         }
         get providerId() { return __classPrivateFieldGet(this, _AdminSamlPage_providerId_accessor_storage, "f"); }
         set providerId(value) { __classPrivateFieldSet(this, _AdminSamlPage_providerId_accessor_storage, value, "f"); }
@@ -1154,6 +1180,10 @@ var AuthStackAdmin = (function (exports) {
         set _found(value) { __classPrivateFieldSet(this, _AdminSamlPage__found_accessor_storage, value, "f"); }
         get _findError() { return __classPrivateFieldGet(this, _AdminSamlPage__findError_accessor_storage, "f"); }
         set _findError(value) { __classPrivateFieldSet(this, _AdminSamlPage__findError_accessor_storage, value, "f"); }
+        get _working() { return __classPrivateFieldGet(this, _AdminSamlPage__working_accessor_storage, "f"); }
+        set _working(value) { __classPrivateFieldSet(this, _AdminSamlPage__working_accessor_storage, value, "f"); }
+        get _actionError() { return __classPrivateFieldGet(this, _AdminSamlPage__actionError_accessor_storage, "f"); }
+        set _actionError(value) { __classPrivateFieldSet(this, _AdminSamlPage__actionError_accessor_storage, value, "f"); }
         createRenderRoot() {
             return this;
         }
@@ -1162,6 +1192,7 @@ var AuthStackAdmin = (function (exports) {
                 this._page = null;
                 this._found = null;
                 this._findError = null;
+                this._actionError = null;
             }
         }
         updated(changed) {
@@ -1175,7 +1206,7 @@ var AuthStackAdmin = (function (exports) {
             this._loading = true;
             this._error = null;
             this._notFound = false;
-            const result = await adminApi.getJson(`/admin/api/saml/${encodeURIComponent(providerId)}`);
+            const result = await adminApi.getJson(`/admin/api/saml/providers/${encodeURIComponent(providerId)}`);
             if (providerId !== this.providerId)
                 return;
             this._loading = false;
@@ -1195,7 +1226,7 @@ var AuthStackAdmin = (function (exports) {
                 return;
             this._found = null;
             this._findError = null;
-            const result = await adminApi.getJson(`/admin/api/saml/${encodeURIComponent(this.providerId)}/attempts/${encodeURIComponent(reference)}`);
+            const result = await adminApi.getJson(`/admin/api/saml/providers/${encodeURIComponent(this.providerId)}/attempts/${encodeURIComponent(reference)}`);
             if (result.ok)
                 this._found = result.data;
             else
@@ -1206,8 +1237,44 @@ var AuthStackAdmin = (function (exports) {
         _onReferenceInput(e) {
             this._referenceInput = e.target.value;
         }
-        _backToConfig(e) {
-            adminLinkClick(e, '/config');
+        _backToList(e) {
+            adminLinkClick(e, '/saml');
+        }
+        _onEdit(e) {
+            adminLinkClick(e, `/saml/${encodeURIComponent(this.providerId)}/edit`);
+        }
+        async _onToggle() {
+            const page = this._page;
+            if (this._working || !page)
+                return;
+            const action = page.enabled ? 'disable' : 'enable';
+            if (page.enabled && !window.confirm(`Turn ${page.name} off? People can't sign in with it until it is on again. Its setup and its record of attempts stay.`))
+                return;
+            this._working = true;
+            this._actionError = null;
+            const result = await adminApi.postJson(`/admin/api/saml/providers/${encodeURIComponent(page.id)}/${action}`);
+            this._working = false;
+            if (result.ok) {
+                void this._load();
+                return;
+            }
+            this._actionError = `Could not turn this provider ${page.enabled ? 'off' : 'on'} (${result.status}).`;
+        }
+        async _onDelete() {
+            const page = this._page;
+            if (this._working || !page)
+                return;
+            if (!window.confirm(`Delete ${page.name}? Its setup and its record of attempts go. The accounts made through it stay, and can sign in another way.`))
+                return;
+            this._working = true;
+            this._actionError = null;
+            const result = await adminApi.deleteJson(`/admin/api/saml/providers/${encodeURIComponent(page.id)}`);
+            this._working = false;
+            if (result.ok) {
+                adminNavigate('/saml');
+                return;
+            }
+            this._actionError = `Could not delete this provider (${result.status}).`;
         }
         static _formatDate(iso) {
             if (!iso)
@@ -1217,8 +1284,8 @@ var AuthStackAdmin = (function (exports) {
         }
         render() {
             return b `
-            <a href=${adminHref('/config')} @click=${this._backToConfig}>&larr; Config</a>
-            <h1>SAML: ${this.providerId}</h1>
+            <a href=${adminHref('/saml')} @click=${this._backToList}>&larr; SAML</a>
+            <h1>SAML: ${this._page?.name ?? this.providerId}</h1>
 
             ${this._loading ? b `<p>Loading…</p>` : A}
             ${this._notFound ? b `<p>No SAML provider with this id.</p>` : A}
@@ -1228,6 +1295,8 @@ var AuthStackAdmin = (function (exports) {
         }
         _content(page) {
             return b `
+            ${this._about(page)}
+
             <section class="rl-column rl-gap-s">
                 <h2>Give these to the IdP</h2>
                 <dl class="admin-profile">
@@ -1312,6 +1381,35 @@ var AuthStackAdmin = (function (exports) {
             </section>
         `;
         }
+        /** Where the provider comes from, whether it is on, and what can be done with it here. */
+        _about(page) {
+            const stored = page.stored;
+            return b `
+            <section class="rl-column rl-gap-s">
+                <dl class="admin-profile">
+                    <dt>Id</dt><dd><code>${page.id}</code></dd>
+                    <dt>Source</dt><dd>${stored ? 'Added here' : 'The app\'s settings, where it is changed'}</dd>
+                    <dt>Sign-in</dt><dd>${page.enabled
+            ? b `<span class="admin-status">On</span>`
+            : b `<span class="admin-status admin-status--locked">Off</span> — people can't sign in with it`}</dd>
+                    ${stored ? b `
+                        <dt>Added</dt><dd>${AdminSamlPage_1._formatDate(stored.createdAt)} by ${stored.createdBy}</dd>
+                        <dt>Last changed</dt><dd>${AdminSamlPage_1._formatDate(stored.updatedAt)} by ${stored.updatedBy}</dd>
+                    ` : A}
+                </dl>
+                ${stored ? b `
+                    <div class="rl-row rl-gap-s">
+                        <a class="admin-btn" href=${adminHref(`/saml/${encodeURIComponent(page.id)}/edit`)} @click=${this._onEdit}>Edit</a>
+                        <button class="admin-btn ${page.enabled ? 'admin-btn--danger' : ''}" ?disabled=${this._working} @click=${this._onToggle}>
+                            ${page.enabled ? 'Turn off' : 'Turn on'}
+                        </button>
+                        <button class="admin-btn admin-btn--danger" ?disabled=${this._working} @click=${this._onDelete}>Delete</button>
+                    </div>
+                ` : A}
+                ${this._actionError ? b `<p role="alert">${this._actionError}</p>` : A}
+            </section>
+        `;
+        }
         _attemptsHead() {
             return b `
             <thead><tr><th>When</th><th>Outcome</th><th>Side to fix</th><th>What to change</th><th>Reference</th></tr></thead>
@@ -1373,6 +1471,8 @@ var AuthStackAdmin = (function (exports) {
     _AdminSamlPage__referenceInput_accessor_storage = new WeakMap();
     _AdminSamlPage__found_accessor_storage = new WeakMap();
     _AdminSamlPage__findError_accessor_storage = new WeakMap();
+    _AdminSamlPage__working_accessor_storage = new WeakMap();
+    _AdminSamlPage__actionError_accessor_storage = new WeakMap();
     __decorate([
         n({ type: String })
     ], AdminSamlPage.prototype, "providerId", null);
@@ -1397,9 +1497,534 @@ var AuthStackAdmin = (function (exports) {
     __decorate([
         r()
     ], AdminSamlPage.prototype, "_findError", null);
+    __decorate([
+        r()
+    ], AdminSamlPage.prototype, "_working", null);
+    __decorate([
+        r()
+    ], AdminSamlPage.prototype, "_actionError", null);
     AdminSamlPage = AdminSamlPage_1 = __decorate([
         t$1('admin-saml-page')
     ], AdminSamlPage);
+
+    var _AdminSamlListPage__list_accessor_storage, _AdminSamlListPage__error_accessor_storage;
+    var AdminSamlListPage_1;
+    /** Where a provider's page is, below the area's root. */
+    function samlPath(id) {
+        return `/saml/${encodeURIComponent(id)}`;
+    }
+    /**
+     * Every SAML provider: those in the app's settings, which are changed there, and those added here, each
+     * with its email domains, whether people may sign in with it, and how its last sign-in attempt went.
+     */
+    let AdminSamlListPage = AdminSamlListPage_1 = class AdminSamlListPage extends i$1 {
+        constructor() {
+            super(...arguments);
+            _AdminSamlListPage__list_accessor_storage.set(this, null);
+            _AdminSamlListPage__error_accessor_storage.set(this, null);
+        }
+        get _list() { return __classPrivateFieldGet(this, _AdminSamlListPage__list_accessor_storage, "f"); }
+        set _list(value) { __classPrivateFieldSet(this, _AdminSamlListPage__list_accessor_storage, value, "f"); }
+        get _error() { return __classPrivateFieldGet(this, _AdminSamlListPage__error_accessor_storage, "f"); }
+        set _error(value) { __classPrivateFieldSet(this, _AdminSamlListPage__error_accessor_storage, value, "f"); }
+        createRenderRoot() {
+            return this;
+        }
+        connectedCallback() {
+            super.connectedCallback();
+            void this._load();
+        }
+        async _load() {
+            const result = await adminApi.getJson('/admin/api/saml/providers');
+            if (result.ok)
+                this._list = result.data;
+            else
+                this._error = `Could not load the SAML providers (${result.status}).`;
+        }
+        _onAdd(e) {
+            adminLinkClick(e, '/saml-add');
+        }
+        _onProvider(e) {
+            adminLinkClick(e, samlPath(e.currentTarget.dataset.providerId));
+        }
+        static _formatDate(iso) {
+            const d = new Date(iso);
+            return Number.isNaN(d.getTime()) ? iso : d.toLocaleString();
+        }
+        render() {
+            return b `
+            <h1>SAML</h1>
+            ${this._error ? b `<p role="alert">${this._error}</p>` : A}
+            ${this._list ? this._content(this._list) : this._error ? A : b `<p>Loading…</p>`}
+        `;
+        }
+        _content(list) {
+            return b `
+            <section class="rl-column rl-gap-s">
+                <p class="rl-color-text-muted">
+                    The identity providers people sign in with through SAML. Those from the app's settings are
+                    changed there. People sign in with any of them by typing their address: its domain picks the
+                    provider.
+                </p>
+                <div class="rl-row rl-gap-m rl-align-center">
+                    ${list.canAdd
+            ? b `<a class="admin-btn" href=${adminHref('/saml-add')} @click=${this._onAdd}>Add a SAML provider</a>`
+            : b `<p class="admin-setup-banner">${list.cannotAddReason}</p>`}
+                </div>
+            </section>
+
+            ${list.providers.length === 0 ? b `<p>No SAML providers yet.</p>` : b `
+                <table class="admin-table">
+                    <thead>
+                        <tr><th>Provider</th><th>Source</th><th>Email domains</th><th>Sign-in</th><th>Last attempt</th></tr>
+                    </thead>
+                    <tbody>
+                        ${list.providers.map(p => b `
+                            <tr>
+                                <td>
+                                    <a href=${adminHref(samlPath(p.id))} data-provider-id=${p.id} @click=${this._onProvider}>${p.name}</a>
+                                    ${p.name !== p.id ? b `<div class="rl-color-text-muted"><code>${p.id}</code></div>` : A}
+                                </td>
+                                <td>${p.source === 'settings' ? 'Settings' : 'Added here'}</td>
+                                <td>${p.emailDomains.join(', ')}</td>
+                                <td>${p.enabled
+            ? b `<span class="admin-status">On</span>`
+            : b `<span class="admin-status admin-status--locked">Off</span>`}</td>
+                                <td>${p.lastAttempt
+            ? b `${outcomeLabel(p.lastAttempt.outcome, p.lastAttempt.reason)}
+                                        <div class="rl-color-text-muted">${AdminSamlListPage_1._formatDate(p.lastAttempt.at)}</div>`
+            : '—'}</td>
+                            </tr>
+                        `)}
+                    </tbody>
+                </table>
+            `}
+        `;
+        }
+    };
+    _AdminSamlListPage__list_accessor_storage = new WeakMap();
+    _AdminSamlListPage__error_accessor_storage = new WeakMap();
+    __decorate([
+        r()
+    ], AdminSamlListPage.prototype, "_list", null);
+    __decorate([
+        r()
+    ], AdminSamlListPage.prototype, "_error", null);
+    AdminSamlListPage = AdminSamlListPage_1 = __decorate([
+        t$1('admin-saml-list-page')
+    ], AdminSamlListPage);
+
+    var _AdminSamlFormPage_providerId_accessor_storage, _AdminSamlFormPage__fields_accessor_storage, _AdminSamlFormPage__version_accessor_storage, _AdminSamlFormPage__giveToIdp_accessor_storage, _AdminSamlFormPage__canSignRequests_accessor_storage, _AdminSamlFormPage__loadError_accessor_storage, _AdminSamlFormPage__fromSettings_accessor_storage, _AdminSamlFormPage__saving_accessor_storage, _AdminSamlFormPage__errors_accessor_storage, _AdminSamlFormPage__fieldErrors_accessor_storage;
+    const EMPTY = {
+        id: '',
+        name: '',
+        enabled: true,
+        idpSource: 'metadata',
+        metadataUrl: '',
+        idpEntityId: '',
+        ssoUrl: '',
+        idpCertificate: '',
+        emailDomains: '',
+        nameIdFormat: 'emailAddress',
+        signRequests: false,
+        forceAuthn: false,
+        metadataRefreshIntervalHours: '12',
+        httpTimeoutSeconds: '60',
+    };
+    /** The form's fields from a stored provider, for an edit. */
+    function fieldsOf(stored) {
+        return {
+            id: stored.id,
+            name: stored.name,
+            enabled: stored.enabled,
+            idpSource: stored.metadataUrl ? 'metadata' : 'manual',
+            metadataUrl: stored.metadataUrl ?? '',
+            idpEntityId: stored.idpEntityId ?? '',
+            ssoUrl: stored.ssoUrl ?? '',
+            idpCertificate: stored.idpCertificate ?? '',
+            emailDomains: stored.emailDomains.join(', '),
+            nameIdFormat: stored.nameIdFormat === 'persistent' ? 'persistent' : 'emailAddress',
+            signRequests: stored.signRequests,
+            forceAuthn: stored.forceAuthn,
+            metadataRefreshIntervalHours: String(stored.metadataRefreshIntervalHours),
+            httpTimeoutSeconds: String(stored.httpTimeoutSeconds),
+        };
+    }
+    /** The fields of the Advanced section, which opens when one of them is refused. */
+    const ADVANCED = ['metadataRefreshIntervalHours', 'httpTimeoutSeconds'];
+    /**
+     * A number field as the backend reads it: null when empty, which takes its default. Text that isn't
+     * the number the field takes is undefined, for the form to refuse: sent, `NaN` would go as `null` and
+     * the backend would save its default in place of what was typed.
+     */
+    function numberOf(value, whole) {
+        const trimmed = value.trim();
+        if (trimmed === '')
+            return null;
+        const number = Number(trimmed);
+        return Number.isFinite(number) && (!whole || Number.isInteger(number)) ? number : undefined;
+    }
+    /**
+     * Adds a SAML provider, or edits one added here. The values to give the IdP come first, so the admin sets
+     * up both sides in one sitting: for a new provider, they follow the id as it is typed. The backend checks
+     * a save in full, fetching the IdP's metadata, and each refusal shows by the field it names.
+     */
+    let AdminSamlFormPage = class AdminSamlFormPage extends i$1 {
+        constructor() {
+            super(...arguments);
+            _AdminSamlFormPage_providerId_accessor_storage.set(this, '');
+            _AdminSamlFormPage__fields_accessor_storage.set(this, { ...EMPTY });
+            _AdminSamlFormPage__version_accessor_storage.set(this, null);
+            _AdminSamlFormPage__giveToIdp_accessor_storage.set(this, null);
+            _AdminSamlFormPage__canSignRequests_accessor_storage.set(this, false);
+            _AdminSamlFormPage__loadError_accessor_storage.set(this, null);
+            _AdminSamlFormPage__fromSettings_accessor_storage.set(this, false);
+            _AdminSamlFormPage__saving_accessor_storage.set(this, false);
+            _AdminSamlFormPage__errors_accessor_storage.set(this, []);
+            _AdminSamlFormPage__fieldErrors_accessor_storage.set(this, {});
+        }
+        /** The provider to edit; empty to add one. */
+        get providerId() { return __classPrivateFieldGet(this, _AdminSamlFormPage_providerId_accessor_storage, "f"); }
+        set providerId(value) { __classPrivateFieldSet(this, _AdminSamlFormPage_providerId_accessor_storage, value, "f"); }
+        get _fields() { return __classPrivateFieldGet(this, _AdminSamlFormPage__fields_accessor_storage, "f"); }
+        set _fields(value) { __classPrivateFieldSet(this, _AdminSamlFormPage__fields_accessor_storage, value, "f"); }
+        get _version() { return __classPrivateFieldGet(this, _AdminSamlFormPage__version_accessor_storage, "f"); }
+        set _version(value) { __classPrivateFieldSet(this, _AdminSamlFormPage__version_accessor_storage, value, "f"); }
+        get _giveToIdp() { return __classPrivateFieldGet(this, _AdminSamlFormPage__giveToIdp_accessor_storage, "f"); }
+        set _giveToIdp(value) { __classPrivateFieldSet(this, _AdminSamlFormPage__giveToIdp_accessor_storage, value, "f"); }
+        get _canSignRequests() { return __classPrivateFieldGet(this, _AdminSamlFormPage__canSignRequests_accessor_storage, "f"); }
+        set _canSignRequests(value) { __classPrivateFieldSet(this, _AdminSamlFormPage__canSignRequests_accessor_storage, value, "f"); }
+        get _loadError() { return __classPrivateFieldGet(this, _AdminSamlFormPage__loadError_accessor_storage, "f"); }
+        set _loadError(value) { __classPrivateFieldSet(this, _AdminSamlFormPage__loadError_accessor_storage, value, "f"); }
+        get _fromSettings() { return __classPrivateFieldGet(this, _AdminSamlFormPage__fromSettings_accessor_storage, "f"); }
+        set _fromSettings(value) { __classPrivateFieldSet(this, _AdminSamlFormPage__fromSettings_accessor_storage, value, "f"); }
+        get _saving() { return __classPrivateFieldGet(this, _AdminSamlFormPage__saving_accessor_storage, "f"); }
+        set _saving(value) { __classPrivateFieldSet(this, _AdminSamlFormPage__saving_accessor_storage, value, "f"); }
+        get _errors() { return __classPrivateFieldGet(this, _AdminSamlFormPage__errors_accessor_storage, "f"); }
+        set _errors(value) { __classPrivateFieldSet(this, _AdminSamlFormPage__errors_accessor_storage, value, "f"); }
+        get _fieldErrors() { return __classPrivateFieldGet(this, _AdminSamlFormPage__fieldErrors_accessor_storage, "f"); }
+        set _fieldErrors(value) { __classPrivateFieldSet(this, _AdminSamlFormPage__fieldErrors_accessor_storage, value, "f"); }
+        createRenderRoot() {
+            return this;
+        }
+        get _isEdit() {
+            return this.providerId !== '';
+        }
+        updated(changed) {
+            if (changed.has('providerId'))
+                void this._load();
+        }
+        async _load() {
+            this._loadError = null;
+            this._errors = [];
+            this._fieldErrors = {};
+            if (!this._isEdit) {
+                this._fields = { ...EMPTY };
+                const result = await adminApi.getJson('/admin/api/saml/providers');
+                if (!result.ok) {
+                    this._loadError = `Could not load the SAML settings (${result.status}).`;
+                    return;
+                }
+                if (!result.data.canAdd) {
+                    this._loadError = result.data.cannotAddReason;
+                    return;
+                }
+                this._giveToIdp = result.data.giveToIdp;
+                this._canSignRequests = result.data.canSignRequests;
+                return;
+            }
+            const providerId = this.providerId;
+            const result = await adminApi.getJson(`/admin/api/saml/providers/${encodeURIComponent(providerId)}`);
+            if (providerId !== this.providerId)
+                return;
+            if (!result.ok) {
+                this._loadError = result.status === 404 ? 'No SAML provider with this id.' : `Could not load this provider (${result.status}).`;
+                return;
+            }
+            if (!result.data.stored) {
+                this._fromSettings = true;
+                return;
+            }
+            this._fields = fieldsOf(result.data.stored);
+            this._version = result.data.stored.version;
+            this._giveToIdp = result.data.giveToIdp;
+            this._canSignRequests = result.data.canSignRequests;
+        }
+        _set(field, value) {
+            this._fields = { ...this._fields, [field]: value };
+        }
+        _onText(e) {
+            const input = e.target;
+            this._set(input.name, input.value);
+        }
+        _onCheck(e) {
+            const input = e.target;
+            this._set(input.name, input.checked);
+        }
+        _onSource(e) {
+            this._set('idpSource', e.target.value);
+        }
+        _onNameIdFormat(e) {
+            this._set('nameIdFormat', e.target.value);
+        }
+        async _onSubmit(e) {
+            e.preventDefault();
+            if (this._saving)
+                return;
+            const f = this._fields;
+            const hours = numberOf(f.metadataRefreshIntervalHours, false);
+            const seconds = numberOf(f.httpTimeoutSeconds, true);
+            const typos = {};
+            if (hours === undefined)
+                typos.metadataRefreshIntervalHours = ['Metadata refresh interval must be a number of hours, such as 12.'];
+            if (seconds === undefined)
+                typos.httpTimeoutSeconds = ['HTTP timeout must be a whole number of seconds, such as 60.'];
+            if (Object.keys(typos).length > 0) {
+                this._fieldErrors = typos;
+                this._errors = [`${Object.keys(typos).length === 1 ? 'One field needs' : `${Object.keys(typos).length} fields need`} a change.`];
+                return;
+            }
+            const fromMetadata = f.idpSource === 'metadata';
+            const body = {
+                id: this._isEdit ? undefined : f.id.trim(),
+                name: f.name,
+                enabled: f.enabled,
+                metadataUrl: fromMetadata ? f.metadataUrl : null,
+                idpEntityId: fromMetadata ? null : f.idpEntityId,
+                ssoUrl: fromMetadata ? null : f.ssoUrl,
+                idpCertificate: fromMetadata ? null : f.idpCertificate,
+                emailDomains: f.emailDomains.split(/[\s,;]+/).filter(Boolean),
+                nameIdFormat: f.nameIdFormat,
+                signRequests: f.signRequests,
+                forceAuthn: f.forceAuthn,
+                metadataRefreshIntervalHours: hours,
+                httpTimeoutSeconds: seconds,
+                version: this._version ?? undefined,
+            };
+            this._saving = true;
+            this._errors = [];
+            this._fieldErrors = {};
+            const result = this._isEdit
+                ? await adminApi.sendJson('PUT', `/admin/api/saml/providers/${encodeURIComponent(this.providerId)}`, body)
+                : await adminApi.sendJson('POST', '/admin/api/saml/providers', body);
+            this._saving = false;
+            if (result.ok) {
+                adminNavigate(samlPath(result.data.id));
+                return;
+            }
+            this._showRefusal(result.status, result.refusal);
+        }
+        /** Each refusal by the field it names; one that names none, or a field this form has no place for, at the top. */
+        _showRefusal(status, refusal) {
+            if (!refusal) {
+                this._errors = [`Could not save this provider (${status}).`];
+                return;
+            }
+            const byField = {};
+            const general = [];
+            for (const error of refusal.errors ?? [{ field: null, message: refusal.message }]) {
+                // "Set the metadata URL or the three" names the metadata URL; with the three shown, it goes by the first.
+                const field = error.field === 'metadataUrl' && this._fields.idpSource === 'manual' ? 'idpEntityId' : error.field;
+                if (field && this._hasField(field))
+                    (byField[field] ?? (byField[field] = [])).push(error.message);
+                else
+                    general.push(error.message);
+            }
+            this._fieldErrors = byField;
+            // The top of the form says what to fix, so the refusals by a field are counted there too.
+            const shown = Object.values(byField).flat().length;
+            this._errors = [...general, ...(shown > 0 ? [`${shown === 1 ? 'One field needs' : `${shown} fields need`} a change.`] : [])];
+        }
+        _hasField(field) {
+            if (field === 'id')
+                return !this._isEdit;
+            return field in EMPTY;
+        }
+        _onCancel(e) {
+            adminLinkClick(e, this._isEdit ? samlPath(this.providerId) : '/saml');
+        }
+        render() {
+            const back = this._isEdit ? samlPath(this.providerId) : '/saml';
+            return b `
+            <a href=${adminHref(back)} @click=${this._onCancel}>&larr; ${this._isEdit ? this.providerId : 'SAML'}</a>
+            <h1>${this._isEdit ? `Edit ${this._fields.name || this.providerId}` : 'Add a SAML provider'}</h1>
+            ${this._loadError ? b `<p role="alert">${this._loadError}</p>` : A}
+            ${this._fromSettings ? b `<p>This provider is in the app's settings, and is changed there.</p>` : A}
+            ${this._giveToIdp && !this._loadError && !this._fromSettings ? this._form(this._giveToIdp) : A}
+        `;
+        }
+        _form(give) {
+            const f = this._fields;
+            // For a new provider the URLs follow the id as it is typed.
+            const id = this._isEdit ? this.providerId : f.id.trim();
+            const withId = (url) => url.replace(/\{id\}/g, id || '{id}');
+            return b `
+            <section class="rl-column rl-gap-s">
+                <h2>1. Give these to the IdP</h2>
+                <p class="rl-color-text-muted">
+                    Set up the app at the IdP with these values${this._isEdit ? '' : ', which follow the id you choose below'}.
+                    The IdP can also import them from the SP metadata URL, once the provider is saved.
+                </p>
+                <dl class="admin-profile">
+                    <dt>Entity ID</dt><dd><code>${give.spEntityId}</code></dd>
+                    <dt>Callback URL</dt><dd>${give.callbackUrls.map(url => b `<div><code>${withId(url)}</code></div>`)}</dd>
+                    <dt>SP metadata</dt><dd>${give.metadataUrls.map(url => b `<div><code>${withId(url)}</code></div>`)}</dd>
+                </dl>
+            </section>
+
+            <form class="admin-form rl-column rl-gap-m rl-width-m" novalidate @submit=${this._onSubmit}>
+                <h2>2. The provider</h2>
+                ${this._errors.length > 0 ? b `
+                    <div class="admin-form__errors" role="alert">
+                        ${this._errors.map(error => b `<p>${error}</p>`)}
+                    </div>
+                ` : A}
+
+                ${this._isEdit ? A : this._text('id', 'Id', 'Lower-case letters, digits and hyphens, such as acme. It is part of the URLs above and never changes.')}
+                ${this._text('name', 'Name', 'The name this list shows, such as the customer\'s.')}
+
+                <fieldset class="admin-fieldset rl-column rl-gap-s">
+                    <legend>The IdP</legend>
+                    <label class="rl-row rl-gap-s rl-align-center">
+                        <input type="radio" name="idpSource" value="metadata" .checked=${f.idpSource === 'metadata'} @change=${this._onSource}>
+                        From its metadata URL
+                    </label>
+                    <label class="rl-row rl-gap-s rl-align-center">
+                        <input type="radio" name="idpSource" value="manual" .checked=${f.idpSource === 'manual'} @change=${this._onSource}>
+                        Typed in, for an IdP without a metadata URL
+                    </label>
+                    ${f.idpSource === 'metadata'
+            ? this._text('metadataUrl', 'Metadata URL', 'The URL the IdP gives for its SAML metadata. It is fetched when you save.')
+            : b `
+                            ${this._text('idpEntityId', 'IdP entity ID', 'The IdP\'s issuer.')}
+                            ${this._text('ssoUrl', 'IdP sign-in URL', 'Where the IdP takes sign-in requests (HTTP-Redirect binding).')}
+                            ${this._text('idpCertificate', 'IdP certificate', 'The IdP\'s signing certificate, PEM or the base64 the IdP shows.', true)}
+                        `}
+                </fieldset>
+
+                ${this._text('emailDomains', 'Email domains', 'The address domains this IdP signs in, separated by commas, such as acme.com. People type their address to sign in, and its domain picks the provider, so a domain belongs to one provider.')}
+
+                ${this._field('nameIdFormat', 'NameID format', b `
+                    <select id="saml-form-nameIdFormat" class="admin-select" .value=${f.nameIdFormat} @change=${this._onNameIdFormat}
+                        aria-describedby=${this._describedBy('nameIdFormat')}>
+                        <option value="emailAddress" ?selected=${f.nameIdFormat === 'emailAddress'}>Email address</option>
+                        <option value="persistent" ?selected=${f.nameIdFormat === 'persistent'}>Persistent, with the address in an attribute</option>
+                    </select>
+                `, 'How the IdP names the person. Most send their email address.')}
+
+                ${this._check('signRequests', 'Sign requests', this._canSignRequests
+            ? 'Signs each sign-in request with the app\'s certificate. Only if the IdP asks for it.'
+            : 'The app has no signing certificate and key in its settings (AuthStack:Saml), so it can\'t sign requests.', !this._canSignRequests && !f.signRequests)}
+                ${this._check('forceAuthn', 'Ask the IdP to sign in again', 'Even when the person has a session there.')}
+                ${this._check('enabled', 'On', 'People may sign in with it. Off, it refuses sign-in and isn\'t found by its domain.')}
+
+                <details ?open=${ADVANCED.some(field => this._fieldErrors[field])}>
+                    <summary>Advanced</summary>
+                    <div class="rl-column rl-gap-m">
+                        ${this._text('metadataRefreshIntervalHours', 'Metadata refresh interval, in hours', 'How long the IdP\'s metadata is kept before it is fetched again.')}
+                        ${this._text('httpTimeoutSeconds', 'HTTP timeout, in seconds', 'How long a request to the IdP may take.')}
+                    </div>
+                </details>
+
+                <div class="rl-row rl-gap-m rl-align-center">
+                    <button type="submit" class="admin-btn admin-btn--primary" ?disabled=${this._saving}>
+                        ${this._saving ? 'Saving…' : this._isEdit ? 'Save changes' : 'Add provider'}
+                    </button>
+                    <a href=${adminHref(this._isEdit ? samlPath(this.providerId) : '/saml')} @click=${this._onCancel}>Cancel</a>
+                </div>
+            </form>
+        `;
+        }
+        _describedBy(field) {
+            return `saml-form-${field}-hint${this._fieldErrors[field] ? ` saml-form-${field}-error` : ''}`;
+        }
+        _field(field, label, control, hint) {
+            const errors = this._fieldErrors[field];
+            return b `
+            <div class="admin-field rl-column rl-gap-xs">
+                <label for=${`saml-form-${field}`}>${label}</label>
+                ${control}
+                ${hint ? b `<p class="admin-field__hint" id=${`saml-form-${field}-hint`}>${hint}</p>` : A}
+                ${errors ? b `
+                    <div class="admin-field__error" id=${`saml-form-${field}-error`}>
+                        ${errors.map(error => b `<p>${error}</p>`)}
+                    </div>
+                ` : A}
+            </div>
+        `;
+        }
+        _text(field, label, hint, multiline = false) {
+            const value = this._fields[field];
+            const invalid = this._fieldErrors[field] ? 'true' : 'false';
+            const control = multiline
+                ? b `<textarea id=${`saml-form-${field}`} name=${field} class="admin-input" rows="6" .value=${value}
+                    aria-invalid=${invalid} aria-describedby=${this._describedBy(field)} @input=${this._onText}></textarea>`
+                : b `<input id=${`saml-form-${field}`} name=${field} class="admin-input" type="text" .value=${value}
+                    aria-invalid=${invalid} aria-describedby=${this._describedBy(field)} @input=${this._onText}>`;
+            return this._field(field, label, control, hint);
+        }
+        _check(field, label, hint, disabled = false) {
+            const errors = this._fieldErrors[field];
+            return b `
+            <div class="admin-field rl-column rl-gap-xs">
+                <label class="rl-row rl-gap-s rl-align-center">
+                    <input type="checkbox" id=${`saml-form-${field}`} name=${field} .checked=${this._fields[field]} ?disabled=${disabled}
+                        aria-describedby=${this._describedBy(field)} @change=${this._onCheck}>
+                    ${label}
+                </label>
+                <p class="admin-field__hint" id=${`saml-form-${field}-hint`}>${hint}</p>
+                ${errors ? b `
+                    <div class="admin-field__error" id=${`saml-form-${field}-error`}>
+                        ${errors.map(error => b `<p>${error}</p>`)}
+                    </div>
+                ` : A}
+            </div>
+        `;
+        }
+    };
+    _AdminSamlFormPage_providerId_accessor_storage = new WeakMap();
+    _AdminSamlFormPage__fields_accessor_storage = new WeakMap();
+    _AdminSamlFormPage__version_accessor_storage = new WeakMap();
+    _AdminSamlFormPage__giveToIdp_accessor_storage = new WeakMap();
+    _AdminSamlFormPage__canSignRequests_accessor_storage = new WeakMap();
+    _AdminSamlFormPage__loadError_accessor_storage = new WeakMap();
+    _AdminSamlFormPage__fromSettings_accessor_storage = new WeakMap();
+    _AdminSamlFormPage__saving_accessor_storage = new WeakMap();
+    _AdminSamlFormPage__errors_accessor_storage = new WeakMap();
+    _AdminSamlFormPage__fieldErrors_accessor_storage = new WeakMap();
+    __decorate([
+        n({ type: String })
+    ], AdminSamlFormPage.prototype, "providerId", null);
+    __decorate([
+        r()
+    ], AdminSamlFormPage.prototype, "_fields", null);
+    __decorate([
+        r()
+    ], AdminSamlFormPage.prototype, "_version", null);
+    __decorate([
+        r()
+    ], AdminSamlFormPage.prototype, "_giveToIdp", null);
+    __decorate([
+        r()
+    ], AdminSamlFormPage.prototype, "_canSignRequests", null);
+    __decorate([
+        r()
+    ], AdminSamlFormPage.prototype, "_loadError", null);
+    __decorate([
+        r()
+    ], AdminSamlFormPage.prototype, "_fromSettings", null);
+    __decorate([
+        r()
+    ], AdminSamlFormPage.prototype, "_saving", null);
+    __decorate([
+        r()
+    ], AdminSamlFormPage.prototype, "_errors", null);
+    __decorate([
+        r()
+    ], AdminSamlFormPage.prototype, "_fieldErrors", null);
+    AdminSamlFormPage = __decorate([
+        t$1('admin-saml-form-page')
+    ], AdminSamlFormPage);
 
     var _AdminApp_version_accessor_storage, _AdminApp_frontendUrl_accessor_storage, _AdminApp__view_accessor_storage, _AdminApp__self_accessor_storage, _AdminApp__route_accessor_storage;
     // Where "Go to sign-in" leads when the page was served without the app's address: the origin's root,
@@ -1428,6 +2053,14 @@ var AuthStackAdmin = (function (exports) {
     <circle cx="15" cy="12" r="2.25" fill="currentColor" stroke="none"/>
     <circle cx="7" cy="18" r="2.25" fill="currentColor" stroke="none"/>
 </svg>`;
+    // A key: the single sign-on providers. Drawn like the other nav icons.
+    const SAML_ICON = b `<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+    <circle cx="7.5" cy="15.5" r="4.5"/>
+    <path d="m10.7 12.3 9.8-9.8"/>
+    <path d="m16 7 3 3"/>
+    <path d="m19 4 2 2"/>
+</svg>`;
+    const SAML_PAGES = ['saml-list', 'saml-add', 'saml', 'saml-edit'];
     exports.AdminApp = class AdminApp extends i$1 {
         constructor() {
             super(...arguments);
@@ -1534,7 +2167,8 @@ var AuthStackAdmin = (function (exports) {
                 <nav aria-label="Admin sections" class="rl-column rl-gap-xs">
                     ${this._link('/', 'Dashboard', DASHBOARD_ICON, this._route.page === 'dashboard')}
                     ${this._link('/users', 'Users', USERS_ICON, this._route.page === 'users' || this._route.page === 'user')}
-                    ${this._link('/config', 'Config', CONFIG_ICON, this._route.page === 'config' || this._route.page === 'saml')}
+                    ${this._link('/saml', 'SAML', SAML_ICON, SAML_PAGES.includes(this._route.page))}
+                    ${this._link('/config', 'Config', CONFIG_ICON, this._route.page === 'config')}
                 </nav>
                 <span class="admin-sidebar-version" title="AuthStack version">(${this.version})</span>
             </div>
@@ -1557,6 +2191,12 @@ var AuthStackAdmin = (function (exports) {
                 return b `<admin-users-page></admin-users-page>`;
             if (this._route.page === 'config')
                 return b `<admin-config-page></admin-config-page>`;
+            if (this._route.page === 'saml-list')
+                return b `<admin-saml-list-page></admin-saml-list-page>`;
+            if (this._route.page === 'saml-add')
+                return b `<admin-saml-form-page></admin-saml-form-page>`;
+            if (this._route.page === 'saml-edit')
+                return b `<admin-saml-form-page .providerId=${this._route.providerId}></admin-saml-form-page>`;
             if (this._route.page === 'saml')
                 return b `<admin-saml-page .providerId=${this._route.providerId}></admin-saml-page>`;
             return b `<admin-dashboard-page></admin-dashboard-page>`;

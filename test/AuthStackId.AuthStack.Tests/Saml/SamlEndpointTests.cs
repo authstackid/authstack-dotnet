@@ -276,7 +276,9 @@ public sealed class SamlEndpointTests : IDisposable
     [Fact]
     public async Task A_response_to_another_providers_request_is_refused()
     {
+        // A domain belongs to one provider, so beta has its own.
         var beta = _idp.Settings("beta");
+        beta["AuthStack:Providers:beta:EmailDomains:0"] = "beta.example";
         await using var web = await AppAsync(new(beta));
         var request = await LoginAsync(web);
         var forBeta = new SamlResponseOptions

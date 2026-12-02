@@ -11,7 +11,8 @@ public static class AuthStackBuilderEfCoreExtensions
 {
     /// <summary>
     /// Registers EF Core as the user store (non-ephemeral — permanent identity records), and the
-    /// passkey credential store that goes with it.
+    /// passkey credential store and the store of the SAML providers added in the admin area, which are
+    /// kept for good too.
     /// <para>
     /// The app must separately call
     /// <c>services.AddDbContextFactory&lt;AuthStackDbContext&gt;(opts => opts.Use...())</c>
@@ -28,6 +29,7 @@ public static class AuthStackBuilderEfCoreExtensions
         builder.Services.AddSingleton<IAuthStackUserStore, EfCoreUserStore>();
         builder.Services.AddSingleton<IAuthStackUserQuery, EfCoreUserStore>();
         builder.Services.AddSingleton<IAuthStackCredentialStore, EfCoreCredentialStore>();
+        builder.Services.AddSingleton<IAuthStackSamlProviderStore, EfCoreSamlProviderStore>();
         return builder;
     }
 
@@ -56,7 +58,7 @@ public static class AuthStackBuilderEfCoreExtensions
 
     /// <summary>
     /// Registers EF Core as the provider for all stores (user, sessions, states, magic links,
-    /// passkeys).
+    /// passkeys, and the SAML providers and attempts of the admin area).
     /// Equivalent to calling <see cref="AddUserStoreEfCore"/> and <see cref="AddEphemeralStoresEfCore"/>
     /// with the same options. The app must separately call
     /// <c>services.AddDbContextFactory&lt;AuthStackDbContext&gt;</c>.
@@ -77,6 +79,7 @@ public static class AuthStackBuilderEfCoreExtensions
         builder.Services.AddSingleton<IAuthStackStatsStore, EfCoreStatsStore>();
         builder.Services.AddSingleton<IAuthStackAuditStore, EfCoreAuditStore>();
         builder.Services.AddSingleton<IAuthStackSamlAttemptStore, EfCoreSamlAttemptStore>();
+        builder.Services.AddSingleton<IAuthStackSamlProviderStore, EfCoreSamlProviderStore>();
         return builder;
     }
 
