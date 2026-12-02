@@ -231,6 +231,8 @@ var AuthStackAdmin = (function (exports) {
             return { page: 'users' };
         if (parts[0] === 'config')
             return { page: 'config' };
+        if (parts[0] === 'saml' && parts[1])
+            return { page: 'saml', providerId: decodeSegment(parts[1]) };
         return { page: 'dashboard' };
     }
     // An address can be typed or mangled by hand. A stray `%` is not a valid escape and makes
@@ -979,9 +981,10 @@ var AuthStackAdmin = (function (exports) {
             return b `
             <section class="rl-column rl-gap-s">
                 <p class="rl-color-text-muted">
-                    The OAuth providers configured for this deployment. Client secrets are never
+                    The providers configured for this deployment. Client secrets are never
                     shown — only a fingerprint, so you can confirm two environments load the same
-                    value.
+                    value. A SAML provider's name leads to its page: what to give the IdP, and its
+                    recent sign-in attempts.
                 </p>
 
                 ${this._providers.length === 0 ? b `<p>No providers configured.</p>` : b `
@@ -1007,7 +1010,7 @@ var AuthStackAdmin = (function (exports) {
         _row(p) {
             return b `
             <tr>
-                <td>${p.id}</td>
+                <td>${p.type === 'saml' ? this._samlLink(p.id) : p.id}</td>
                 <td>${p.type}</td>
                 <td>${this._status(p)}</td>
                 <td>${p.clientId || '—'}</td>
@@ -1015,6 +1018,10 @@ var AuthStackAdmin = (function (exports) {
                 <td>${p.tenant || '—'}</td>
             </tr>
         `;
+        }
+        _samlLink(id) {
+            const path = `/saml/${encodeURIComponent(id)}`;
+            return b `<a href=${adminHref(path)} @click=${(e) => adminLinkClick(e, path)}>${id}</a>`;
         }
         _status(p) {
             if (!p.configured)
@@ -1069,6 +1076,315 @@ var AuthStackAdmin = (function (exports) {
     AdminConfigPage = __decorate([
         t$1('admin-config-page')
     ], AdminConfigPage);
+
+    var _AdminSamlPage_providerId_accessor_storage, _AdminSamlPage__page_accessor_storage, _AdminSamlPage__loading_accessor_storage, _AdminSamlPage__error_accessor_storage, _AdminSamlPage__notFound_accessor_storage, _AdminSamlPage__referenceInput_accessor_storage, _AdminSamlPage__found_accessor_storage, _AdminSamlPage__findError_accessor_storage;
+    var AdminSamlPage_1;
+    const OUTCOME_LABELS = {
+        signed_in: 'Signed in',
+        registration: 'Sent to registration',
+        restarted: "Restarted from the IdP's dashboard",
+        pending: 'Waiting for the IdP',
+        unanswered: 'No answer',
+        metadata_unavailable: 'IdP metadata unavailable',
+        provider_setup_error: 'Setup error',
+        provider_denied: 'Refused by the IdP',
+        provider_error: 'IdP error',
+        state_replayed: 'Request not found',
+        csrf_missing: 'Sign-in cookie missing',
+        csrf_invalid: "Another sign-in's cookie",
+        email_unverified: 'Address outside the domains',
+        token_invalid: 'Unreadable response',
+        user_locked: 'Account locked',
+    };
+    const SIDE_LABELS = {
+        sp: 'The app',
+        idp: 'The IdP',
+        both: 'Both disagree',
+        deployment: 'How the app runs',
+        neither: 'Neither side',
+    };
+    /** An attempt's outcome in words, with the failed check of a setup error. */
+    function outcomeLabel(outcome, reason) {
+        const label = OUTCOME_LABELS[outcome] ?? outcome;
+        return reason ? `${label}: ${reason}` : label;
+    }
+    /**
+     * One SAML provider: the values to give the IdP, what the app trusts, and the record of recent
+     * sign-in attempts, each refused or unanswered one with the side to fix and what to change. An
+     * attempt is found by the reference its error screen showed the customer's IT admin.
+     */
+    let AdminSamlPage = AdminSamlPage_1 = class AdminSamlPage extends i$1 {
+        constructor() {
+            super(...arguments);
+            _AdminSamlPage_providerId_accessor_storage.set(this, '');
+            _AdminSamlPage__page_accessor_storage.set(this, null);
+            _AdminSamlPage__loading_accessor_storage.set(this, true);
+            _AdminSamlPage__error_accessor_storage.set(this, null);
+            _AdminSamlPage__notFound_accessor_storage.set(this, false);
+            _AdminSamlPage__referenceInput_accessor_storage.set(this, '');
+            _AdminSamlPage__found_accessor_storage.set(this, null);
+            _AdminSamlPage__findError_accessor_storage.set(this, null);
+        }
+        get providerId() { return __classPrivateFieldGet(this, _AdminSamlPage_providerId_accessor_storage, "f"); }
+        set providerId(value) { __classPrivateFieldSet(this, _AdminSamlPage_providerId_accessor_storage, value, "f"); }
+        get _page() { return __classPrivateFieldGet(this, _AdminSamlPage__page_accessor_storage, "f"); }
+        set _page(value) { __classPrivateFieldSet(this, _AdminSamlPage__page_accessor_storage, value, "f"); }
+        get _loading() { return __classPrivateFieldGet(this, _AdminSamlPage__loading_accessor_storage, "f"); }
+        set _loading(value) { __classPrivateFieldSet(this, _AdminSamlPage__loading_accessor_storage, value, "f"); }
+        get _error() { return __classPrivateFieldGet(this, _AdminSamlPage__error_accessor_storage, "f"); }
+        set _error(value) { __classPrivateFieldSet(this, _AdminSamlPage__error_accessor_storage, value, "f"); }
+        get _notFound() { return __classPrivateFieldGet(this, _AdminSamlPage__notFound_accessor_storage, "f"); }
+        set _notFound(value) { __classPrivateFieldSet(this, _AdminSamlPage__notFound_accessor_storage, value, "f"); }
+        get _referenceInput() { return __classPrivateFieldGet(this, _AdminSamlPage__referenceInput_accessor_storage, "f"); }
+        set _referenceInput(value) { __classPrivateFieldSet(this, _AdminSamlPage__referenceInput_accessor_storage, value, "f"); }
+        get _found() { return __classPrivateFieldGet(this, _AdminSamlPage__found_accessor_storage, "f"); }
+        set _found(value) { __classPrivateFieldSet(this, _AdminSamlPage__found_accessor_storage, value, "f"); }
+        get _findError() { return __classPrivateFieldGet(this, _AdminSamlPage__findError_accessor_storage, "f"); }
+        set _findError(value) { __classPrivateFieldSet(this, _AdminSamlPage__findError_accessor_storage, value, "f"); }
+        createRenderRoot() {
+            return this;
+        }
+        willUpdate(changed) {
+            if (changed.has('providerId')) {
+                this._page = null;
+                this._found = null;
+                this._findError = null;
+            }
+        }
+        updated(changed) {
+            if (changed.has('providerId'))
+                void this._load();
+        }
+        async _load() {
+            const providerId = this.providerId;
+            if (!providerId)
+                return;
+            this._loading = true;
+            this._error = null;
+            this._notFound = false;
+            const result = await adminApi.getJson(`/admin/api/saml/${encodeURIComponent(providerId)}`);
+            if (providerId !== this.providerId)
+                return;
+            this._loading = false;
+            if (!result.ok) {
+                if (result.status === 404)
+                    this._notFound = true;
+                else
+                    this._error = `Could not load this provider (${result.status}).`;
+                return;
+            }
+            this._page = result.data;
+        }
+        async _onFind(e) {
+            e.preventDefault();
+            const reference = this._referenceInput.trim();
+            if (!reference)
+                return;
+            this._found = null;
+            this._findError = null;
+            const result = await adminApi.getJson(`/admin/api/saml/${encodeURIComponent(this.providerId)}/attempts/${encodeURIComponent(reference)}`);
+            if (result.ok)
+                this._found = result.data;
+            else
+                this._findError = result.status === 404
+                    ? `No attempt with reference ${reference} in the record. It may have been pushed out by newer ones.`
+                    : `Could not look the reference up (${result.status}).`;
+        }
+        _onReferenceInput(e) {
+            this._referenceInput = e.target.value;
+        }
+        _backToConfig(e) {
+            adminLinkClick(e, '/config');
+        }
+        static _formatDate(iso) {
+            if (!iso)
+                return '—';
+            const d = new Date(iso);
+            return Number.isNaN(d.getTime()) ? iso : d.toLocaleString();
+        }
+        render() {
+            return b `
+            <a href=${adminHref('/config')} @click=${this._backToConfig}>&larr; Config</a>
+            <h1>SAML: ${this.providerId}</h1>
+
+            ${this._loading ? b `<p>Loading…</p>` : A}
+            ${this._notFound ? b `<p>No SAML provider with this id.</p>` : A}
+            ${this._error ? b `<p role="alert">${this._error}</p>` : A}
+            ${this._page ? this._content(this._page) : A}
+        `;
+        }
+        _content(page) {
+            return b `
+            <section class="rl-column rl-gap-s">
+                <h2>Give these to the IdP</h2>
+                <dl class="admin-profile">
+                    <dt>Entity ID</dt><dd><code>${page.giveToIdp.spEntityId}</code></dd>
+                    <dt>Callback URL</dt>
+                    <dd>${page.giveToIdp.callbackUrls.map(url => b `<div><code>${url}</code></div>`)}</dd>
+                    <dt>SP metadata</dt>
+                    <dd>${page.giveToIdp.metadataUrls.map(url => b `<div><code>${url}</code></div>`)}</dd>
+                </dl>
+            </section>
+
+            <section class="rl-column rl-gap-s">
+                <h2>What the app trusts</h2>
+                ${page.trusted.error ? b `<p role="alert">${page.trusted.error}</p>` : b `
+                    <dl class="admin-profile">
+                        <dt>IdP entity ID</dt><dd><code>${page.trusted.entityId}</code></dd>
+                        <dt>IdP sign-in URL</dt><dd><code>${page.trusted.ssoUrl}</code></dd>
+                        <dt>Email domains</dt><dd>${page.emailDomains.join(', ')}</dd>
+                    </dl>
+                    <table class="admin-table">
+                        <thead><tr><th>Signing certificate</th><th>Valid from</th><th>Expires</th></tr></thead>
+                        <tbody>
+                            ${page.trusted.certificates.map(c => b `
+                                <tr>
+                                    <td><code>${c.thumbprint}</code></td>
+                                    <td>${AdminSamlPage_1._formatDate(c.notBefore)}</td>
+                                    <td>${AdminSamlPage_1._formatDate(c.notAfter)}</td>
+                                </tr>
+                            `)}
+                        </tbody>
+                    </table>
+                `}
+            </section>
+
+            <section class="rl-column rl-gap-s">
+                <h2>Find by reference</h2>
+                <p class="rl-color-text-muted">
+                    The reference a failed sign-in's error screen shows, which the customer's IT admin can quote.
+                </p>
+                <form class="admin-search rl-row rl-gap-s" @submit=${this._onFind}>
+                    <input
+                        type="text"
+                        aria-label="Reference"
+                        placeholder="Reference"
+                        .value=${this._referenceInput}
+                        @input=${this._onReferenceInput} />
+                    <button type="submit">Find</button>
+                </form>
+                ${this._findError ? b `<p role="alert">${this._findError}</p>` : A}
+                ${this._found ? b `
+                    <table class="admin-table admin-saml-found">
+                        ${this._attemptsHead()}
+                        <tbody>${this._attemptRow(this._found)}</tbody>
+                    </table>
+                ` : A}
+            </section>
+
+            <section class="rl-column rl-gap-s">
+                <h2>Recent attempts</h2>
+                ${page.recording ? b `
+                    <p class="rl-color-text-muted">
+                        The last ${page.ringSize} sign-in attempts through this provider, newest first.
+                    </p>
+                ` : b `
+                    <p>This app's stores keep no record of SAML attempts: only the log has them.</p>
+                `}
+                ${page.counts.length === 0 ? A : b `
+                    <ul class="admin-saml-counts rl-row rl-gap-m">
+                        ${page.counts.map(c => b `
+                            <li><strong>${c.count}</strong> ${outcomeLabel(c.outcome, c.reason)}</li>
+                        `)}
+                    </ul>
+                `}
+                ${page.attempts.length === 0 ? b `<p>No attempts recorded yet.</p>` : b `
+                    <table class="admin-table">
+                        ${this._attemptsHead()}
+                        <tbody>${page.attempts.map(a => this._attemptRow(a))}</tbody>
+                    </table>
+                `}
+            </section>
+        `;
+        }
+        _attemptsHead() {
+            return b `
+            <thead><tr><th>When</th><th>Outcome</th><th>Side to fix</th><th>What to change</th><th>Reference</th></tr></thead>
+        `;
+        }
+        _attemptRow(a) {
+            return b `
+            <tr>
+                <td>${AdminSamlPage_1._formatDate(a.answeredAt ?? a.startedAt)}</td>
+                <td>${outcomeLabel(a.outcome, a.reason)}</td>
+                <td>${a.line ? b `<span class="admin-side">${SIDE_LABELS[a.line.side] ?? a.line.side}</span>` : '—'}</td>
+                <td>
+                    ${a.line ? a.line.text : '—'}
+                    ${a.facts ? this._facts(a.facts) : A}
+                </td>
+                <td><code>${a.reference}</code></td>
+            </tr>
+        `;
+        }
+        /** What the IdP sent beside what the app expected, for an admin who wants to see past the line. */
+        _facts(f) {
+            const rows = [];
+            const add = (label, value) => {
+                if (value)
+                    rows.push([label, value]);
+            };
+            add('Issuer', f.issuer && f.expectedIssuer && f.issuer !== f.expectedIssuer
+                ? `${f.issuer} (the app trusts ${f.expectedIssuer})` : f.issuer);
+            add('Audience', f.audiences.length ? f.audiences.join(', ') : null);
+            add('Destination', f.destination);
+            add('Recipient', f.recipient);
+            add('Status', f.status && f.status !== 'Success'
+                ? [f.status, f.subStatus, f.statusMessage].filter(Boolean).join(' · ') : null);
+            add('Signed', f.signed);
+            add('Signing certificate', f.signingCertificate?.thumbprint);
+            add('Not before', f.notBefore);
+            add('Not on or after', f.notOnOrAfter);
+            add('NameID format', f.nameIdFormat);
+            add('Attributes', f.attributeNames.length ? f.attributeNames.join(', ') : null);
+            add('Address domain', f.emailDomain);
+            add('Account', f.userId);
+            if (rows.length === 0)
+                return A;
+            return b `
+            <details>
+                <summary>What the IdP sent</summary>
+                <dl class="admin-profile">
+                    ${rows.map(([label, value]) => b `<dt>${label}</dt><dd>${value}</dd>`)}
+                </dl>
+            </details>
+        `;
+        }
+    };
+    _AdminSamlPage_providerId_accessor_storage = new WeakMap();
+    _AdminSamlPage__page_accessor_storage = new WeakMap();
+    _AdminSamlPage__loading_accessor_storage = new WeakMap();
+    _AdminSamlPage__error_accessor_storage = new WeakMap();
+    _AdminSamlPage__notFound_accessor_storage = new WeakMap();
+    _AdminSamlPage__referenceInput_accessor_storage = new WeakMap();
+    _AdminSamlPage__found_accessor_storage = new WeakMap();
+    _AdminSamlPage__findError_accessor_storage = new WeakMap();
+    __decorate([
+        n({ type: String })
+    ], AdminSamlPage.prototype, "providerId", null);
+    __decorate([
+        r()
+    ], AdminSamlPage.prototype, "_page", null);
+    __decorate([
+        r()
+    ], AdminSamlPage.prototype, "_loading", null);
+    __decorate([
+        r()
+    ], AdminSamlPage.prototype, "_error", null);
+    __decorate([
+        r()
+    ], AdminSamlPage.prototype, "_notFound", null);
+    __decorate([
+        r()
+    ], AdminSamlPage.prototype, "_referenceInput", null);
+    __decorate([
+        r()
+    ], AdminSamlPage.prototype, "_found", null);
+    __decorate([
+        r()
+    ], AdminSamlPage.prototype, "_findError", null);
+    AdminSamlPage = AdminSamlPage_1 = __decorate([
+        t$1('admin-saml-page')
+    ], AdminSamlPage);
 
     var _AdminApp_version_accessor_storage, _AdminApp_frontendUrl_accessor_storage, _AdminApp__view_accessor_storage, _AdminApp__self_accessor_storage, _AdminApp__route_accessor_storage;
     // Where "Go to sign-in" leads when the page was served without the app's address: the origin's root,
@@ -1203,7 +1519,7 @@ var AuthStackAdmin = (function (exports) {
                 <nav aria-label="Admin sections" class="rl-column rl-gap-xs">
                     ${this._link('/', 'Dashboard', DASHBOARD_ICON, this._route.page === 'dashboard')}
                     ${this._link('/users', 'Users', USERS_ICON, this._route.page === 'users' || this._route.page === 'user')}
-                    ${this._link('/config', 'Config', CONFIG_ICON, this._route.page === 'config')}
+                    ${this._link('/config', 'Config', CONFIG_ICON, this._route.page === 'config' || this._route.page === 'saml')}
                 </nav>
                 <span class="admin-sidebar-version" title="AuthStack version">(${this.version})</span>
             </div>
@@ -1226,6 +1542,8 @@ var AuthStackAdmin = (function (exports) {
                 return b `<admin-users-page></admin-users-page>`;
             if (this._route.page === 'config')
                 return b `<admin-config-page></admin-config-page>`;
+            if (this._route.page === 'saml')
+                return b `<admin-saml-page .providerId=${this._route.providerId}></admin-saml-page>`;
             return b `<admin-dashboard-page></admin-dashboard-page>`;
         }
     };
