@@ -8,9 +8,10 @@ namespace AuthStackId.AuthStack.Saml;
 /// <summary>Which side of a SAML setup to fix, and what to change: one line for each refused or unanswered
 /// attempt, from the facts the record kept and from the provider's other attempts.</summary>
 /// <remarks>
-/// The rules follow the table in the plan's <c>Finding the misconfigured side</c>. The most common
-/// IdP-side mistakes end on the IdP's own error page, so the app never hears back: a request with no
-/// answer is a fact of its own, worked out here when the record is read.
+/// A line reads the facts of its own attempt, and the provider's other attempts where one alone can't
+/// tell: whether any request came back, whether anyone got through, whether the same request was answered
+/// before. The most common IdP-side mistakes end on the IdP's own error page, so the app never hears back:
+/// a request with no answer is a fact of its own, worked out here when the record is read.
 /// </remarks>
 internal static class SamlAttemptRules
 {
@@ -135,12 +136,7 @@ internal static class SamlAttemptRules
                     $"IdP's audience (Okta: Audience URI; Entra: Identifier) to {provider.SpEntityId}, or change " +
                     "SpEntityId if the IdP's value is the one meant.");
             case ProviderSetupReasons.Recipient:
-                return new SamlLine(
-                    "recipient", SamlSides.Sp,
-                    $"The IdP addressed the answer to {facts.Destination ?? facts.Recipient ?? "no address"}, the " +
-                    $"app expects {attempt.CallbackUrl}. The post reached the app, so the address the IdP used works " +
-                    "and the app's idea of its own address is wrong: BackendUrl or the site in Sites, or the proxy's " +
-                    "forwarded headers.");
+                return RecipientLine(attempt, facts);
             case ProviderSetupReasons.Issuer:
                 return new SamlLine(
                     "issuer", SamlSides.Sp,
@@ -167,6 +163,34 @@ internal static class SamlAttemptRules
                 return new SamlLine("unexplained", SamlSides.Neither, "No rule explains this outcome. The log has the details.");
         }
     }
+
+    /// <summary>The Destination is checked first. One that differs from the callback the post reached means
+    /// the app's idea of its own address is wrong. One that matches it proves that address right, so a
+    /// Recipient that differs is the IdP's own setting.</summary>
+    private static SamlLine RecipientLine(SamlAttempt attempt, SamlFacts facts)
+    {
+        var expected = attempt.CallbackUrl;
+        if (facts.Destination is { } destination && !SameUrl(destination, expected))
+            return OwnAddress(destination);
+        if (facts.Destination is not null)
+            return new SamlLine(
+                "recipient_idp", SamlSides.Idp,
+                $"The response is addressed to {expected}, but its assertion names the recipient " +
+                $"{facts.Recipient ?? "none"}. Set the IdP's recipient to the callback URL (Okta: Recipient URL, or " +
+                "Use this for Recipient URL and Destination URL).");
+        return OwnAddress(facts.Recipient ?? "no address");
+
+        SamlLine OwnAddress(string received) => new(
+            "recipient", SamlSides.Sp,
+            $"The IdP addressed the answer to {received}, the app expects {expected}. The post reached the app, " +
+            "so the address the IdP used works and the app's idea of its own address is wrong: BackendUrl or the " +
+            "site in Sites, or the proxy's forwarded headers.");
+    }
+
+    private static bool SameUrl(string received, string expected) =>
+        Uri.TryCreate(received, UriKind.Absolute, out var a)
+        && Uri.TryCreate(expected, UriKind.Absolute, out var b)
+        && string.Equals(a.AbsoluteUri, b.AbsoluteUri, StringComparison.Ordinal);
 
     private static SamlLine SignatureLine(SamlFacts facts)
     {

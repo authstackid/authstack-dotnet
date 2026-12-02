@@ -100,8 +100,8 @@ internal sealed class SamlAttemptRecord(
     internal static string ReferenceOf(string attemptId) =>
         attemptId.Length > ReferenceLength ? attemptId.Substring(1, ReferenceLength) : attemptId;
 
-    /// <summary>The ring slot an attempt id carries, or null for an id that carries none, such as one made
-    /// before ids carried it, or one a response made up.</summary>
+    /// <summary>The ring slot an attempt id carries, or null for an id that carries none: the response's
+    /// <c>InResponseTo</c> is whatever the sender wrote.</summary>
     internal static int? SlotOf(string attemptId)
     {
         if (attemptId.Length <= SlotDigits || attemptId[0] != '_')

@@ -7,9 +7,9 @@ namespace AuthStackId.AuthStack.Storage;
 /// It holds what the checks compare, never what the IdP said about the person: no assertion XML, no
 /// attribute value, no NameID value, no token or cookie. See <see cref="SamlFacts"/>.
 /// </remarks>
-/// <param name="Id">The AuthnRequest's id, or for an answer with no start an id made for it. Its slot in
-/// the provider's ring is in it (<c>SamlAttempts.SlotOf</c>), and its reference is the 8 characters after
-/// the leading underscore.</param>
+/// <param name="Id">The AuthnRequest's id, or for an answer with no start an id made for it: an underscore,
+/// three digits of the attempt's slot in the provider's ring, then a random token. Its reference is the 8
+/// characters after the underscore.</param>
 /// <param name="Provider">The SAML provider's id.</param>
 /// <param name="CallbackUrl">The callback the request named, or that the answer was posted to: the site's
 /// assertion consumer service URL.</param>

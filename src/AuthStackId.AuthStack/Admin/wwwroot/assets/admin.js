@@ -919,6 +919,7 @@ var AuthStackAdmin = (function (exports) {
     ], AdminUserDetailPage);
 
     var _AdminConfigPage__providers_accessor_storage, _AdminConfigPage__settings_accessor_storage, _AdminConfigPage__loading_accessor_storage, _AdminConfigPage__error_accessor_storage;
+    var AdminConfigPage_1;
     /**
      * Read-only diagnostic: which OAuth providers this deployment has wired up, and enough of each
      * one's identity to confirm it's the credential you meant to deploy — the full client id (already
@@ -929,7 +930,7 @@ var AuthStackAdmin = (function (exports) {
      * behaviour, so a redirect or callback-URL bug can be checked here instead of by reading deployed
      * config directly.
      */
-    let AdminConfigPage = class AdminConfigPage extends i$1 {
+    let AdminConfigPage = AdminConfigPage_1 = class AdminConfigPage extends i$1 {
         constructor() {
             super(...arguments);
             _AdminConfigPage__providers_accessor_storage.set(this, []);
@@ -1010,7 +1011,7 @@ var AuthStackAdmin = (function (exports) {
         _row(p) {
             return b `
             <tr>
-                <td>${p.type === 'saml' ? this._samlLink(p.id) : p.id}</td>
+                <td>${AdminConfigPage_1._isSaml(p) ? this._samlLink(p.id) : p.id}</td>
                 <td>${p.type}</td>
                 <td>${this._status(p)}</td>
                 <td>${p.clientId || '—'}</td>
@@ -1019,9 +1020,21 @@ var AuthStackAdmin = (function (exports) {
             </tr>
         `;
         }
+        // The backend reads a provider's type without regard to case, and this list shows it as the settings
+        // spell it, so "SAML" is a SAML provider too.
+        static _isSaml(p) {
+            return p.type.toLowerCase() === 'saml';
+        }
+        static _samlPath(id) {
+            return `/saml/${encodeURIComponent(id)}`;
+        }
         _samlLink(id) {
-            const path = `/saml/${encodeURIComponent(id)}`;
-            return b `<a href=${adminHref(path)} @click=${(e) => adminLinkClick(e, path)}>${id}</a>`;
+            return b `
+            <a href=${adminHref(AdminConfigPage_1._samlPath(id))} data-provider-id=${id} @click=${this._onSamlLinkClick}>${id}</a>
+        `;
+        }
+        _onSamlLinkClick(e) {
+            adminLinkClick(e, AdminConfigPage_1._samlPath(e.currentTarget.dataset.providerId));
         }
         _status(p) {
             if (!p.configured)
@@ -1073,7 +1086,7 @@ var AuthStackAdmin = (function (exports) {
     __decorate([
         r()
     ], AdminConfigPage.prototype, "_error", null);
-    AdminConfigPage = __decorate([
+    AdminConfigPage = AdminConfigPage_1 = __decorate([
         t$1('admin-config-page')
     ], AdminConfigPage);
 
@@ -1228,11 +1241,13 @@ var AuthStackAdmin = (function (exports) {
 
             <section class="rl-column rl-gap-s">
                 <h2>What the app trusts</h2>
+                <dl class="admin-profile">
+                    <dt>Email domains</dt><dd>${page.emailDomains.join(', ')}</dd>
+                </dl>
                 ${page.trusted.error ? b `<p role="alert">${page.trusted.error}</p>` : b `
                     <dl class="admin-profile">
                         <dt>IdP entity ID</dt><dd><code>${page.trusted.entityId}</code></dd>
                         <dt>IdP sign-in URL</dt><dd><code>${page.trusted.ssoUrl}</code></dd>
-                        <dt>Email domains</dt><dd>${page.emailDomains.join(', ')}</dd>
                     </dl>
                     <table class="admin-table">
                         <thead><tr><th>Signing certificate</th><th>Valid from</th><th>Expires</th></tr></thead>

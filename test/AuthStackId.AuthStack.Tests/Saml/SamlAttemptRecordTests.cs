@@ -344,6 +344,28 @@ public sealed class SamlAttemptRecordTests : IDisposable
     }
 
     [Fact]
+    public async Task A_wrong_recipient_beside_the_right_destination_points_at_the_idps_recipient_setting()
+    {
+        await using var web = await AppAsync();
+
+        await SignInAsync(web, o => o with { Recipient = "https://app.example.test/elsewhere" });
+
+        var attempt = await NewestAsync(web);
+        AssertLine(attempt, "recipient_idp", "idp");
+        Assert.Contains("https://app.example.test/elsewhere", attempt.GetProperty("line").GetProperty("text").GetString());
+    }
+
+    [Fact]
+    public async Task A_wrong_recipient_with_no_destination_points_at_the_apps_own_address()
+    {
+        await using var web = await AppAsync();
+
+        await SignInAsync(web, o => o with { Destination = null, Recipient = "https://app.example.test/authstack/saml/acme/callback" });
+
+        AssertLine(await NewestAsync(web), "recipient", "sp");
+    }
+
+    [Fact]
     public async Task Another_issuer_points_at_the_apps_settings()
     {
         await using var web = await AppAsync();

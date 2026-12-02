@@ -220,7 +220,8 @@ internal static class AdminEndpoints
                 .Select(kv => new
                 {
                     id = kv.Key,
-                    type = kv.Value.Type,
+                    // Read without regard to case, so "SAML" is a SAML entry, and the page links it as one.
+                    type = kv.Value.IsSaml ? "saml" : kv.Value.Type,
                     // A SAML entry has no client id or secret, and startup refuses one that couldn't be built,
                     // so an entry that is here is a working provider.
                     configured = kv.Value.IsConfigured || kv.Value.IsSaml,
