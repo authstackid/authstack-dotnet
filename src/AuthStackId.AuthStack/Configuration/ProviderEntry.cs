@@ -8,9 +8,13 @@ public class ProviderEntry
     /// <see cref="int.MaxValue"/> milliseconds.</summary>
     public const int MaxHttpTimeoutSeconds = int.MaxValue / 1000;
 
+    /// <summary>The <see cref="Type"/> of a SAML 2.0 identity provider.</summary>
+    public const string SamlType = "saml";
+
     // Id is intentionally absent — the owning Dictionary<string, ProviderEntry> key is the id.
     // "oauth" for standard authorization-code + userinfo (GitHub)
     // "oidc" for discovery-based id_token validation (Google, Microsoft, Okta, etc.)
+    // "saml" for a SAML 2.0 identity provider, configured with the Saml* fields below
     public string Type         { get; set; } = string.Empty;
     public string ClientId     { get; set; } = string.Empty;
     public string ClientSecret { get; set; } = string.Empty;
@@ -20,7 +24,8 @@ public class ProviderEntry
     public string? Tenant                       { get; set; }
     // Explicit OIDC discovery URL; when null, constructed from Tenant for Microsoft
     public string? MetadataAddress              { get; set; }
-    // Background refresh interval; 12 h is sufficient — Microsoft rotates keys on a weeks-long schedule
+    // Background refresh interval; 12 h is sufficient — Microsoft rotates keys on a weeks-long schedule.
+    // For a SAML entry, how long the IdP's metadata is kept before it is fetched again.
     public double  MetadataRefreshIntervalHours { get; set; } = 12;
     // The timeout of each request to the provider, from 1 to MaxHttpTimeoutSeconds.
     public int     HttpTimeoutSeconds           { get; set; } = 60;
@@ -41,6 +46,55 @@ public class ProviderEntry
     /// set — see <see cref="EmailTrustPolicy"/>.
     /// </remarks>
     public EmailVerification[]? EmailTrust      { get; set; }
+
+    // ── SAML 2.0, for Type "saml" ────────────────────────────────────────────
+
+    /// <summary>The URI that names the app to the IdP. Required for a SAML entry. It must be exactly
+    /// what the IdP's admin entered (Okta: Audience URI; Entra: Identifier), and is never derived
+    /// from the backend's address. Several entries may share one: it names the app, not the IdP.</summary>
+    public string? SpEntityId { get; set; }
+
+    /// <summary>The IdP's metadata URL, from which its entity ID, sign-in URL and signing
+    /// certificates are read. An https URL, or http on the machine itself. Either this or all of
+    /// <see cref="IdpEntityId"/>, <see cref="SsoUrl"/> and <see cref="IdpCertificate"/>.</summary>
+    public string? MetadataUrl { get; set; }
+
+    /// <summary>The IdP's entity ID, its issuer, for an IdP set up without <see cref="MetadataUrl"/>.</summary>
+    public string? IdpEntityId { get; set; }
+
+    /// <summary>The IdP's sign-in URL for the HTTP-Redirect binding, for an IdP set up without
+    /// <see cref="MetadataUrl"/>.</summary>
+    public string? SsoUrl { get; set; }
+
+    /// <summary>The IdP's signing certificate, PEM or base64 DER, for an IdP set up without
+    /// <see cref="MetadataUrl"/>.</summary>
+    public string? IdpCertificate { get; set; }
+
+    /// <summary>The address domains this IdP may sign in, such as <c>acme.com</c>. Required for a SAML
+    /// entry: an account is found by its address, so without them one company's IdP could sign in as
+    /// another's people. A sign-in with an address outside them is refused.</summary>
+    public string[]? EmailDomains { get; set; }
+
+    /// <summary>The NameID format asked for in the AuthnRequest: <c>emailAddress</c> (the default)
+    /// or <c>persistent</c>, whose address then comes from an attribute.</summary>
+    public string NameIdFormat { get; set; } = "emailAddress";
+
+    /// <summary>Signs the AuthnRequest with <see cref="SpCertificate"/> and <see cref="SpPrivateKey"/>.
+    /// Off by default: Okta and Entra don't require signed requests.</summary>
+    public bool SignRequests { get; set; }
+
+    /// <summary>The app's signing certificate, PEM, for <see cref="SignRequests"/>. Listed in the SP
+    /// metadata.</summary>
+    public string? SpCertificate { get; set; }
+
+    /// <summary>The private key of <see cref="SpCertificate"/>, PEM (PKCS#8 or PKCS#1). A secret.</summary>
+    public string? SpPrivateKey { get; set; }
+
+    /// <summary>Asks the IdP to prompt again even when the person has a session there.</summary>
+    public bool ForceAuthn { get; set; }
+
+    /// <summary>Whether this entry is a SAML 2.0 identity provider.</summary>
+    public bool IsSaml => Type.Equals(SamlType, StringComparison.OrdinalIgnoreCase);
 
     public bool IsConfigured =>
         !string.IsNullOrWhiteSpace(ClientId) && !string.IsNullOrWhiteSpace(ClientSecret);

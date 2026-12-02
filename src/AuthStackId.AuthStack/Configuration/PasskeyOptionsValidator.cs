@@ -34,11 +34,12 @@ internal sealed class PasskeyOptionsValidator(
             errors.Add("AuthStack passkey ChallengeTtlMinutes must be greater than zero.");
 
         // Asks the container rather than reading Providers, as BackendUrlValidator does, so a provider
-        // the app registers itself counts too.
-        if (!magicLinkOptions.Value.IsConfigured && !services.IsService(typeof(IAuthStackOAuthProvider)))
+        // the app registers itself counts too. A SAML entry is no registered provider, so it is read.
+        if (!magicLinkOptions.Value.IsConfigured && !services.IsService(typeof(IAuthStackOAuthProvider))
+            && !authOptions.Value.Providers.Values.Any(entry => entry.IsSaml))
             errors.Add(
                 "AuthStack passkey needs another sign-in method beside it: add a magic-link entry, or an " +
-                "OAuth or OIDC provider, under AuthStack:Providers. A person signs in with that method " +
+                "OAuth, OIDC or SAML provider, under AuthStack:Providers. A person signs in with that method " +
                 "first, which proves their address, then adds a passkey.");
 
         var origins = options.ResolveOrigins(authOptions.Value);

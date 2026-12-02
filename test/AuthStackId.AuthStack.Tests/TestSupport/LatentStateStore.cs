@@ -19,6 +19,18 @@ internal sealed class LatentStateStore(IAuthStackStateStore inner, StoreLatency 
         return await inner.TakeCodeVerifierAsync(stateId);
     }
 
+    public async Task SaveSamlRequestAsync(string requestId, PendingSamlRequest request)
+    {
+        await latency.BeforeWriteAsync();
+        await inner.SaveSamlRequestAsync(requestId, request);
+    }
+
+    public async Task<PendingSamlRequest?> TakeSamlRequestAsync(string requestId)
+    {
+        await latency.BeforeWriteAsync();
+        return await inner.TakeSamlRequestAsync(requestId);
+    }
+
     public async Task<bool> TryMarkStateJtiConsumedAsync(string jti)
     {
         await latency.BeforeWriteAsync();

@@ -135,15 +135,25 @@ internal sealed class SpecCheckingHandler(HttpMessageHandler inner, OpenApiSpec 
     }
 
     /// <summary>The <c>?error=</c> of a failure redirect is one of the contract's codes, whether it
-    /// goes to the frontend or to an extension's redirect URI.</summary>
+    /// goes to the frontend or to an extension's redirect URI, and a <c>reason</c> goes only with
+    /// <c>provider_setup_error</c>, as one of the contract's reasons.</summary>
     private IEnumerable<string> CheckRedirect(Uri location)
     {
         if (!location.IsAbsoluteUri)
             yield break;
         // In hash routing the query sits after the fragment's path.
         var query = location.Fragment.Contains('?') ? location.Fragment[location.Fragment.IndexOf('?')..] : location.Query;
-        var code = System.Web.HttpUtility.ParseQueryString(query)["error"];
+        var parsed = System.Web.HttpUtility.ParseQueryString(query);
+        var code = parsed["error"];
         if (code is not null && !spec.ErrorCodes.Contains(code))
             yield return $"it redirects with ?error={code}, which isn't one of the contract's codes";
+
+        var reason = parsed["reason"];
+        if (code == "provider_setup_error" && reason is null)
+            yield return "it redirects with provider_setup_error and no reason";
+        else if (reason is not null && code != "provider_setup_error")
+            yield return $"it redirects with reason={reason} beside ?error={code ?? "(none)"}; only provider_setup_error carries one";
+        else if (reason is not null && !spec.SetupReasons.Contains(reason))
+            yield return $"it redirects with reason={reason}, which isn't one of the contract's ProviderSetupReason values";
     }
 }

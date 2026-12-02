@@ -42,12 +42,15 @@ internal static class FrontendCallback
     /// <summary>The callback route reporting a failed sign-in.</summary>
     /// <param name="provider">The provider to name, or null when there is none to name or the id
     /// came from the request rather than from a resolved provider.</param>
-    internal static string Failure(AuthStackOptions options, AuthStackSite site, string code, string? provider = null) =>
-        Build(options, site, FailureQuery(code, provider));
+    /// <param name="reason">For <see cref="AuthStackErrorCodes.ProviderSetupError"/>, the check that
+    /// failed, one of <see cref="ProviderSetupReasons"/>; null otherwise.</param>
+    internal static string Failure(
+        AuthStackOptions options, AuthStackSite site, string code, string? provider = null, string? reason = null) =>
+        Build(options, site, FailureQuery(code, provider, reason));
 
-    /// <summary>The <c>error</c> and, when given, <c>provider</c> pairs a failure carries, for the
-    /// frontend and for an extension's redirect URI alike.</summary>
-    internal static List<KeyValuePair<string, string?>> FailureQuery(string code, string? provider)
+    /// <summary>The <c>error</c> and, when given, <c>provider</c> and <c>reason</c> pairs a failure
+    /// carries, for the frontend and for an extension's redirect URI alike.</summary>
+    internal static List<KeyValuePair<string, string?>> FailureQuery(string code, string? provider, string? reason = null)
     {
         var pairs = new List<KeyValuePair<string, string?>>
         {
@@ -55,6 +58,8 @@ internal static class FrontendCallback
         };
         if (provider is not null)
             pairs.Add(KeyValuePair.Create<string, string?>("provider", provider));
+        if (reason is not null)
+            pairs.Add(KeyValuePair.Create<string, string?>("reason", reason));
         return pairs;
     }
 

@@ -15,6 +15,9 @@ internal class StateRow
     public string? VerifiedBy { get; set; }
     public string? RedirectUrl { get; set; }
     public string? CodeVerifier { get; set; }
+
+    /// <summary>A pending SAML request's CSRF hash: 64 hex characters.</summary>
+    public string? CsrfHash { get; set; }
     public bool IsEmailRevealed { get; set; }
     public long ExpiresAt { get; set; }
     public string CreatedAt { get; set; } = "";

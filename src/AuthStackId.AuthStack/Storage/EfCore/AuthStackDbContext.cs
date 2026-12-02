@@ -74,6 +74,7 @@ public class AuthStackDbContext(
             e.Property(s => s.Provider).HasMaxLength(64);
             e.Property(s => s.RedirectUrl).HasMaxLength(2048);
             e.Property(s => s.CodeVerifier).HasMaxLength(256);
+            e.Property(s => s.CsrfHash).HasMaxLength(64);
             e.Property(s => s.CreatedAt).HasMaxLength(TimestampLength);
             e.HasIndex(s => s.ExpiresAt);
         });

@@ -1,0 +1,231 @@
+{
+    "realm": "authstack-test",
+    "enabled": true,
+    "sslRequired": "none",
+    "users": [
+        {
+            "username": "ann",
+            "email": "ann@acme.test",
+            "emailVerified": true,
+            "firstName": "Ann",
+            "lastName": "Example",
+            "enabled": true,
+            "credentials": [
+                {
+                    "type": "password",
+                    "value": "ann-password",
+                    "temporary": false
+                }
+            ]
+        },
+        {
+            "username": "bob",
+            "email": "bob@acme.test",
+            "emailVerified": true,
+            "firstName": "Bob",
+            "lastName": "Example",
+            "enabled": true,
+            "credentials": [
+                {
+                    "type": "password",
+                    "value": "bob-password",
+                    "temporary": false
+                }
+            ]
+        }
+    ],
+    "clients": [
+        {
+            "clientId": "http://localhost:5299/saml/kc-response",
+            "name": "kc-response",
+            "protocol": "saml",
+            "enabled": true,
+            "frontchannelLogout": false,
+            "fullScopeAllowed": true,
+            "redirectUris": [
+                "http://localhost:5299/authstack/saml/kc-response/callback"
+            ],
+            "attributes": {
+                "saml.server.signature": "true",
+                "saml.assertion.signature": "false",
+                "saml.client.signature": "false",
+                "saml.encrypt": "false",
+                "saml.force.post.binding": "true",
+                "saml.authnstatement": "true",
+                "saml.signature.algorithm": "RSA_SHA256",
+                "saml_signature_canonicalization_method": "http://www.w3.org/2001/10/xml-exc-c14n#",
+                "saml.server.signature.keyinfo.ext": "false",
+                "saml_name_id_format": "email",
+                "saml_force_name_id_format": "true",
+                "saml_assertion_consumer_url_post": "http://localhost:5299/authstack/saml/kc-response/callback",
+                "saml_idp_initiated_sso_url_name": "kc-response"
+            },
+            "protocolMappers": [
+                {
+                    "name": "email",
+                    "protocol": "saml",
+                    "protocolMapper": "saml-user-property-mapper",
+                    "consentRequired": false,
+                    "config": {
+                        "user.attribute": "email",
+                        "attribute.name": "email",
+                        "attribute.nameformat": "Basic",
+                        "friendly.name": "email"
+                    }
+                },
+                {
+                    "name": "given name",
+                    "protocol": "saml",
+                    "protocolMapper": "saml-user-property-mapper",
+                    "consentRequired": false,
+                    "config": {
+                        "user.attribute": "firstName",
+                        "attribute.name": "givenName",
+                        "attribute.nameformat": "Basic",
+                        "friendly.name": "givenName"
+                    }
+                },
+                {
+                    "name": "surname",
+                    "protocol": "saml",
+                    "protocolMapper": "saml-user-property-mapper",
+                    "consentRequired": false,
+                    "config": {
+                        "user.attribute": "lastName",
+                        "attribute.name": "sn",
+                        "attribute.nameformat": "Basic",
+                        "friendly.name": "sn"
+                    }
+                }
+            ]
+        },
+        {
+            "clientId": "http://localhost:5299/saml/kc-assertion",
+            "name": "kc-assertion",
+            "protocol": "saml",
+            "enabled": true,
+            "frontchannelLogout": false,
+            "fullScopeAllowed": true,
+            "redirectUris": [
+                "http://localhost:5299/authstack/saml/kc-assertion/callback"
+            ],
+            "attributes": {
+                "saml.server.signature": "false",
+                "saml.assertion.signature": "true",
+                "saml.client.signature": "false",
+                "saml.encrypt": "false",
+                "saml.force.post.binding": "true",
+                "saml.authnstatement": "true",
+                "saml.signature.algorithm": "RSA_SHA256",
+                "saml_signature_canonicalization_method": "http://www.w3.org/2001/10/xml-exc-c14n#",
+                "saml.server.signature.keyinfo.ext": "false",
+                "saml_name_id_format": "email",
+                "saml_force_name_id_format": "true",
+                "saml_assertion_consumer_url_post": "http://localhost:5299/authstack/saml/kc-assertion/callback",
+                "saml_idp_initiated_sso_url_name": "kc-assertion"
+            },
+            "protocolMappers": [
+                {
+                    "name": "email",
+                    "protocol": "saml",
+                    "protocolMapper": "saml-user-property-mapper",
+                    "consentRequired": false,
+                    "config": {
+                        "user.attribute": "email",
+                        "attribute.name": "email",
+                        "attribute.nameformat": "Basic",
+                        "friendly.name": "email"
+                    }
+                },
+                {
+                    "name": "given name",
+                    "protocol": "saml",
+                    "protocolMapper": "saml-user-property-mapper",
+                    "consentRequired": false,
+                    "config": {
+                        "user.attribute": "firstName",
+                        "attribute.name": "givenName",
+                        "attribute.nameformat": "Basic",
+                        "friendly.name": "givenName"
+                    }
+                },
+                {
+                    "name": "surname",
+                    "protocol": "saml",
+                    "protocolMapper": "saml-user-property-mapper",
+                    "consentRequired": false,
+                    "config": {
+                        "user.attribute": "lastName",
+                        "attribute.name": "sn",
+                        "attribute.nameformat": "Basic",
+                        "friendly.name": "sn"
+                    }
+                }
+            ]
+        },
+        {
+            "clientId": "http://localhost:5299/saml/kc-persistent",
+            "name": "kc-persistent",
+            "protocol": "saml",
+            "enabled": true,
+            "frontchannelLogout": false,
+            "fullScopeAllowed": true,
+            "redirectUris": [
+                "http://localhost:5299/authstack/saml/kc-persistent/callback"
+            ],
+            "attributes": {
+                "saml.server.signature": "true",
+                "saml.assertion.signature": "true",
+                "saml.client.signature": "false",
+                "saml.encrypt": "false",
+                "saml.force.post.binding": "true",
+                "saml.authnstatement": "true",
+                "saml.signature.algorithm": "RSA_SHA256",
+                "saml_signature_canonicalization_method": "http://www.w3.org/2001/10/xml-exc-c14n#",
+                "saml.server.signature.keyinfo.ext": "false",
+                "saml_name_id_format": "persistent",
+                "saml_force_name_id_format": "true",
+                "saml_assertion_consumer_url_post": "http://localhost:5299/authstack/saml/kc-persistent/callback",
+                "saml_idp_initiated_sso_url_name": "kc-persistent"
+            },
+            "protocolMappers": [
+                {
+                    "name": "email",
+                    "protocol": "saml",
+                    "protocolMapper": "saml-user-property-mapper",
+                    "consentRequired": false,
+                    "config": {
+                        "user.attribute": "email",
+                        "attribute.name": "email",
+                        "attribute.nameformat": "Basic",
+                        "friendly.name": "email"
+                    }
+                },
+                {
+                    "name": "given name",
+                    "protocol": "saml",
+                    "protocolMapper": "saml-user-property-mapper",
+                    "consentRequired": false,
+                    "config": {
+                        "user.attribute": "firstName",
+                        "attribute.name": "givenName",
+                        "attribute.nameformat": "Basic",
+                        "friendly.name": "givenName"
+                    }
+                },
+                {
+                    "name": "surname",
+                    "protocol": "saml",
+                    "protocolMapper": "saml-user-property-mapper",
+                    "consentRequired": false,
+                    "config": {
+                        "user.attribute": "lastName",
+                        "attribute.name": "sn",
+                        "attribute.nameformat": "Basic",
+                        "friendly.name": "sn"
+                    }
+                }
+            ]
+        }
+    ]
+}

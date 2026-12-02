@@ -2,10 +2,10 @@ using AuthStackId.AuthStack.Models;
 
 namespace AuthStackId.AuthStack.Storage;
 
-/// <summary>Persistence for the short-lived state of a redirect-based sign-in, in four kinds kept
-/// apart: the PKCE verifier of a sign-in sent to a provider, a completed sign-in waiting for
-/// <c>/exchange</c>, the same for a browser extension, and a new person's registration waiting for
-/// <c>/register</c>. Also the ids of the state tokens the callback has spent.</summary>
+/// <summary>Persistence for the short-lived state of a redirect-based sign-in, in five kinds kept
+/// apart: the PKCE verifier of a sign-in sent to a provider, a SAML request sent to an IdP, a completed
+/// sign-in waiting for <c>/exchange</c>, the same for a browser extension, and a new person's
+/// registration waiting for <c>/register</c>. Also the ids of the state tokens the callback has spent.</summary>
 /// <remarks>
 /// <para>
 /// Every key is one the server made. A key saved as one kind is never found as another: a verifier is not
@@ -28,6 +28,15 @@ public interface IAuthStackStateStore
     /// <summary>Takes the code verifier kept under a state token's id, atomically: null when it is
     /// unknown, expired or already taken.</summary>
     Task<string?> TakeCodeVerifierAsync(string stateId);
+
+    /// <summary>Keeps a SAML request sent to an IdP until the callback takes it.</summary>
+    /// <param name="requestId">The AuthnRequest's id, which the IdP's response names in
+    /// <c>InResponseTo</c>.</param>
+    Task SaveSamlRequestAsync(string requestId, PendingSamlRequest request);
+
+    /// <summary>Takes the SAML request kept under an AuthnRequest's id, atomically: of two responses to
+    /// one request, only one finds it. Null when it is unknown, expired or already taken.</summary>
+    Task<PendingSamlRequest?> TakeSamlRequestAsync(string requestId);
 
     /// <summary>Marks a state token's id as spent, atomically. True on first use, false when it was seen
     /// already, which is a replay. Kept for the 5 minutes the state token is valid.</summary>

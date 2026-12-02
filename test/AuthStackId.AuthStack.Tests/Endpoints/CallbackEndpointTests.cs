@@ -644,7 +644,7 @@ public class CallbackEndpointTests
     public async Task Refusal_the_person_can_act_on_gets_its_own_code()
     {
         // GitHub's case: a user message means the provider named something they can change, which
-        // is the difference between a screen offering a retry and one offering only alternatives.
+        // is the difference between a screen offering a retry and one offering only the way back.
         await using var web = await TestWebApp.CreateAsync();
 
         var response = await RefuseAsync(web, new EmailVerificationException(

@@ -21,7 +21,7 @@ namespace AuthStackId.AuthStack.Exceptions;
 /// <para>
 /// Its <em>presence</em> is what the callback reads: it selects the
 /// <c>email_unverified_action_required</c> code over <c>email_unverified</c>, which is the
-/// difference between a screen that offers a retry and one that only offers the other providers.
+/// difference between a screen that offers a retry and one that only links back to sign in.
 /// The text itself does not reach the browser — a message carried in a redirect URL is a way for
 /// anyone to put their own words on the application's domain, so authstack-ui holds the wording for
 /// each code. The text is still worth writing: it records for the next reader what the person is

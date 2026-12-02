@@ -80,6 +80,8 @@ public sealed class AuthStackOptionsValidator : IValidateOptions<AuthStackOption
         {
             errors.AddRange(ValidateEmailTrust(id, entry));
             errors.AddRange(ValidateHttpTimeout(id, entry));
+            if (entry.IsSaml)
+                errors.AddRange(SamlSettingsValidator.Validate(id, entry));
         }
 
         if (options.Flows.HasFlag(AuthFlows.Extension))
@@ -258,10 +260,11 @@ public sealed class AuthStackOptionsValidator : IValidateOptions<AuthStackOption
 
         // Mirrors ServiceCollectionExtensions: an entry without credentials, and an unknown id that
         // is not generic OIDC, are never registered, so their settings never take effect.
-        if (!entry.IsConfigured || !IsRegisteredProvider(id, entry))
+        if (!IsRegisteredProvider(id, entry))
             yield break;
 
-        var isMicrosoft = id.Equals("microsoft", StringComparison.OrdinalIgnoreCase);
+        // A SAML entry's id is the integrator's own, "microsoft" included.
+        var isMicrosoft = !entry.IsSaml && id.Equals("microsoft", StringComparison.OrdinalIgnoreCase);
 
         if (isMicrosoft && entry.EmailTrust is null)
         {
@@ -282,7 +285,7 @@ public sealed class AuthStackOptionsValidator : IValidateOptions<AuthStackOption
             yield break;
         }
 
-        var producible = EmailTrustPolicy.Producible(id);
+        var producible = EmailTrustPolicy.Producible(id, entry);
         foreach (var basis in permitted.Where(b => !producible.Contains(b)))
             yield return
                 $"AuthStack provider '{id}' lists EmailTrust value '{basis}', which it cannot produce. " +
@@ -324,7 +327,7 @@ public sealed class AuthStackOptionsValidator : IValidateOptions<AuthStackOption
     private static IEnumerable<string> ValidateHttpTimeout(string id, ProviderEntry entry)
     {
         // An entry that is never registered never makes a request.
-        if (!entry.IsConfigured || !IsRegisteredProvider(id, entry))
+        if (!IsRegisteredProvider(id, entry))
             yield break;
 
         if (entry.HttpTimeoutSeconds is < 1 or > ProviderEntry.MaxHttpTimeoutSeconds)
@@ -334,9 +337,12 @@ public sealed class AuthStackOptionsValidator : IValidateOptions<AuthStackOption
                 $"{ProviderEntry.MaxHttpTimeoutSeconds}, the longest HttpClient takes.";
     }
 
-    /// <summary>Whether this entry becomes a registered provider, mirroring the switch in
-    /// ServiceCollectionExtensions — an id it does not know is only registered as generic OIDC.</summary>
+    /// <summary>Whether this entry becomes a provider, mirroring ServiceCollectionExtensions: a SAML
+    /// entry always does, and an OAuth one only with its credentials, as a built-in id or as generic
+    /// OIDC.</summary>
     private static bool IsRegisteredProvider(string id, ProviderEntry entry) =>
-        id.ToLowerInvariant() is "google" or "github" or "microsoft"
-        || entry.Type.Equals("oidc", StringComparison.OrdinalIgnoreCase);
+        entry.IsSaml
+        || (entry.IsConfigured
+            && (id.ToLowerInvariant() is "google" or "github" or "microsoft"
+                || entry.Type.Equals("oidc", StringComparison.OrdinalIgnoreCase)));
 }

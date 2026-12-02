@@ -14,7 +14,7 @@ public class InMemoryStateStore : IAuthStackStateStore
     private const int MaxCapacity = 1_000;
 
     private readonly TimeProvider _time;
-    // One dictionary for all four kinds, each under its own prefix (StateKeys), so the cap counts them all.
+    // One dictionary for all five kinds, each under its own prefix (StateKeys), so the cap counts them all.
     private readonly ConcurrentDictionary<string, Entry> _states = new();
     private readonly ConcurrentDictionary<string, long> _consumedJtis = new();
 
@@ -30,6 +30,12 @@ public class InMemoryStateStore : IAuthStackStateStore
 
     public Task<string?> TakeCodeVerifierAsync(string stateId) =>
         Task.FromResult(Take<string>(StateKeys.CodeVerifier + stateId));
+
+    public Task SaveSamlRequestAsync(string requestId, PendingSamlRequest request) =>
+        SaveAsync(StateKeys.SamlRequest + requestId, request);
+
+    public Task<PendingSamlRequest?> TakeSamlRequestAsync(string requestId) =>
+        Task.FromResult(Take<PendingSamlRequest>(StateKeys.SamlRequest + requestId));
 
     public Task SaveSignInAsync(string key, CompletedSignIn signIn) =>
         SaveAsync(StateKeys.SignIn + key, signIn);
@@ -134,7 +140,7 @@ public class InMemoryStateStore : IAuthStackStateStore
 
     private bool IsExpired(Entry entry) => entry.ExpiresAt <= _time.GetUtcNow();
 
-    /// <summary>A code verifier, a <see cref="CompletedSignIn"/> or a <see cref="PendingRegistration"/>,
-    /// with the moment it expires.</summary>
+    /// <summary>A code verifier, a <see cref="PendingSamlRequest"/>, a <see cref="CompletedSignIn"/> or a
+    /// <see cref="PendingRegistration"/>, with the moment it expires.</summary>
     private sealed record Entry(object Value, DateTimeOffset ExpiresAt);
 }

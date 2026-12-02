@@ -1,7 +1,9 @@
 using AuthStackId.AuthStack.Configuration;
 using AuthStackId.AuthStack.Licensing;
 using AuthStackId.AuthStack.Providers;
+using AuthStackId.AuthStack.Saml;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
@@ -9,7 +11,7 @@ using Microsoft.Extensions.Options;
 namespace AuthStackId.AuthStack.Endpoints;
 
 /// <summary>Maps AuthStack's routes onto the app. Each sign-in method's routes are in a file of their
-/// own: <see cref="OAuthEndpoints"/>, <see cref="ExchangeEndpoints"/>, <see cref="SessionEndpoints"/>,
+/// own: <see cref="OAuthEndpoints"/>, <see cref="SamlEndpoints"/>, <see cref="ExchangeEndpoints"/>, <see cref="SessionEndpoints"/>,
 /// <see cref="MagicLinkEndpoints"/>, <see cref="PasskeyEndpoints"/> and <see cref="AdminEndpoints"/>.</summary>
 public static class AuthEndpoints
 {
@@ -33,12 +35,17 @@ public static class AuthEndpoints
         // (exchange, register, refresh, logout) so SAML and magic-link can sit alongside without overlap.
         var oauth = group.MapGroup("oauth");
 
+        // Resolved now so a SAML IdP certificate close to its expiry is in the log at startup.
+        app.ServiceProvider.GetRequiredService<SamlProviders>();
+
         // GET /providers — public; used by the authstack CLI and optionally by authstack-ui in dev mode.
-        group.MapGet("providers", (
+        group.MapGet("providers", async (
             IEnumerable<IAuthStackOAuthProvider> registered,
+            SamlProviders saml,
             IOptions<AuthStackOptions> options,
             IOptions<MagicLinkOptions> magicLink,
-            IOptions<PasskeyOptions> passkeys) =>
+            IOptions<PasskeyOptions> passkeys,
+            HttpContext context) =>
         {
             // The providers /oauth/login can reach, which is the registered ones: a configured entry
             // that nothing registered (an id the library doesn't know, a type it can't build) has no
@@ -55,6 +62,9 @@ public static class AuthEndpoints
                         : "oauth"
                 });
 
+            configured = configured.Concat((await saml.ListAsync(context.RequestAborted))
+                .Select(provider => new { id = provider.Id, type = ProviderEntry.SamlType }));
+
             if (magicLink.Value.IsConfigured)
                 configured = configured.Append(new { id = MagicLinkEndpoints.ProviderName, type = MagicLinkEndpoints.ProviderName });
 
@@ -65,6 +75,8 @@ public static class AuthEndpoints
         });
 
         OAuthEndpoints.MapOAuthRoutes(oauth, prefix, app.ServiceProvider);
+        // Mapped whatever is configured: a SAML provider is found per request (SamlProviders).
+        SamlEndpoints.MapSamlRoutes(group.MapGroup("saml"), prefix);
         SessionEndpoints.MapSessionRoutes(group, prefix);
 
         // Magic-link routes — only registered when the provider is configured (FromAddress set).

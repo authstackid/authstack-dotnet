@@ -11,7 +11,7 @@
          git-sha suffix instead of a placeholder "0.0.0". -->
     <Version>0.6.3</Version>
     <Authors>authstackid</Authors>
-    <Description>OAuth integration layer for ASP.NET Core. Pair with @authstackid/authstack-ui to get ready-to-use sign-in components for web apps. Supports GitHub, Google, Microsoft, any OIDC compliant IDP, magic links and passkeys.</Description>
+    <Description>OAuth integration layer for ASP.NET Core. Pair with @authstackid/authstack-ui to get ready-to-use sign-in components for web apps. Supports GitHub, Google, Microsoft, any OIDC compliant IDP, SAML 2.0 identity providers, magic links and passkeys.</Description>
     <RepositoryUrl>https://github.com/authstackid/authstack-dotnet</RepositoryUrl>
     <RepositoryType>git</RepositoryType>
     <PackageLicenseFile>LICENSE</PackageLicenseFile>
@@ -28,12 +28,18 @@
     <PackageReference Include="AWSSDK.DynamoDBv2" Version="3.7.513.3" />
     <PackageReference Include="AWSSDK.SimpleEmailV2" Version="3.7.401" />
     <PackageReference Include="Fido2" Version="4.3.1" />
+    <!-- SAML 2.0: the AuthnRequest, the metadata documents, and the XML signature check of a response.
+         An exact version, never a range: XML signature checking is security-critical, and a release
+         that changes it is taken on purpose. It brings Microsoft.IdentityModel.Tokens.Saml, whose
+         version the two IdentityModel packages below match: the Microsoft.IdentityModel packages
+         must all be one version. -->
+    <PackageReference Include="ITfoxtec.Identity.Saml2" Version="[4.22.3]" />
     <!-- Ed25519, to check a license key's signature. Fido2 already brings it in; named here because the
          license check calls it directly. -->
     <PackageReference Include="NSec.Cryptography" Version="25.4.0" />
     <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.12" />
-    <PackageReference Include="System.IdentityModel.Tokens.Jwt" Version="8.19.2" />
-    <PackageReference Include="Microsoft.IdentityModel.Protocols.OpenIdConnect" Version="8.19.2" />
+    <PackageReference Include="System.IdentityModel.Tokens.Jwt" Version="8.23.0" />
+    <PackageReference Include="Microsoft.IdentityModel.Protocols.OpenIdConnect" Version="8.23.0" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Relational" Version="10.0.12" />
     <PackageReference Include="StackExchange.Redis" Version="2.13.23" />
   </ItemGroup>

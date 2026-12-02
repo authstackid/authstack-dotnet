@@ -1,0 +1,111 @@
+using Microsoft.Playwright;
+
+namespace AuthStackId.AuthStack.BrowserTests;
+
+/// <summary>SAML sign-in in Chromium against Keycloak: from the app, as a new person and a returning one,
+/// with a signed response, a signed assertion and a persistent NameID, and from Keycloak's tile, which the
+/// callback restarts as a sign-in from the app.</summary>
+/// <remarks>
+/// Keycloak is on another site than the app (<see cref="KeycloakServer"/>), so each response reaches the
+/// callback as a cross-site form post, and only a <c>SameSite=None</c> CSRF cookie goes with it. One test
+/// at a time: the app listens on a fixed port, which the realm's clients name.
+/// </remarks>
+public sealed class SamlBrowserTests
+{
+    private static async Task<(IPlaywright Playwright, IBrowser Browser)> LaunchAsync()
+    {
+        var playwright = await Playwright.CreateAsync();
+        var browser = await playwright.Chromium.LaunchAsync(new BrowserTypeLaunchOptions { Headless = true });
+        return (playwright, browser);
+    }
+
+    /// <summary>Keycloak's sign-in form, filled in and sent.</summary>
+    private static async Task SignInAtKeycloakAsync(IPage page, string user)
+    {
+        await page.Locator("#username").FillAsync(user);
+        await page.Locator("#password").FillAsync($"{user}-password");
+        await page.Locator("#kc-login").ClickAsync();
+    }
+
+    /// <summary>What the app's callback page ended on: <c>signed-in:registered</c>,
+    /// <c>signed-in:returning</c>, or the error it was sent.</summary>
+    private static async Task<string> OutcomeAsync(IPage page)
+    {
+        await page.WaitForURLAsync($"{SamlTestApp.Url}/auth/callback**");
+        var result = page.Locator("#result");
+        await Assertions.Expect(result).Not.ToHaveTextAsync("working");
+        return await result.InnerTextAsync();
+    }
+
+    private static async Task<string> SignInFromTheAppAsync(IBrowser browser, string client, string user)
+    {
+        var context = await browser.NewContextAsync();
+        var page = await context.NewPageAsync();
+        await page.GotoAsync($"{SamlTestApp.Url}/authstack/saml/{client}/login");
+        await SignInAtKeycloakAsync(page, user);
+        var outcome = await OutcomeAsync(page);
+        await context.CloseAsync();
+        return outcome;
+    }
+
+    [SkippableFact]
+    public async Task A_new_person_signs_in_through_a_signed_response_and_registers()
+    {
+        KeycloakServer.SkipUnlessConfigured();
+        await using var app = await SamlTestApp.StartAsync();
+        var (playwright, browser) = await LaunchAsync();
+        using (playwright)
+        await using (browser)
+        {
+            Assert.Equal("signed-in:registered", await SignInFromTheAppAsync(browser, "kc-response", "bob"));
+        }
+    }
+
+    [SkippableFact]
+    public async Task A_returning_person_signs_in_through_a_signed_assertion()
+    {
+        KeycloakServer.SkipUnlessConfigured();
+        await using var app = await SamlTestApp.StartAsync();
+        var (playwright, browser) = await LaunchAsync();
+        using (playwright)
+        await using (browser)
+        {
+            Assert.Equal("signed-in:returning", await SignInFromTheAppAsync(browser, "kc-assertion", "ann"));
+        }
+    }
+
+    [SkippableFact]
+    public async Task A_persistent_name_id_signs_in_by_its_address_attribute()
+    {
+        KeycloakServer.SkipUnlessConfigured();
+        await using var app = await SamlTestApp.StartAsync();
+        var (playwright, browser) = await LaunchAsync();
+        using (playwright)
+        await using (browser)
+        {
+            Assert.Equal("signed-in:returning", await SignInFromTheAppAsync(browser, "kc-persistent", "ann"));
+        }
+    }
+
+    [SkippableFact]
+    public async Task A_tile_click_at_the_idp_ends_signed_in_through_the_restart()
+    {
+        KeycloakServer.SkipUnlessConfigured();
+        await using var app = await SamlTestApp.StartAsync();
+        var (playwright, browser) = await LaunchAsync();
+        using (playwright)
+        await using (browser)
+        {
+            var context = await browser.NewContextAsync();
+            var page = await context.NewPageAsync();
+
+            // Keycloak asks Ann to sign in, then posts the app a response it never asked for; the callback
+            // sends her back through the app's own login, which Keycloak answers at once.
+            await page.GotoAsync(KeycloakServer.TileUrl("kc-response"));
+            await SignInAtKeycloakAsync(page, "ann");
+
+            Assert.Equal("signed-in:returning", await OutcomeAsync(page));
+            Assert.Contains(app.Logs.Lines, line => line.Contains("Unrequested SAML response for provider kc-response, restarted"));
+        }
+    }
+}

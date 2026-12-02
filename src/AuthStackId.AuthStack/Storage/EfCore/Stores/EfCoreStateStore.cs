@@ -5,7 +5,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace AuthStackId.AuthStack.Storage.EfCore.Stores;
 
-/// <summary>The four kinds of state in one table, each under its own key prefix (<see cref="StateKeys"/>),
+/// <summary>The five kinds of state in one table, each under its own key prefix (<see cref="StateKeys"/>),
 /// with the columns its kind uses.</summary>
 internal class EfCoreStateStore(IDbContextFactory<AuthStackDbContext> factory) : IAuthStackStateStore
 {
@@ -17,6 +17,19 @@ internal class EfCoreStateStore(IDbContextFactory<AuthStackDbContext> factory) :
 
     public async Task<string?> TakeCodeVerifierAsync(string stateId) =>
         (await TakeAsync(StateKeys.CodeVerifier + stateId))?.CodeVerifier;
+
+    public Task SaveSamlRequestAsync(string requestId, PendingSamlRequest request) =>
+        AddAsync(new StateRow
+        {
+            StateToken = StateKeys.SamlRequest + requestId,
+            Provider = request.Provider,
+            CsrfHash = request.CsrfHash,
+        });
+
+    public async Task<PendingSamlRequest?> TakeSamlRequestAsync(string requestId) =>
+        await TakeAsync(StateKeys.SamlRequest + requestId) is { Provider: { } provider, CsrfHash: { } csrfHash }
+            ? new PendingSamlRequest(provider, csrfHash)
+            : null;
 
     public Task SaveSignInAsync(string key, CompletedSignIn signIn) =>
         AddAsync(SignInRow(StateKeys.SignIn + key, signIn));
