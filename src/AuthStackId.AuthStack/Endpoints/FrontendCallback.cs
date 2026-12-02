@@ -44,13 +44,17 @@ internal static class FrontendCallback
     /// came from the request rather than from a resolved provider.</param>
     /// <param name="reason">For <see cref="AuthStackErrorCodes.ProviderSetupError"/>, the check that
     /// failed, one of <see cref="ProviderSetupReasons"/>; null otherwise.</param>
+    /// <param name="reference">For <see cref="AuthStackErrorCodes.ProviderSetupError"/>, the reference of
+    /// the SAML attempt in the record, which the admin area finds it by; null when none was recorded.</param>
     internal static string Failure(
-        AuthStackOptions options, AuthStackSite site, string code, string? provider = null, string? reason = null) =>
-        Build(options, site, FailureQuery(code, provider, reason));
+        AuthStackOptions options, AuthStackSite site, string code, string? provider = null, string? reason = null,
+        string? reference = null) =>
+        Build(options, site, FailureQuery(code, provider, reason, reference));
 
-    /// <summary>The <c>error</c> and, when given, <c>provider</c> and <c>reason</c> pairs a failure
-    /// carries, for the frontend and for an extension's redirect URI alike.</summary>
-    internal static List<KeyValuePair<string, string?>> FailureQuery(string code, string? provider, string? reason = null)
+    /// <summary>The <c>error</c> and, when given, <c>provider</c>, <c>reason</c> and <c>ref</c> pairs a
+    /// failure carries, for the frontend and for an extension's redirect URI alike.</summary>
+    internal static List<KeyValuePair<string, string?>> FailureQuery(
+        string code, string? provider, string? reason = null, string? reference = null)
     {
         var pairs = new List<KeyValuePair<string, string?>>
         {
@@ -60,6 +64,8 @@ internal static class FrontendCallback
             pairs.Add(KeyValuePair.Create<string, string?>("provider", provider));
         if (reason is not null)
             pairs.Add(KeyValuePair.Create<string, string?>("reason", reason));
+        if (reference is not null)
+            pairs.Add(KeyValuePair.Create<string, string?>("ref", reference));
         return pairs;
     }
 

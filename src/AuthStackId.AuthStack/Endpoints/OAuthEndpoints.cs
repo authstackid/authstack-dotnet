@@ -224,7 +224,7 @@ internal static class OAuthEndpoints
 
             // Web flow: one-time nonce exchange — tokens are never placed in the browser URL. A new
             // person confirms at /register first, so no account is made here.
-            return await WebSignIn.FinishAsync(userInfo, providerId, signIn, auth, authStates, options.Value, site, context, prefix);
+            return (await WebSignIn.FinishAsync(userInfo, providerId, signIn, auth, authStates, options.Value, site, context, prefix)).Result;
         });
 
         // Extension flow endpoints — only registered when Extension flow is enabled

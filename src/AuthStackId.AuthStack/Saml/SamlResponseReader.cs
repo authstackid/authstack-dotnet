@@ -102,6 +102,19 @@ internal sealed class SamlResponseReader(ILogger logger, TimeProvider time)
             return SamlReadResult.Fail(AuthStackErrorCodes.TokenInvalid);
         }
 
+        return Check(response, provider, idp, callbackUrl) with { Facts = SamlResponseFacts.Read(response, provider, idp) };
+    }
+
+    /// <summary>Whether a URL the response names is the one expected, as the recipient check compares them;
+    /// the rules that explain a refusal compare the same way.</summary>
+    internal static bool SameUrl(string received, string expected) =>
+        Uri.TryCreate(received, UriKind.Absolute, out var a)
+        && Uri.TryCreate(expected, UriKind.Absolute, out var b)
+        && string.Equals(a.AbsoluteUri, b.AbsoluteUri, StringComparison.Ordinal);
+
+    private SamlReadResult Check(XmlElement response, SamlProvider provider, SamlIdp idp, string callbackUrl)
+    {
+        var id = provider.Id;
         var responseInResponseTo = Attribute(response, "InResponseTo");
         logger.LogDebug(
             "SAML response received for provider {Provider}, InResponseTo present: {HasInResponseTo}",
@@ -424,11 +437,6 @@ internal sealed class SamlResponseReader(ILogger logger, TimeProvider time)
         }
         return attributes.ToDictionary(a => a.Key, a => (IReadOnlyList<string>)a.Value, StringComparer.Ordinal);
     }
-
-    private static bool SameUrl(string received, string expected) =>
-        Uri.TryCreate(received, UriKind.Absolute, out var a)
-        && Uri.TryCreate(expected, UriKind.Absolute, out var b)
-        && string.Equals(a.AbsoluteUri, b.AbsoluteUri, StringComparison.Ordinal);
 
     private static XmlElement? Child(XmlElement parent, string localName, string ns) =>
         parent.ChildNodes.OfType<XmlElement>().FirstOrDefault(e => e.LocalName == localName && e.NamespaceURI == ns);

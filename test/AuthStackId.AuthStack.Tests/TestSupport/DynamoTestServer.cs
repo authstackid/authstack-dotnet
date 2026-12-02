@@ -6,11 +6,13 @@ using Microsoft.Extensions.Options;
 
 namespace AuthStackId.AuthStack.Tests.TestSupport;
 
-/// <summary>A table the stores expect, as the demo's table setup makes it: a string hash key, and
-/// optionally a <c>userId-index</c> on <c>userId</c> or an <c>email-index</c> on <c>email</c>.</summary>
+/// <summary>A table the stores expect, as the demo's table setup makes it: a string hash key, optionally a
+/// string range key, and optionally a <c>userId-index</c> on <c>userId</c> or an <c>email-index</c> on
+/// <c>email</c>.</summary>
 internal readonly record struct DynamoTestTable(
-    string Name, string HashKey, bool HasUserIdIndex = false, bool HasEmailIndex = false)
+    string Name, string HashKey, bool HasUserIdIndex = false, bool HasEmailIndex = false, string? RangeKey = null)
 {
+    public static DynamoTestTable SamlAttempts { get; } = new("authstack-saml-attempts", "provider", RangeKey: "slot");
     public static DynamoTestTable PasskeyChallenges { get; } = new("authstack-passkey-challenges", "challengeId");
     public static DynamoTestTable PasskeyCredentials { get; } = new("authstack-passkey-credentials", "credentialId", HasUserIdIndex: true);
     public static DynamoTestTable States { get; } = new("authstack-states", "stateToken");
@@ -73,6 +75,12 @@ internal sealed class DynamoTestServer : IAsyncDisposable
     private async Task CreateTableAsync(DynamoTestTable table)
     {
         var attributes = new List<AttributeDefinition> { new(table.HashKey, ScalarAttributeType.S) };
+        var keys = new List<KeySchemaElement> { new(table.HashKey, KeyType.HASH) };
+        if (table.RangeKey is { } rangeKey)
+        {
+            attributes.Add(new AttributeDefinition(rangeKey, ScalarAttributeType.S));
+            keys.Add(new KeySchemaElement(rangeKey, KeyType.RANGE));
+        }
         var indexes = new List<GlobalSecondaryIndex>();
         if (table.HasEmailIndex)
         {
@@ -99,7 +107,7 @@ internal sealed class DynamoTestServer : IAsyncDisposable
         {
             TableName = TableName(table),
             AttributeDefinitions = attributes,
-            KeySchema = [new KeySchemaElement(table.HashKey, KeyType.HASH)],
+            KeySchema = keys,
             BillingMode = BillingMode.PAY_PER_REQUEST,
             GlobalSecondaryIndexes = indexes.Count > 0 ? indexes : null,
         });

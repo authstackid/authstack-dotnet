@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Xunit.Sdk;
 
 namespace AuthStackId.AuthStack.Tests.TestSupport;
@@ -22,6 +23,9 @@ namespace AuthStackId.AuthStack.Tests.TestSupport;
 internal sealed class SpecCheckingHandler(HttpMessageHandler inner, OpenApiSpec spec, string prefix)
     : DelegatingHandler(inner)
 {
+    // The form the contract gives a setup error's ref: the reference of a SAML attempt.
+    private static readonly Regex AttemptReference = new("^[A-Za-z0-9_-]{8}$");
+
     /// <summary>The response header that carries the route template that answered.</summary>
     public const string RouteHeader = "X-Test-Route";
 
@@ -136,7 +140,8 @@ internal sealed class SpecCheckingHandler(HttpMessageHandler inner, OpenApiSpec 
 
     /// <summary>The <c>?error=</c> of a failure redirect is one of the contract's codes, whether it
     /// goes to the frontend or to an extension's redirect URI, and a <c>reason</c> goes only with
-    /// <c>provider_setup_error</c>, as one of the contract's reasons.</summary>
+    /// <c>provider_setup_error</c>, as one of the contract's reasons. So does a <c>ref</c>, in the
+    /// contract's form: 8 letters, digits, <c>-</c> or <c>_</c>.</summary>
     private IEnumerable<string> CheckRedirect(Uri location)
     {
         if (!location.IsAbsoluteUri)
@@ -155,5 +160,11 @@ internal sealed class SpecCheckingHandler(HttpMessageHandler inner, OpenApiSpec 
             yield return $"it redirects with reason={reason} beside ?error={code ?? "(none)"}; only provider_setup_error carries one";
         else if (reason is not null && !spec.SetupReasons.Contains(reason))
             yield return $"it redirects with reason={reason}, which isn't one of the contract's ProviderSetupReason values";
+
+        var reference = parsed["ref"];
+        if (reference is not null && code != "provider_setup_error")
+            yield return $"it redirects with ref={reference} beside ?error={code ?? "(none)"}; only provider_setup_error carries one";
+        else if (reference is not null && !AttemptReference.IsMatch(reference))
+            yield return $"it redirects with ref={reference}, which isn't 8 letters, digits, - or _";
     }
 }

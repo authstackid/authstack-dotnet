@@ -83,6 +83,23 @@ public class AdminConfigEndpointsTests
     }
 
     [Fact]
+    public async Task GetConfig_SamlProvider_IsTypedSamlWhateverTheCaseOfItsSetting()
+    {
+        // The type is read without regard to case, and the admin page links a SAML provider by it.
+        using var idp = SamlTestIdp.Create();
+        var settings = idp.Settings();
+        settings["AuthStack:Providers:acme:Type"] = "SAML";
+        await using var web = await TestWebApp.CreateAsync(
+            admin: a => a.AllowAccess(_ => ValueTask.FromResult(true)),
+            extraConfig: settings);
+        web.UseBearerToken(await web.IssueAdminTokenAsync());
+
+        var body = await web.Client.GetFromJsonAsync<JsonElement>("/authstack/admin/api/config");
+
+        Assert.Equal("saml", FindProvider(body.GetProperty("providers"), "acme").GetProperty("type").GetString());
+    }
+
+    [Fact]
     public async Task GetConfig_NeverReturnsTheRawClientSecret()
     {
         await using var web = await CreateAsync();

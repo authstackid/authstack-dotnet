@@ -36,13 +36,13 @@ internal sealed class SamlTestIdp : IDisposable
 
     public static SamlTestIdp Create() => new(NewCertificate("CN=Test SAML IdP"));
 
-    /// <summary>A self-signed RSA certificate with its key, valid for a year around now unless told otherwise.</summary>
-    public static X509Certificate2 NewCertificate(string subject, DateTimeOffset? notAfter = null)
+    /// <summary>A self-signed RSA certificate with its key, valid from a day ago for a year unless told otherwise.</summary>
+    public static X509Certificate2 NewCertificate(string subject, DateTimeOffset? notAfter = null, DateTimeOffset? notBefore = null)
     {
         using var key = RSA.Create(2048);
         var request = new CertificateRequest(subject, key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
         var now = DateTimeOffset.UtcNow;
-        using var created = request.CreateSelfSigned(now.AddDays(-1), notAfter ?? now.AddYears(1));
+        using var created = request.CreateSelfSigned(notBefore ?? now.AddDays(-1), notAfter ?? now.AddYears(1));
         return X509CertificateLoader.LoadPkcs12(created.Export(X509ContentType.Pkcs12), null, X509KeyStorageFlags.Exportable);
     }
 
