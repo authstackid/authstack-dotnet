@@ -28,7 +28,7 @@ public sealed class SamlBrowserTests
     }
 
     /// <summary>What the app's callback page ended on: <c>signed-in:registered</c>,
-    /// <c>signed-in:returning</c>, or the error it was sent.</summary>
+    /// <c>signed-in:returning</c>, or <c>error:{code}:{reason}:{ref}</c>.</summary>
     private static async Task<string> OutcomeAsync(IPage page)
     {
         await page.WaitForURLAsync($"{SamlTestApp.Url}/auth/callback**");
@@ -106,6 +106,36 @@ public sealed class SamlBrowserTests
 
             Assert.Equal("signed-in:returning", await OutcomeAsync(page));
             Assert.Contains(app.Logs.Lines, line => line.Contains("Unrequested SAML response for provider kc-response, restarted"));
+        }
+    }
+
+    [SkippableFact]
+    public async Task A_response_for_another_audience_shows_a_reference_that_finds_its_attempt()
+    {
+        KeycloakServer.SkipUnlessConfigured();
+        await using var app = await SamlTestApp.StartAsync();
+        var (playwright, browser) = await LaunchAsync();
+        using (playwright)
+        await using (browser)
+        {
+            var context = await browser.NewContextAsync();
+            var page = await context.NewPageAsync();
+
+            // Keycloak's kc-elsewhere app has another entity ID than the app's provider: its tile posts a
+            // response whose audience is that ID.
+            await page.GotoAsync(KeycloakServer.TileUrl("kc-elsewhere"));
+            await SignInAtKeycloakAsync(page, "ann");
+
+            var outcome = (await OutcomeAsync(page)).Split(':');
+            Assert.Equal(["error", "provider_setup_error", "audience"], outcome[..3]);
+            var reference = outcome[3];
+            Assert.Equal(8, reference.Length);
+
+            var attempt = await app.FindAttemptAsync(SamlTestApp.WrongAudience, reference);
+            Assert.Equal("audience", attempt.GetProperty("line").GetProperty("rule").GetString());
+            Assert.Contains(
+                "http://localhost:5299/saml/kc-elsewhere",
+                attempt.GetProperty("facts").GetProperty("audiences").EnumerateArray().Select(a => a.GetString()));
         }
     }
 }

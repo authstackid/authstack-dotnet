@@ -102,6 +102,12 @@ internal sealed class SamlResponseReader(ILogger logger, TimeProvider time)
             return SamlReadResult.Fail(AuthStackErrorCodes.TokenInvalid);
         }
 
+        return Check(response, provider, idp, callbackUrl) with { Facts = SamlResponseFacts.Read(response, provider, idp) };
+    }
+
+    private SamlReadResult Check(XmlElement response, SamlProvider provider, SamlIdp idp, string callbackUrl)
+    {
+        var id = provider.Id;
         var responseInResponseTo = Attribute(response, "InResponseTo");
         logger.LogDebug(
             "SAML response received for provider {Provider}, InResponseTo present: {HasInResponseTo}",

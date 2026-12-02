@@ -25,6 +25,8 @@ public class AuthStackDbContext(
     internal DbSet<AuditEntryRow> AuditEntries => Set<AuditEntryRow>();
     internal DbSet<PasskeyCredentialRow> PasskeyCredentials => Set<PasskeyCredentialRow>();
     internal DbSet<PasskeyChallengeRow> PasskeyChallenges => Set<PasskeyChallengeRow>();
+    internal DbSet<SamlAttemptRow> SamlAttempts => Set<SamlAttemptRow>();
+    internal DbSet<SamlAttemptCounterRow> SamlAttemptCounters => Set<SamlAttemptCounterRow>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -157,6 +159,22 @@ public class AuthStackDbContext(
             e.Property(c => c.Challenge).HasMaxLength(64);
             e.Property(c => c.UserId).HasMaxLength(128);
             e.HasIndex(c => c.ExpiresAt);
+        });
+
+        modelBuilder.Entity<SamlAttemptRow>(e =>
+        {
+            e.ToTable($"{_prefix}saml_attempts");
+            // A ring per provider: at most SamlAttemptRing.Size rows each, so no expiry column.
+            e.HasKey(a => new { a.Provider, a.Slot });
+            e.Property(a => a.Provider).HasMaxLength(64);
+            e.Property(a => a.AttemptId).HasMaxLength(128);
+        });
+
+        modelBuilder.Entity<SamlAttemptCounterRow>(e =>
+        {
+            e.ToTable($"{_prefix}saml_attempt_counters");
+            e.HasKey(c => c.Provider);
+            e.Property(c => c.Provider).HasMaxLength(64);
         });
     }
 }

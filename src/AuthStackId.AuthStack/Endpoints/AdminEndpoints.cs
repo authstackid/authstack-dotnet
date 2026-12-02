@@ -3,6 +3,7 @@ using System.Reflection;
 using System.Text.Json;
 using AuthStackId.AuthStack.Configuration;
 using AuthStackId.AuthStack.Providers;
+using AuthStackId.AuthStack.Saml;
 using AuthStackId.AuthStack.Services;
 using AuthStackId.AuthStack.Storage;
 using Microsoft.AspNetCore.Builder;
@@ -119,6 +120,11 @@ internal static class AdminEndpoints
         api.MapDelete("users/{userId}/sessions/{fingerprint}", AdminUsersEndpoints.RevokeSession);
         api.MapGet("stats", AdminStatsEndpoints.GetStats);
         api.MapPost("setup/backfill", AdminStatsEndpoints.RunBackfill);
+        api.MapGet("saml/{provider}", (
+            string provider, SamlProviders providers, IAuthStackSamlAttemptStore store, IOptions<AuthStackOptions> options,
+            TimeProvider time, HttpContext context) =>
+            AdminSamlEndpoints.GetProvider(provider, prefix, providers, store, options, time, context));
+        api.MapGet("saml/{provider}/attempts/{reference}", AdminSamlEndpoints.FindAttempt);
     }
 
     // ── Page and assets ──────────────────────────────────────────────────────────

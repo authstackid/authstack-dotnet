@@ -1,6 +1,10 @@
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Text.Json;
 using AuthStackId.AuthStack.Endpoints;
 using AuthStackId.AuthStack.Extensions;
 using AuthStackId.AuthStack.Models;
+using AuthStackId.AuthStack.Services;
 using AuthStackId.AuthStack.Storage;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -12,7 +16,8 @@ using Microsoft.Extensions.Logging;
 namespace AuthStackId.AuthStack.BrowserTests;
 
 /// <summary>An app on Kestrel at <see cref="Url"/> with a SAML provider for each Keycloak client, set up
-/// from the realm's metadata URL, and the callback page the tests read. Ann has an account; Bob doesn't.</summary>
+/// from the realm's metadata URL, the callback page the tests read, and the admin area, which reads the
+/// record of attempts. Ann has an account; Bob doesn't.</summary>
 internal sealed class SamlTestApp : IAsyncDisposable
 {
     /// <summary>The port the realm's clients send their responses to.</summary>
@@ -21,6 +26,10 @@ internal sealed class SamlTestApp : IAsyncDisposable
     /// <summary>Keycloak's clients: a signed response, a signed assertion, and a persistent NameID with the
     /// address in an attribute.</summary>
     public static readonly string[] Clients = ["kc-response", "kc-assertion", "kc-persistent"];
+
+    /// <summary>A provider whose IdP app, Keycloak's <c>kc-elsewhere</c> client, is set up under another
+    /// entity ID than the provider's: its responses name another audience.</summary>
+    public const string WrongAudience = "kc-audience";
 
     private readonly WebApplication _app;
 
@@ -51,6 +60,10 @@ internal sealed class SamlTestApp : IAsyncDisposable
             config[$"{entry}:EmailDomains:0"] = "acme.test";
         }
         config["AuthStack:Providers:kc-persistent:NameIdFormat"] = "persistent";
+        config[$"AuthStack:Providers:{WrongAudience}:Type"] = "saml";
+        config[$"AuthStack:Providers:{WrongAudience}:SpEntityId"] = $"{Url}/saml/{WrongAudience}";
+        config[$"AuthStack:Providers:{WrongAudience}:MetadataUrl"] = KeycloakServer.MetadataUrl;
+        config[$"AuthStack:Providers:{WrongAudience}:EmailDomains:0"] = "acme.test";
 
         var logs = new RecordingLoggerProvider();
         var builder = WebApplication.CreateBuilder();
@@ -59,7 +72,9 @@ internal sealed class SamlTestApp : IAsyncDisposable
         builder.Logging.ClearProviders();
         builder.Logging.AddProvider(logs);
         builder.Logging.SetMinimumLevel(LogLevel.Debug);
-        builder.Services.AddAuthStack(builder.Configuration).AddInMemoryStores();
+        builder.Services.AddAuthStack(builder.Configuration)
+            .AddInMemoryStores()
+            .AddAdmin(admin => admin.AllowAccess(_ => ValueTask.FromResult(true)));
 
         var app = builder.Build();
         var page = Path.Combine(AppContext.BaseDirectory, "wwwroot", "callback.html");
@@ -77,6 +92,17 @@ internal sealed class SamlTestApp : IAsyncDisposable
             LastLoginAt = now,
         });
         return new SamlTestApp(app, logs);
+    }
+
+    /// <summary>The attempt a reference names, as the admin area's SAML page finds it.</summary>
+    public async Task<JsonElement> FindAttemptAsync(string provider, string reference)
+    {
+        using var scope = _app.Services.CreateScope();
+        var token = scope.ServiceProvider.GetRequiredService<IAuthService>()
+            .IssueAccessToken(new AuthStackUser { UserId = "admin", Email = "admin@acme.test", Name = "Admin" });
+        using var client = new HttpClient { BaseAddress = new Uri(Url) };
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        return await client.GetFromJsonAsync<JsonElement>($"/authstack/admin/api/saml/{provider}/attempts/{reference}");
     }
 
     public async ValueTask DisposeAsync()

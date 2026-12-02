@@ -14,7 +14,7 @@
             const result = document.getElementById('result');
             const query = new URLSearchParams(location.search);
             if (query.has('error')) {
-                result.textContent = `error:${query.get('error')}:${query.get('reason') ?? ''}`;
+                result.textContent = `error:${query.get('error')}:${query.get('reason') ?? ''}:${query.get('ref') ?? ''}`;
                 return;
             }
             const nonce = new URLSearchParams(location.hash.slice(1)).get('nonce');

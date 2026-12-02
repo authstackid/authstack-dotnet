@@ -14,6 +14,7 @@ public class PublicStoreInterfacesTests
         "IAuthStackChallengeStore",
         "IAuthStackCredentialStore",
         "IAuthStackMagicLinkStore",
+        "IAuthStackSamlAttemptStore",
         "IAuthStackSessionQuery",
         "IAuthStackSessionStore",
         "IAuthStackStateStore",

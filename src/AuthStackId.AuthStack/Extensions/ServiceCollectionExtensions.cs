@@ -134,6 +134,11 @@ public static class ServiceCollectionExtensions
         // Default no-op audit log — same reasoning as the stats default above.
         services.TryAddSingleton<IAuthStackAuditStore, NoOpAuditStore>();
 
+        // Default no-op record of SAML attempts — a custom store set may have none. What the SAML routes
+        // write goes through SamlAttemptRecord, which writes only with the admin area on.
+        services.TryAddSingleton<IAuthStackSamlAttemptStore, NoOpSamlAttemptStore>();
+        services.AddSingleton<SamlAttemptRecord>();
+
         // Magic link — only registered when the provider entry is present and FromAddress is set.
         var magicLinkSection = configuration.GetSection($"{AuthStackOptions.SectionName}:Providers:magic-link");
         var magicLinkOpts    = new MagicLinkOptions();
@@ -245,6 +250,7 @@ public static class ServiceCollectionExtensions
         builder.Services.AddSingleton<IAuthStackChallengeStore, DynamoChallengeStore>();
         builder.Services.AddSingleton<IAuthStackStatsStore, DynamoStatsStore>();
         builder.Services.AddSingleton<IAuthStackAuditStore, DynamoAuditStore>();
+        builder.Services.AddSingleton<IAuthStackSamlAttemptStore, DynamoSamlAttemptStore>();
 
         return builder;
     }
@@ -270,6 +276,7 @@ public static class ServiceCollectionExtensions
         builder.Services.AddSingleton<IAuthStackChallengeStore, InMemoryChallengeStore>();
         builder.Services.AddSingleton<IAuthStackStatsStore, InMemoryStatsStore>();
         builder.Services.AddSingleton<IAuthStackAuditStore, InMemoryAuditStore>();
+        builder.Services.AddSingleton<IAuthStackSamlAttemptStore, InMemorySamlAttemptStore>();
         return builder;
     }
 
