@@ -81,8 +81,10 @@ public sealed class AuthStackOptionsValidator : IValidateOptions<AuthStackOption
             errors.AddRange(ValidateEmailTrust(id, entry));
             errors.AddRange(ValidateHttpTimeout(id, entry));
             if (entry.IsSaml)
-                errors.AddRange(SamlSettingsValidator.Validate(id, entry));
+                errors.AddRange(SamlSettingsValidator.Validate(id, entry, options.Saml));
         }
+        errors.AddRange(SamlSettingsValidator.ValidateApp(options.Saml));
+        errors.AddRange(ValidateSamlDomains(options.Providers));
 
         if (options.Flows.HasFlag(AuthFlows.Extension))
             errors.AddRange(ValidateExtensionRedirectUris(options.ExtensionRedirectUris));
@@ -335,6 +337,25 @@ public sealed class AuthStackOptionsValidator : IValidateOptions<AuthStackOption
                 $"AuthStack provider '{id}' sets HttpTimeoutSeconds to {entry.HttpTimeoutSeconds}. It is " +
                 $"the timeout of each request to the provider, and must be from 1 to " +
                 $"{ProviderEntry.MaxHttpTimeoutSeconds}, the longest HttpClient takes.";
+    }
+
+    /// <summary>Refuses two SAML entries that list one email domain. Sign-in by address picks the provider
+    /// by the address's domain, so a domain belongs to one IdP.</summary>
+    private static IEnumerable<string> ValidateSamlDomains(IReadOnlyDictionary<string, ProviderEntry> providers)
+    {
+        var owners = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var (id, entry) in providers.Where(p => p.Value.IsSaml))
+        {
+            foreach (var domain in Saml.SamlEmailDomains.Of(entry.EmailDomains))
+            {
+                if (owners.TryAdd(domain, id))
+                    continue;
+                yield return
+                    $"AuthStack:Providers:{owners[domain]}:EmailDomains and AuthStack:Providers:{id}:EmailDomains " +
+                    $"both list '{domain}'. A domain belongs to one SAML provider: sign-in by address picks the " +
+                    "provider by the address's domain, and either IdP could sign in that domain's people.";
+            }
+        }
     }
 
     /// <summary>Whether this entry becomes a provider, mirroring ServiceCollectionExtensions: a SAML

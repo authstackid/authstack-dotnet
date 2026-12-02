@@ -290,6 +290,70 @@
                     }
                 }
             ]
+        },
+        {
+            "clientId": "http://localhost:5299",
+            "name": "kc-stored",
+            "protocol": "saml",
+            "enabled": true,
+            "frontchannelLogout": false,
+            "fullScopeAllowed": true,
+            "redirectUris": [
+                "http://localhost:5299/authstack/saml/kc-stored/callback"
+            ],
+            "attributes": {
+                "saml.server.signature": "false",
+                "saml.assertion.signature": "true",
+                "saml.client.signature": "false",
+                "saml.encrypt": "false",
+                "saml.force.post.binding": "true",
+                "saml.authnstatement": "true",
+                "saml.signature.algorithm": "RSA_SHA256",
+                "saml_signature_canonicalization_method": "http://www.w3.org/2001/10/xml-exc-c14n#",
+                "saml.server.signature.keyinfo.ext": "false",
+                "saml_name_id_format": "email",
+                "saml_force_name_id_format": "true",
+                "saml_assertion_consumer_url_post": "http://localhost:5299/authstack/saml/kc-stored/callback",
+                "saml_idp_initiated_sso_url_name": "kc-stored"
+            },
+            "protocolMappers": [
+                {
+                    "name": "email",
+                    "protocol": "saml",
+                    "protocolMapper": "saml-user-property-mapper",
+                    "consentRequired": false,
+                    "config": {
+                        "user.attribute": "email",
+                        "attribute.name": "email",
+                        "attribute.nameformat": "Basic",
+                        "friendly.name": "email"
+                    }
+                },
+                {
+                    "name": "given name",
+                    "protocol": "saml",
+                    "protocolMapper": "saml-user-property-mapper",
+                    "consentRequired": false,
+                    "config": {
+                        "user.attribute": "firstName",
+                        "attribute.name": "givenName",
+                        "attribute.nameformat": "Basic",
+                        "friendly.name": "givenName"
+                    }
+                },
+                {
+                    "name": "surname",
+                    "protocol": "saml",
+                    "protocolMapper": "saml-user-property-mapper",
+                    "consentRequired": false,
+                    "config": {
+                        "user.attribute": "lastName",
+                        "attribute.name": "sn",
+                        "attribute.nameformat": "Basic",
+                        "friendly.name": "sn"
+                    }
+                }
+            ]
         }
     ]
 }

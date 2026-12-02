@@ -121,6 +121,10 @@ public class AuthStackOptions
     /// browser. It lasts as long as the pending registration, ten minutes.</summary>
     public string RegistrationCookieName { get; set; } = "auth_registration";
 
+    /// <summary>What every SAML provider shares: the app's entity ID, and its signing certificate and
+    /// key. Required before a SAML provider can be added in the admin area.</summary>
+    public SamlOptions Saml { get; set; } = new();
+
     // Keyed by provider id (e.g. "google", "github") so flat secret keys are stable
     // regardless of ordering: AuthStack:Providers:google:ClientSecret never shifts index.
     // Compared without regard to case, as configuration keys are: "GitHub" there is the provider that

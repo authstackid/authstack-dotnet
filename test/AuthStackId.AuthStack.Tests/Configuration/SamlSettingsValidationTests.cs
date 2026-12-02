@@ -1,3 +1,4 @@
+using System.Security.Cryptography.X509Certificates;
 using AuthStackId.AuthStack.Configuration;
 using AuthStackId.AuthStack.Models;
 using AuthStackId.AuthStack.Tests.TestSupport;
@@ -21,18 +22,29 @@ public sealed class SamlSettingsValidationTests : IDisposable
         EmailDomains = ["acme.com"],
     };
 
-    private static IReadOnlyList<string> Failures(ProviderEntry entry, string id = "acme")
+    private static IReadOnlyList<string> Failures(ProviderEntry entry, string id = "acme", SamlOptions? app = null) =>
+        Failures(new Dictionary<string, ProviderEntry> { [id] = entry }, app);
+
+    private static IReadOnlyList<string> Failures(Dictionary<string, ProviderEntry> providers, SamlOptions? app = null)
     {
         var options = new AuthStackOptions
         {
             JwtSecret = "test-secret-must-be-at-least-32-chars!!",
             JwtIssuer = "test-issuer",
             BackendUrl = "https://api.example.com",
-            Providers = { [id] = entry },
+            Providers = providers,
+            Saml = app ?? new SamlOptions(),
         };
         var result = new AuthStackOptionsValidator().Validate(null, options);
         return result.Failures?.ToList() ?? [];
     }
+
+    private static SamlOptions SigningApp(X509Certificate2 certificate) => new()
+    {
+        SpEntityId = SamlTestIdp.SpEntityId,
+        SpCertificate = certificate.ExportCertificatePem(),
+        SpPrivateKey = certificate.GetRSAPrivateKey()!.ExportPkcs8PrivateKeyPem(),
+    };
 
     [Fact]
     public void A_complete_entry_starts() => Assert.Empty(Failures(Entry()));
@@ -110,4 +122,65 @@ public sealed class SamlSettingsValidationTests : IDisposable
     [Fact]
     public void A_saml_entry_named_microsoft_is_not_held_to_microsofts_rules() =>
         Assert.Empty(Failures(Entry(), id: "microsoft"));
+
+    [Theory]
+    [InlineData("sso")]
+    [InlineData("discover")]
+    public void Startup_refuses_an_id_another_sign_in_option_or_route_has(string id) =>
+        Assert.Contains(Failures(Entry(), id: id), f => f.Contains($"AuthStack SAML provider '{id}' can't have that id"));
+
+    [Fact]
+    public void An_entry_without_an_entity_id_takes_the_apps()
+    {
+        var entry = Entry();
+        entry.SpEntityId = null;
+
+        Assert.Empty(Failures(entry, app: new SamlOptions { SpEntityId = SamlTestIdp.SpEntityId }));
+    }
+
+    [Fact]
+    public void An_entry_that_signs_requests_may_take_the_apps_certificate_and_key()
+    {
+        using var certificate = SamlTestIdp.NewCertificate("CN=Test app");
+        var entry = Entry();
+        entry.SignRequests = true;
+
+        Assert.Empty(Failures(entry, app: SigningApp(certificate)));
+    }
+
+    [Fact]
+    public void An_entry_that_sets_half_a_pair_is_held_to_its_own_and_not_the_apps()
+    {
+        using var certificate = SamlTestIdp.NewCertificate("CN=Test app");
+        var entry = Entry();
+        entry.SignRequests = true;
+        entry.SpCertificate = certificate.ExportCertificatePem();
+
+        Assert.Contains(Failures(entry, app: SigningApp(certificate)), f => f.Contains("SignRequests is on"));
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public void Startup_refuses_half_of_the_apps_signing_pair(bool certificate, bool key)
+    {
+        using var pair = SamlTestIdp.NewCertificate("CN=Test app");
+        var app = SigningApp(pair);
+        if (!certificate) app.SpCertificate = null;
+        if (!key) app.SpPrivateKey = null;
+
+        Assert.Contains(Failures(Entry(), app: app), f => f.Contains("AuthStack:Saml:SpCertificate and AuthStack:Saml:SpPrivateKey must be set together"));
+    }
+
+    [Fact]
+    public void Startup_refuses_two_entries_that_list_one_domain()
+    {
+        var other = Entry();
+        other.EmailDomains = ["globex.com", "ACME.com."];
+
+        var failures = Failures(new Dictionary<string, ProviderEntry> { ["acme"] = Entry(), ["globex"] = other });
+
+        Assert.Contains(failures, f => f.Contains(
+            "AuthStack:Providers:acme:EmailDomains and AuthStack:Providers:globex:EmailDomains both list 'acme.com'"));
+    }
 }

@@ -62,8 +62,13 @@ public static class AuthEndpoints
                         : "oauth"
                 });
 
-            configured = configured.Concat((await saml.ListAsync(context.RequestAborted))
+            var samlProviders = await saml.ListAsync(context.RequestAborted);
+            configured = configured.Concat(samlProviders
                 .Select(provider => new { id = provider.Id, type = ProviderEntry.SamlType }));
+
+            // Sign-in by address: one option for every SAML provider, whose domain picks the provider.
+            if (samlProviders.Count > 0)
+                configured = configured.Append(new { id = SamlEndpoints.SsoId, type = SamlEndpoints.SsoId });
 
             if (magicLink.Value.IsConfigured)
                 configured = configured.Append(new { id = MagicLinkEndpoints.ProviderName, type = MagicLinkEndpoints.ProviderName });

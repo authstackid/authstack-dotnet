@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <title>Sign in</title>
+</head>
+<body>
+    <!-- The "Sign in with SSO" option of <authstack-sign-in>, cut down to what the browser test reads: the
+         address posted to /saml/discover, then the provider's login, or the refusal's code in #message. -->
+    <form id="form">
+        <input id="email" type="email" autocomplete="email">
+        <button id="sso" type="submit">Sign in with SSO</button>
+    </form>
+    <p id="message"></p>
+    <script>
+        document.getElementById('form').addEventListener('submit', async (event) => {
+            event.preventDefault();
+            const message = document.getElementById('message');
+            message.textContent = '';
+            const response = await fetch('/authstack/saml/discover', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ email: document.getElementById('email').value }),
+            });
+            const answer = await response.json();
+            if (!response.ok) {
+                message.textContent = answer.error;
+                return;
+            }
+            location.href = `/authstack/saml/${encodeURIComponent(answer.provider)}/login`;
+        });
+    </script>
+</body>
+</html>

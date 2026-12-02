@@ -21,5 +21,9 @@ public record PasskeyRegisterCompleteRequest(string ChallengeId, Fido2NetLib.Aut
 /// <summary>Request model for /passkey/login/complete.</summary>
 public record PasskeyLoginCompleteRequest(string ChallengeId, Fido2NetLib.AuthenticatorAssertionRawResponse Credential);
 
+/// <summary>Request model for /saml/discover: the address of someone signing in with SSO, in the body so
+/// no request log carries it.</summary>
+public record SamlDiscoverRequest(string? Email);
+
 /// <summary>Request model for renaming a passkey at /passkey/devices/{credentialId}.</summary>
 public record PasskeyRenameRequest(string? Name);

@@ -79,10 +79,16 @@ public static class ServiceCollectionExtensions
         var opts = new AuthStackOptions();
         configuration.GetSection(AuthStackOptions.SectionName).Bind(opts);
 
-        // Every SAML lookup goes through this one registry, which reads the SAML entries itself.
+        // Every SAML lookup goes through this one registry, which reads the SAML entries itself, and with the
+        // admin area the providers added there. A settings entry under a stored provider's id stops startup.
         services.AddSingleton<SamlProviders>();
+        services.AddSingleton<SamlProviderChecks>();
+        services.AddHostedService<SamlProviderStartupCheck>();
         foreach (var (id, entry) in opts.Providers.Where(kvp => kvp.Value.IsSaml))
             AddProviderHttpClient(services, id, entry); // fetches the IdP's metadata
+        // The providers added in the admin area come later, so they share one client, and each request ends
+        // at its own provider's timeout (SamlProvider).
+        services.AddHttpClient(ProviderHttpClient.StoredSaml, client => client.Timeout = Timeout.InfiniteTimeSpan);
 
         foreach (var (id, entry) in opts.Providers.Where(kvp => kvp.Value.IsConfigured && !kvp.Value.IsSaml))
         {
@@ -252,6 +258,7 @@ public static class ServiceCollectionExtensions
         builder.Services.AddSingleton<IAuthStackStatsStore, DynamoStatsStore>();
         builder.Services.AddSingleton<IAuthStackAuditStore, DynamoAuditStore>();
         builder.Services.AddSingleton<IAuthStackSamlAttemptStore, DynamoSamlAttemptStore>();
+        builder.Services.AddSingleton<IAuthStackSamlProviderStore, DynamoSamlProviderStore>();
 
         return builder;
     }
@@ -278,6 +285,7 @@ public static class ServiceCollectionExtensions
         builder.Services.AddSingleton<IAuthStackStatsStore, InMemoryStatsStore>();
         builder.Services.AddSingleton<IAuthStackAuditStore, InMemoryAuditStore>();
         builder.Services.AddSingleton<IAuthStackSamlAttemptStore, InMemorySamlAttemptStore>();
+        builder.Services.AddSingleton<IAuthStackSamlProviderStore, InMemorySamlProviderStore>();
         return builder;
     }
 

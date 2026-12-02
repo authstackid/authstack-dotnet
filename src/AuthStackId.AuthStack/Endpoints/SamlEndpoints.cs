@@ -15,8 +15,9 @@ using static AuthStackId.AuthStack.Endpoints.AuthCookies;
 namespace AuthStackId.AuthStack.Endpoints;
 
 /// <summary>SAML 2.0 sign-in: <c>/saml/{provider}/login</c> sends the browser to the IdP with an
-/// AuthnRequest, <c>/saml/{provider}/callback</c> takes the IdP's response, and
-/// <c>/saml/{provider}/metadata</c> is the SP metadata the IdP imports.</summary>
+/// AuthnRequest, <c>/saml/{provider}/callback</c> takes the IdP's response,
+/// <c>/saml/{provider}/metadata</c> is the SP metadata the IdP imports, and <c>/saml/discover</c> finds the
+/// provider of an address's domain, for sign-in by address.</summary>
 /// <remarks>
 /// <para>
 /// The response is tied to the browser that started the sign-in by the AuthnRequest's id, which comes
@@ -35,6 +36,10 @@ internal static class SamlEndpoints
     /// <summary>The logger category of the SAML routes.</summary>
     internal const string LogCategory = "AuthStackId.AuthStack.Saml";
 
+    /// <summary>The id and the type <c>/providers</c> lists sign-in by address under, once any SAML provider
+    /// is on: the sign-in component's "Sign in with SSO".</summary>
+    internal const string SsoId = "sso";
+
     /// <summary>How many restarts in a row an unrequested response may follow before the callback takes
     /// the IdP to be ignoring the app's requests. An IdP that does goes round within seconds; a person
     /// who gave up at a prompt the restart led to and clicks the tile again, or who opened the tile
@@ -44,6 +49,26 @@ internal static class SamlEndpoints
     // saml is the RouteGroupBuilder already scoped to {prefix}/saml.
     internal static void MapSamlRoutes(RouteGroupBuilder saml, string prefix)
     {
+        // POST /saml/discover — "Sign in with SSO": the person types their address, and its domain picks the
+        // provider, whose login the component then opens. A POST keeps the address out of request logs. It
+        // says only whether a domain has single sign-on, a fact about a company, not about a person. One
+        // segment, so no provider's routes, which have two, can be taken for it.
+        saml.MapPost("discover", async (JsonBody<SamlDiscoverRequest> json, SamlProviders providers, HttpContext context) =>
+        {
+            if (json.Failed)
+                return json.Error;
+            if (!SignInEmail.TryNormalize(json.Value.Email, out var email)
+                || SamlEmailDomains.DomainOf(email) is not { } domain)
+                return ContractResults.Error(
+                    StatusCodes.Status400BadRequest, AuthStackErrorCodes.InvalidEmail, "A valid email address is required.");
+
+            return await providers.FindByDomainAsync(domain, context.RequestAborted) is { } provider
+                ? ContractResults.Ok(new { provider = provider.Id })
+                : ContractResults.Error(
+                    StatusCodes.Status404NotFound, AuthStackErrorCodes.SsoNotFound,
+                    "No single sign-on is set up for this address's domain.");
+        });
+
         // GET /saml/{provider}/login — a navigation, so a request it can't serve redirects to the frontend
         // with ?error= rather than answering a body.
         saml.MapGet("{provider}/login", async (
@@ -269,14 +294,15 @@ internal static class SamlEndpoints
         }).DisableAntiforgery();
 
         // GET /saml/{provider}/metadata — the SP metadata the IdP's admin imports. Not a sign-in
-        // navigation, so an unknown provider is a 404 body.
+        // navigation, so an unknown provider is a 404 body. Served for a provider that is off too: its IdP's
+        // admin imports it before the provider is turned on.
         saml.MapGet("{provider}/metadata", async (
             string provider,
             SamlProviders providers,
             IOptions<AuthStackOptions> options,
             HttpContext context) =>
         {
-            if (await providers.FindAsync(provider, context.RequestAborted) is not { } samlProvider)
+            if (await providers.FindAnyAsync(provider, context.RequestAborted) is not { } samlProvider)
                 return ContractResults.Error(
                     StatusCodes.Status404NotFound, AuthStackErrorCodes.ProviderUnknown,
                     $"No SAML provider named '{provider}'.");
