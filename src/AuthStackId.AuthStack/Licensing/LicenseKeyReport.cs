@@ -16,21 +16,22 @@ internal sealed record LicenseKeyReport(
     public string? Warning => Status switch
     {
         LicenseKeyStatus.NoKey =>
-            "No license key is set (AuthStack:LicenseKey), so AuthStack runs as Unregistered Use, for evaluation and local testing only. "
-            + "Its responses carry X-AuthStack: unregistered, and the sign-in components show the Powered by authstack.id notice.",
+            "No license key is set (AuthStack:LicenseKey). AuthStack works fully, and shows its attribution: its responses carry "
+            + "X-AuthStack: unregistered, and the sign-in components show the Powered by AuthStack notice. An organization's use in "
+            + "production needs a license key, free under the Community license.",
         LicenseKeyStatus.Expired =>
-            $"The license key expired on {Expires:yyyy-MM-dd}, so AuthStack runs as Unregistered Use. "
+            $"The license key expired on {Expires:yyyy-MM-dd}, so AuthStack shows its attribution. "
             + "Its responses carry X-AuthStack: expired. Generate a new key in the portal.",
         LicenseKeyStatus.VersionMismatch =>
-            "The license key was issued for a different major version of AuthStack, so AuthStack runs as Unregistered Use. Generate a new key in the portal.",
+            "The license key was issued for a different major version of AuthStack, so AuthStack works as without a key and shows its attribution. Generate a new key in the portal.",
         LicenseKeyStatus.WrongProduct =>
-            "The license key was issued for a different product, so AuthStack runs as Unregistered Use.",
+            "The license key was issued for a different product, so AuthStack works as without a key and shows its attribution.",
         LicenseKeyStatus.UnknownKey =>
-            "The license key was signed by a key this build of AuthStack does not trust, so AuthStack runs as Unregistered Use.",
+            "The license key was signed by a key this build of AuthStack does not trust, so AuthStack works as without a key and shows its attribution.",
         LicenseKeyStatus.BadSignature =>
-            "The license key has an invalid signature, so AuthStack runs as Unregistered Use.",
+            "The license key has an invalid signature, so AuthStack works as without a key and shows its attribution.",
         LicenseKeyStatus.Malformed =>
-            "The license key is malformed, so AuthStack runs as Unregistered Use. Copy it again from the portal, whole.",
+            "The license key is malformed, so AuthStack works as without a key and shows its attribution. Copy it again from the portal, whole.",
         _ => null,
     };
 }
