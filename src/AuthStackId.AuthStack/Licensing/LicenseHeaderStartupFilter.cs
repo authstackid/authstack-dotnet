@@ -4,7 +4,8 @@ using Microsoft.AspNetCore.Hosting;
 namespace AuthStackId.AuthStack.Licensing;
 
 /// <summary>Puts <see cref="LicenseHeaderMiddleware"/> in front of everything the app configures,
-/// without the app calling anything: the license says the software sets the headers itself.</summary>
+/// without the app calling anything: the <c>X-AuthStack</c> header is part of the attribution the
+/// license (13.2) has the software show.</summary>
 internal sealed class LicenseHeaderStartupFilter : IStartupFilter
 {
     /// <summary>Wraps the app's own pipeline.</summary>

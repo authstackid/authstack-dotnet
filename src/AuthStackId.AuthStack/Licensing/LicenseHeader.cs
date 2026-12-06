@@ -16,8 +16,9 @@ namespace AuthStackId.AuthStack.Licensing;
 /// before the app's own middleware is the last word on what the response says.
 /// </para>
 /// <para>
-/// The license says the software sets the headers and that the app may neither remove nor override
-/// them, which is why the value is written at the very end, over whatever the app put there.
+/// <c>X-AuthStack</c> is part of the attribution, which the license (13.2) says may not be altered,
+/// removed or hidden, which is why the value is written at the very end, over whatever the app put
+/// there. The expose header goes with it so a page on another origin can read it.
 /// </para>
 /// </remarks>
 internal static class LicenseHeader
