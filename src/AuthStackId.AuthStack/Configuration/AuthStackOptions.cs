@@ -13,7 +13,7 @@ public class AuthStackOptions
 
     /// <summary>The license key from the portal, checked offline once at startup. With a valid key the
     /// <c>X-AuthStack</c> header says <c>ok</c> and the sign-in components drop their "Powered by
-    /// authstack.id" notice; without one it says <c>unregistered</c>, and <c>expired</c> for a key whose
+    /// AuthStack" notice; without one it says <c>unregistered</c>, and <c>expired</c> for a key whose
     /// term and grace have run out. A missing, invalid or expired key logs a warning and never stops the
     /// app or a sign-in. Blank by default.</summary>
     public string LicenseKey { get; set; } = string.Empty;

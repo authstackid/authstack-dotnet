@@ -1,14 +1,14 @@
 namespace AuthStackId.AuthStack.Licensing;
 
 /// <summary>What AuthStack makes of the license key it was given. Only <see cref="Licensed"/> lifts
-/// the attribution the license requires; every other value is Unregistered Use, and
+/// the attribution the license requires; every other value leaves it showing, and
 /// <see cref="Expired"/> is the one with a header value of its own.</summary>
 internal enum LicenseKeyStatus
 {
     /// <summary>The key is valid for this product and this major version, and within its term.</summary>
     Licensed,
 
-    /// <summary>No key was set: free evaluation use, which needs no warning beyond the notice at startup.</summary>
+    /// <summary>No key was set: the attribution shows, and the warning at startup says why.</summary>
     NoKey,
 
     /// <summary>The key's signature checked out, and its <c>exp</c> has passed.</summary>
