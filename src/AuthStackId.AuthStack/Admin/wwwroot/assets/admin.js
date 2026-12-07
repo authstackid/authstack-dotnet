@@ -1004,7 +1004,7 @@ var AuthStackAdmin = (function (exports) {
         _providersSection() {
             return b `
             <section class="rl-column rl-gap-s">
-                <p class="rl-color-text-muted">
+                <p class="rl-color-muted">
                     The providers configured for this deployment. Client secrets are never
                     shown — only a fingerprint, so you can confirm two environments load the same
                     value. A SAML provider's name leads to its page: what to give the IdP, and its
@@ -1335,7 +1335,7 @@ var AuthStackAdmin = (function (exports) {
 
             <section class="rl-column rl-gap-s">
                 <h2>Find by reference</h2>
-                <p class="rl-color-text-muted">
+                <p class="rl-color-muted">
                     The reference a failed sign-in's error screen shows, which the customer's IT admin can quote.
                 </p>
                 <form class="admin-search rl-row rl-gap-s" @submit=${this._onFind}>
@@ -1359,7 +1359,7 @@ var AuthStackAdmin = (function (exports) {
             <section class="rl-column rl-gap-s">
                 <h2>Recent attempts</h2>
                 ${page.recording ? b `
-                    <p class="rl-color-text-muted">
+                    <p class="rl-color-muted">
                         The last ${page.ringSize} sign-in attempts through this provider, newest first.
                     </p>
                 ` : b `
@@ -1561,7 +1561,7 @@ var AuthStackAdmin = (function (exports) {
         _content(list) {
             return b `
             <section class="rl-column rl-gap-s">
-                <p class="rl-color-text-muted">
+                <p class="rl-color-muted">
                     The identity providers people sign in with through SAML. Those from the app's settings are
                     changed there. People sign in with any of them by typing their address: its domain picks the
                     provider.
@@ -1583,7 +1583,7 @@ var AuthStackAdmin = (function (exports) {
                             <tr>
                                 <td>
                                     <a href=${adminHref(samlPath(p.id))} data-provider-id=${p.id} @click=${this._onProvider}>${p.name}</a>
-                                    ${p.name !== p.id ? b `<div class="rl-color-text-muted"><code>${p.id}</code></div>` : A}
+                                    ${p.name !== p.id ? b `<div class="rl-color-muted"><code>${p.id}</code></div>` : A}
                                 </td>
                                 <td>${p.source === 'settings' ? 'Settings' : 'Added here'}</td>
                                 <td>${p.emailDomains.join(', ')}</td>
@@ -1592,7 +1592,7 @@ var AuthStackAdmin = (function (exports) {
             : b `<span class="admin-status admin-status--locked">Off</span>`}</td>
                                 <td>${p.lastAttempt
             ? b `${outcomeLabel(p.lastAttempt.outcome, p.lastAttempt.reason)}
-                                        <div class="rl-color-text-muted">${AdminSamlListPage_1._formatDate(p.lastAttempt.at)}</div>`
+                                        <div class="rl-color-muted">${AdminSamlListPage_1._formatDate(p.lastAttempt.at)}</div>`
             : '—'}</td>
                             </tr>
                         `)}
@@ -1861,7 +1861,7 @@ var AuthStackAdmin = (function (exports) {
             return b `
             <section class="rl-column rl-gap-s">
                 <h2>1. Give these to the IdP</h2>
-                <p class="rl-color-text-muted">
+                <p class="rl-color-muted">
                     Set up the app at the IdP with these values${this._isEdit ? '' : ', which follow the id you choose below'}.
                     The IdP can also import them from the SP metadata URL, once the provider is saved.
                 </p>
