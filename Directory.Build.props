@@ -1,0 +1,10 @@
+<Project>
+
+  <!-- A dependency with a known vulnerability, of any severity, fails restore here and in CI. As a
+       warning it would pass unseen, and the package would bring the flagged version to every app
+       that installs it. Compiler warnings stay warnings. -->
+  <PropertyGroup>
+    <WarningsAsErrors>$(WarningsAsErrors);NU1901;NU1902;NU1903;NU1904</WarningsAsErrors>
+  </PropertyGroup>
+
+</Project>
