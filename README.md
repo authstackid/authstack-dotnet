@@ -49,12 +49,17 @@ and each site's callback is registered with each provider. `FrontendCallbackPath
 portal: with a valid one the `X-AuthStack` header says `ok` and the sign-in component drops its credit. A missing,
 invalid or expired key is a warning in the log, never a failure.
 
-Each provider is an entry under `Providers`, keyed by the id the frontend's `signInItems` use. `google`, `github`
-and `microsoft` are known by their id; any other id is an OpenID Connect provider with `Type` `oidc` and a
-`MetadataAddress`, or a SAML identity provider with `Type` `saml`, an `SpEntityId`, the IdP's `MetadataUrl` and the
-`EmailDomains` it may sign in. `magic-link` takes an email sender, and `passkey` a `RelyingPartyId`, in place of a
-client id and secret. A person adds a passkey once signed in another way, so `passkey` needs `magic-link` or an
-OAuth, OpenID Connect or SAML provider beside it, and the app refuses to start without one.
+Each provider is an entry under `Providers`, keyed by the id the frontend's
+`signInItems` use. `google`, `github` and `microsoft` are known by their id;
+any other id is an OpenID Connect provider with `Type` `oidc` and a
+`MetadataAddress`, or a SAML identity provider with `Type` `saml`, an
+`SpEntityId`, the IdP's `MetadataUrl` and the `EmailDomains` it may sign in.
+An entry with a client id and secret that none of these serves stops the app
+at startup, unless the app registers an `IAuthStackOAuthProvider` under its
+id. `magic-link` takes an email sender, and `passkey` a `RelyingPartyId`, in
+place of a client id and secret. A person adds a passkey once signed in
+another way, so `passkey` needs `magic-link` or an OAuth, OpenID Connect or
+SAML provider beside it, and the app refuses to start without one.
 
 ## Use
 
