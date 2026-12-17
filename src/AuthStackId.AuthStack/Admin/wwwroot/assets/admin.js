@@ -1062,11 +1062,6 @@ var AuthStackAdmin = (function (exports) {
         _status(p) {
             if (!p.configured)
                 return b `<span class="admin-status admin-status--locked">Not configured</span>`;
-            if (!p.registered)
-                return b `<span class="admin-status admin-status--locked"
-                             title="Has a client id and secret, but its Type isn't a recognized provider or valid OIDC configuration, so it was never wired up.">
-                Configured, not active
-            </span>`;
             return b `<span class="admin-status">Active</span>`;
         }
         _settingsSection(s) {
