@@ -199,14 +199,8 @@ internal static class AdminEndpoints
     /// on a different options type entirely. Also returns the non-secret session/token settings
     /// (JwtIssuer, cookie names, session lifetimes, ...) that shape sign-in behaviour, so a redirect
     /// or callback-URL bug can be checked here instead of by reading deployed config.</summary>
-    private static IResult GetConfig(IOptions<AuthStackOptions> options, IEnumerable<IAuthStackOAuthProvider> providers)
+    private static IResult GetConfig(IOptions<AuthStackOptions> options)
     {
-        // The true "did this entry actually become a working provider" answer — ServiceCollectionExtensions
-        // only registers an IAuthStackOAuthProvider for an entry it recognizes (a known id, or Type
-        // "oidc" with a valid MetadataAddress); an entry with credentials but a misspelled or
-        // unsupported Type is silently skipped there, and this is what catches that here instead of
-        // only at the next OAuth attempt against it.
-        var registeredIds = providers.Select(p => p.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var opts = options.Value;
 
         return Results.Json(new
@@ -218,10 +212,9 @@ internal static class AdminEndpoints
                     id = kv.Key,
                     // Read without regard to case, so "SAML" is a SAML entry, and the page links it as one.
                     type = kv.Value.IsSaml ? "saml" : kv.Value.Type,
-                    // A SAML entry has no client id or secret, and startup refuses one that couldn't be built,
-                    // so an entry that is here is a working provider.
+                    // Startup refuses an entry nothing can sign anyone in with (a SAML one that can't be
+                    // built, or credentials no provider takes), so a configured entry is a working provider.
                     configured = kv.Value.IsConfigured || kv.Value.IsSaml,
-                    registered = kv.Value.IsSaml || registeredIds.Contains(kv.Key),
                     clientId = kv.Value.ClientId,
                     clientSecretFingerprint = string.IsNullOrEmpty(kv.Value.ClientSecret)
                         ? null

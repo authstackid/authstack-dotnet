@@ -4,6 +4,7 @@ using AuthStackId.AuthStack.Models;
 using AuthStackId.AuthStack.Providers;
 using AuthStackId.AuthStack.Tests.TestSupport;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 
 namespace AuthStackId.AuthStack.Tests.Endpoints;
 
@@ -31,21 +32,50 @@ public class ProvidersEndpointTests
             .ToList();
     }
 
-    [Fact]
-    public async Task A_configured_entry_that_nothing_registered_is_not_listed()
+    [Theory]
+    [InlineData("oauth", "its Type is 'oauth'")]
+    [InlineData("odic", "its Type is 'odic'")]
+    [InlineData(null, "it has no Type")]
+    public async Task Startup_refuses_an_entry_with_credentials_that_nothing_serves(string? type, string described)
     {
-        // An id the library has no provider for, and not an OpenID Connect entry: nothing is
-        // registered for it, and /oauth/login answers provider_unknown. The UI would show a button.
-        await using var web = await TestWebApp.CreateAsync(
+        var refusal = await Assert.ThrowsAsync<OptionsValidationException>(() => TestWebApp.CreateAsync(
             includeTestProvider: false,
             extraConfig: new Dictionary<string, string?>
             {
-                ["AuthStack:Providers:facebook:Type"] = "oauth",
+                ["AuthStack:Providers:facebook:Type"] = type,
                 ["AuthStack:Providers:facebook:ClientId"] = "id",
                 ["AuthStack:Providers:facebook:ClientSecret"] = "secret",
-            });
+            }));
+
+        var failure = Assert.Single(refusal.Failures);
+        Assert.StartsWith("AuthStack:Providers:facebook ", failure);
+        Assert.Contains(described, failure);
+    }
+
+    [Fact]
+    public async Task An_entry_without_credentials_is_skipped_and_not_listed()
+    {
+        await using var web = await TestWebApp.CreateAsync(
+            includeTestProvider: false,
+            extraConfig: new Dictionary<string, string?> { ["AuthStack:Providers:facebook:Type"] = "oauth" });
 
         Assert.Empty(await ListAsync(web));
+    }
+
+    [Fact]
+    public async Task An_entry_for_a_provider_the_app_registered_itself_starts_whatever_the_case_of_its_key()
+    {
+        await using var web = await TestWebApp.CreateAsync(
+            includeTestProvider: false,
+            services: s => s.AddScoped<IAuthStackOAuthProvider, AppOwnProvider>(),
+            extraConfig: new Dictionary<string, string?>
+            {
+                ["AuthStack:Providers:ACME:Type"] = "oauth",
+                ["AuthStack:Providers:ACME:ClientId"] = "id",
+                ["AuthStack:Providers:ACME:ClientSecret"] = "secret",
+            });
+
+        Assert.Equal(("acme", "oauth"), Assert.Single(await ListAsync(web)));
     }
 
     [Fact]

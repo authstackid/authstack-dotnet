@@ -4,7 +4,8 @@ using Microsoft.Extensions.Options;
 
 namespace AuthStackId.AuthStack.Providers.Oidc;
 
-/// <summary>OIDC provider for any OIDC-compliant IdP (Okta, Auth0, Cognito, Keycloak, Ping, …).
+/// <summary>OIDC provider for an IdP (Okta, Auth0, Cognito, Keycloak, Ping, …) that puts the address
+/// and <c>email_verified</c> in its ID token, the only place they are read from.
 /// Requires MetadataAddress in configuration. Issuer is validated as an exact match against the
 /// discovery document value (no multi-tenant leniency — use IssuerOverride for mismatched iss claims).</summary>
 public sealed class GenericOidcProvider : OidcProvider
