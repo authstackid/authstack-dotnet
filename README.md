@@ -1,7 +1,7 @@
 # AuthStack for ASP.NET Core
 
 The backend of [AuthStack](https://github.com/authstackid/authstack), a library for sign-in integration. It runs the
-sign-in with GitHub, Google, Microsoft, any OpenID Connect provider, SAML 2.0 identity providers such as Okta and
+sign-in with GitHub, Google, Microsoft, OpenID Connect providers, SAML 2.0 identity providers such as Okta and
 Entra ID, magic links and passkeys, issues the sessions, keeps the users, and calls your hooks with each event: a
 sign-in, a sign-out, a lock or an unlock.
 
