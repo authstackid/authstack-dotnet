@@ -361,7 +361,7 @@ public sealed class AuthStackOptionsValidator : IValidateOptions<AuthStackOption
     /// <summary>Whether this entry becomes a provider, mirroring ServiceCollectionExtensions: a SAML
     /// entry always does, and an OAuth one only with its credentials, as a built-in id or as generic
     /// OIDC.</summary>
-    private static bool IsRegisteredProvider(string id, ProviderEntry entry) =>
+    internal static bool IsRegisteredProvider(string id, ProviderEntry entry) =>
         entry.IsSaml
         || (entry.IsConfigured
             && (id.ToLowerInvariant() is "google" or "github" or "microsoft"

@@ -113,7 +113,7 @@ public static class ServiceCollectionExtensions
 
                 default:
                     if (!entry.Type.Equals("oidc", StringComparison.OrdinalIgnoreCase))
-                        break; // Unknown provider id + not oidc type — silently skip
+                        break; // Nothing to build: UnservedProviderStartupCheck refuses it, unless the app has its own
 
                     if (string.IsNullOrWhiteSpace(entry.MetadataAddress))
                         throw new InvalidOperationException(
@@ -128,6 +128,8 @@ public static class ServiceCollectionExtensions
                     break;
             }
         }
+
+        services.AddHostedService<UnservedProviderStartupCheck>();
 
         // Default no-op hooks — overridden by WithHooks<T>()
         services.AddScoped<IAuthStackHooks, NullAuthStackHooks>();

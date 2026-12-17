@@ -27,13 +27,6 @@ public class AdminConfigEndpointsTests
         // Present in config (so it shows up at all) but never given credentials — the
         // "someone started wiring this up and stopped" case.
         ["AuthStack:Providers:google:Type"] = "oidc",
-
-        // Credentials set, but an id AuthStack doesn't know and a Type that isn't "oidc" either —
-        // ServiceCollectionExtensions silently skips registering it. The "configured, but never
-        // came alive" case this feature exists to catch.
-        ["AuthStack:Providers:bogus-provider:Type"] = "oauth",
-        ["AuthStack:Providers:bogus-provider:ClientId"] = "bogus-client-id",
-        ["AuthStack:Providers:bogus-provider:ClientSecret"] = "bogus-secret-value",
     };
 
     private static async Task<TestWebApp> CreateAsync(bool includeMagicLink = false) =>
@@ -58,14 +51,13 @@ public class AdminConfigEndpointsTests
 
         Assert.Equal("oauth", github.GetProperty("type").GetString());
         Assert.True(github.GetProperty("configured").GetBoolean());
-        Assert.True(github.GetProperty("registered").GetBoolean());
         Assert.Equal("gh-client-id", github.GetProperty("clientId").GetString());
         Assert.Equal(Fingerprint("gh-secret-value"), github.GetProperty("clientSecretFingerprint").GetString());
         Assert.True(github.GetProperty("tenant").ValueKind is JsonValueKind.Null);
     }
 
     [Fact]
-    public async Task GetConfig_SamlProvider_IsConfiguredAndRegistered()
+    public async Task GetConfig_SamlProvider_IsConfigured()
     {
         // A SAML entry has no client id or secret, and startup refuses one that can't be built.
         using var idp = SamlTestIdp.Create();
@@ -79,7 +71,6 @@ public class AdminConfigEndpointsTests
 
         Assert.Equal("saml", acme.GetProperty("type").GetString());
         Assert.True(acme.GetProperty("configured").GetBoolean());
-        Assert.True(acme.GetProperty("registered").GetBoolean());
     }
 
     [Fact]
@@ -124,7 +115,6 @@ public class AdminConfigEndpointsTests
 
         Assert.Equal("oidc", microsoft.GetProperty("type").GetString());
         Assert.Equal("common", microsoft.GetProperty("tenant").GetString());
-        Assert.True(microsoft.GetProperty("registered").GetBoolean());
         Assert.Equal(Fingerprint("ms-secret-value"), microsoft.GetProperty("clientSecretFingerprint").GetString());
     }
 
@@ -139,24 +129,7 @@ public class AdminConfigEndpointsTests
         var google = FindProvider(body.GetProperty("providers"), "google");
 
         Assert.False(google.GetProperty("configured").GetBoolean());
-        Assert.False(google.GetProperty("registered").GetBoolean());
         Assert.True(google.GetProperty("clientSecretFingerprint").ValueKind is JsonValueKind.Null);
-    }
-
-    [Fact]
-    public async Task GetConfig_ConfiguredButUnrecognizedType_ReturnsConfiguredButNotRegistered()
-    {
-        // Credentials alone don't make a provider live — ServiceCollectionExtensions only wires one
-        // up for a known id or Type "oidc". This is the gap between "looks set up" and "actually is".
-        await using var web = await CreateAsync();
-        web.UseBearerToken(await web.IssueAdminTokenAsync());
-
-        var response = await web.Client.GetAsync("/authstack/admin/api/config");
-        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
-        var bogus = FindProvider(body.GetProperty("providers"), "bogus-provider");
-
-        Assert.True(bogus.GetProperty("configured").GetBoolean());
-        Assert.False(bogus.GetProperty("registered").GetBoolean());
     }
 
     [Fact]
