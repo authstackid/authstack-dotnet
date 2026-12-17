@@ -81,10 +81,11 @@ public static class EmailTrustPolicy
 
     /// <summary>Refuses a sign-in whose verification basis this deployment does not accept.</summary>
     /// <remarks>
-    /// A provider registered directly in DI has no configuration entry and so states no policy,
-    /// and nothing is narrowed for it. That is not a way around verification: the basis still had
-    /// to be produced, because <see cref="Providers.AuthStackUserInfo"/> cannot be constructed
-    /// without one.
+    /// A provider the app registered in DI states a policy only when its entry sets
+    /// <see cref="ProviderEntry.EmailTrust"/>: with no entry, or with one AuthStack builds no
+    /// provider from and that sets none, nothing is narrowed for it. That is not a way around
+    /// verification: the basis still had to be produced, because
+    /// <see cref="Providers.AuthStackUserInfo"/> cannot be constructed without one.
     /// </remarks>
     /// <param name="providerId">The provider that proved the address.</param>
     /// <param name="options">The bound AuthStack options holding the provider entries.</param>
@@ -96,6 +97,11 @@ public static class EmailTrustPolicy
         ArgumentNullException.ThrowIfNull(options);
 
         if (!options.Providers.TryGetValue(providerId, out var entry))
+            return;
+
+        // An entry AuthStack builds nothing from holds the settings of the app's own provider. The
+        // defaults are those of AuthStack's providers, so only a set the entry states narrows it.
+        if (entry.EmailTrust is null && !AuthStackOptionsValidator.IsRegisteredProvider(providerId, entry))
             return;
 
         var permitted = Resolve(providerId, entry);

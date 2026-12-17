@@ -81,6 +81,39 @@ public class EmailTrustPolicyTests
     }
 
     [Fact]
+    public void Accepts_an_app_s_own_provider_whose_entry_sets_no_trust()
+    {
+        // AuthStack builds nothing from this entry: it holds the credentials the app's provider reads.
+        var options = With("discord",
+            new ProviderEntry { ClientId = "client-id", ClientSecret = "client-secret" });
+
+        EmailTrustPolicy.Enforce("discord", options, EmailVerification.VerifiedByApi);
+    }
+
+    [Fact]
+    public void Holds_an_app_s_own_provider_to_the_trust_its_entry_sets()
+    {
+        var options = With("discord", new ProviderEntry
+        {
+            ClientId = "client-id",
+            ClientSecret = "client-secret",
+            EmailTrust = [EmailVerification.VerifiedClaim]
+        });
+
+        Assert.Throws<EmailVerificationException>(() =>
+            EmailTrustPolicy.Enforce("discord", options, EmailVerification.VerifiedByApi));
+    }
+
+    [Fact]
+    public void Holds_an_oidc_entry_that_sets_no_trust_to_its_default()
+    {
+        var options = With("okta", Configured());
+
+        Assert.Throws<EmailVerificationException>(() =>
+            EmailTrustPolicy.Enforce("okta", options, EmailVerification.VerifiedByApi));
+    }
+
+    [Fact]
     public void A_saml_entry_produces_and_defaults_to_the_idp_asserted_basis()
     {
         var saml = new ProviderEntry { Type = "saml" };

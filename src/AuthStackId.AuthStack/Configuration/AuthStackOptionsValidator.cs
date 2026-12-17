@@ -260,8 +260,9 @@ public sealed class AuthStackOptionsValidator : IValidateOptions<AuthStackOption
         if (id.Equals("magic-link", StringComparison.OrdinalIgnoreCase))
             yield break;
 
-        // Mirrors ServiceCollectionExtensions: an entry without credentials, and an unknown id that
-        // is not generic OIDC, are never registered, so their settings never take effect.
+        // Mirrors ServiceCollectionExtensions: AuthStack builds nothing from an entry without
+        // credentials, or from an unknown id that is not generic OIDC, so there is no provider to
+        // check its settings against. Sign-in holds an app's own provider to a set stated there.
         if (!IsRegisteredProvider(id, entry))
             yield break;
 

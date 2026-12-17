@@ -43,7 +43,8 @@ public class ProviderEntry
     /// Microsoft is the exception: it has no safe default and must state one, because the safe
     /// choice depends on which population it is meant to serve. Startup validation refuses any
     /// value the named provider cannot actually produce, and sign-in refuses a basis outside the
-    /// set — see <see cref="EmailTrustPolicy"/>.
+    /// set — see <see cref="EmailTrustPolicy"/>. A provider the app registered itself has no
+    /// default: it is held to a set only when its entry states one.
     /// </remarks>
     public EmailVerification[]? EmailTrust      { get; set; }
 
