@@ -1,3 +1,4 @@
+using System.Globalization;
 using AuthStackId.AuthStack.Statistics;
 using AuthStackId.AuthStack.Storage;
 using Microsoft.AspNetCore.Http;
@@ -17,7 +18,7 @@ internal static class AdminStatsEndpoints
         string? period, IAuthStackStatsStore stats, IAuthStackUserQuery userQuery, IServiceProvider services)
     {
         var currentPeriod = string.IsNullOrWhiteSpace(period)
-            ? DateTimeOffset.UtcNow.ToString("yyyy-MM-dd")
+            ? DateTimeOffset.UtcNow.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
             : period;
         var current = await stats.GetAsync(currentPeriod);
         var allTime = currentPeriod == "all-time" ? current : await stats.GetAsync("all-time");
