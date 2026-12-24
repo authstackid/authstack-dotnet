@@ -9,9 +9,11 @@ namespace AuthStackId.AuthStack.Licensing;
 /// <see cref="State"/> for every response after that.</summary>
 /// <remarks>
 /// A license issue never causes an auth outage: the check only decides what the header says, and
-/// nothing here refuses a request or stops the app from starting. The signature is verified once,
-/// and the key's date is compared with the clock on each answer, so a key that runs out while the
-/// app is up starts reporting <c>expired</c> without a restart, and says so in the log once.
+/// nothing here refuses a request or stops the app from starting. The signature is verified once. A
+/// Community key's date is compared with the clock on each answer, so a key that runs out while the
+/// app is up starts reporting <c>expired</c> without a restart, and says so in the log once. A paid
+/// key's term is compared with this build's release date, which never changes, so its answer is the
+/// one given at startup: a running deployment never stops, and setting the clock back gains nothing.
 /// </remarks>
 internal sealed class AuthStackLicense
 {
@@ -23,11 +25,13 @@ internal sealed class AuthStackLicense
     /// <summary>Checks <c>AuthStack:LicenseKey</c> and logs what is wrong with it, if anything.</summary>
     /// <param name="options">The app's AuthStack settings.</param>
     /// <param name="trusted">The signing keys this build trusts.</param>
-    /// <param name="time">The clock a key's date is compared with.</param>
+    /// <param name="released">This build's release date, which a paid key's term is compared with.</param>
+    /// <param name="time">The clock a Community key's date is compared with.</param>
     /// <param name="logger">Where the warning goes.</param>
     public AuthStackLicense(
         IOptions<AuthStackOptions> options,
         TrustedLicenseKeys trusted,
+        ReleaseDate released,
         TimeProvider time,
         ILogger<AuthStackLicense> logger)
     {
@@ -36,7 +40,7 @@ internal sealed class AuthStackLicense
 
         _time = time;
         _logger = logger;
-        _report = LicenseKeyVerifier.Check(options.Value.LicenseKey, trusted, time.GetUtcNow());
+        _report = LicenseKeyVerifier.Check(options.Value.LicenseKey, trusted, time.GetUtcNow(), released);
 
         // Never the key itself: it is the customer's credential, and a log is read by more people
         // than the config is.
@@ -58,6 +62,8 @@ internal sealed class AuthStackLicense
                     return LicenseState.Ok;
                 case LicenseKeyStatus.Expired:
                     return LicenseState.Expired;
+                // A paid key on a build released after its term among them: it never expires, and
+                // works on the versions released by then.
                 default:
                     return LicenseState.Unregistered;
             }

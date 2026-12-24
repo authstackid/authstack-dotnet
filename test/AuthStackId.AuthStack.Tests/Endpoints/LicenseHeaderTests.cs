@@ -15,12 +15,15 @@ public sealed class LicenseHeaderTests : IDisposable
 {
     private static readonly DateTimeOffset Now = DateTimeOffset.FromUnixTimeSeconds(1_800_000_000);
 
+    // The build's release day, a week before the clock, so a paid key's answer doesn't depend on the day the tests run.
+    private static readonly ReleaseDate Released = new(new DateOnly(2027, 1, 8));
+
     private readonly LicenseTestKeys _keys = new();
 
     public void Dispose() => _keys.Dispose();
 
     /// <summary>An app with every sign-in method and the admin area on, so the sweep reaches every route,
-    /// that trusts the test key and keeps the time the test gives it.</summary>
+    /// that trusts the test key, was released on <see cref="Released"/> and keeps the time the test gives it.</summary>
     private Task<TestWebApp> CreateAsync(
         string? licenseKey,
         TestTimeProvider? clock = null,
@@ -41,6 +44,7 @@ public sealed class LicenseHeaderTests : IDisposable
             services: services =>
             {
                 services.AddSingleton(_keys.Trusted);
+                services.AddSingleton(Released);
                 services.AddSingleton<TimeProvider>(clock ?? StartedAt(Now));
                 more?.Invoke(services);
             });
@@ -56,8 +60,8 @@ public sealed class LicenseHeaderTests : IDisposable
 
     private string KeyFor(string state) => state switch
     {
-        "ok" => _keys.Mint("professional", Now.AddDays(30)),
-        "expired" => _keys.Mint("professional", Now.AddDays(-1)),
+        "ok" => _keys.MintPaid(Released.Start.AddDays(30)),
+        "expired" => _keys.Mint("community", Now.AddDays(-1)),
         _ => string.Empty,
     };
 
@@ -228,6 +232,40 @@ public sealed class LicenseHeaderTests : IDisposable
     }
 
     [Fact]
+    public async Task A_paid_key_keeps_working_whatever_the_clock_says()
+    {
+        var clock = StartedAt(Now);
+        var logs = new CapturingLoggerProvider("AuthStackId.AuthStack");
+        await using var web = await CreateAsync(_keys.MintPaid(Released.Start.AddDays(1)), clock, logs);
+        using var client = web.CreateUncheckedClient();
+
+        using var before = await client.GetAsync("/authstack/providers");
+        clock.Advance(TimeSpan.FromDays(4000));
+        using var after = await client.GetAsync("/authstack/providers");
+
+        Assert.Equal("ok", Assert.Single(before.Headers.GetValues("X-AuthStack")));
+        Assert.Equal("ok", Assert.Single(after.Headers.GetValues("X-AuthStack")));
+        Assert.DoesNotContain(logs.Entries, e => e.Level == LogLevel.Warning);
+    }
+
+    [Fact]
+    public async Task A_paid_key_on_a_version_released_after_its_term_says_unregistered_and_names_both_days()
+    {
+        // The clock set back to inside the term changes nothing: the term is compared with the release.
+        var logs = new CapturingLoggerProvider("AuthStackId.AuthStack");
+
+        await using var web = await CreateAsync(_keys.MintPaid(Released.Start.AddDays(-1)), StartedAt(Now.AddDays(-30)), logs);
+        using var client = web.CreateUncheckedClient();
+        using var response = await client.GetAsync("/authstack/providers");
+
+        var warning = Assert.Single(logs.Entries, e => e.Level == LogLevel.Warning);
+        Assert.Contains("released by 2027-01-07", warning.Message);
+        Assert.Contains("released on 2027-01-08", warning.Message);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("unregistered", Assert.Single(response.Headers.GetValues("X-AuthStack")));
+    }
+
+    [Fact]
     public async Task A_valid_key_logs_nothing_about_the_license()
     {
         var logs = new CapturingLoggerProvider("AuthStackId.AuthStack");
@@ -285,7 +323,7 @@ public sealed class LicenseHeaderTests : IDisposable
     public async Task The_key_itself_is_never_logged()
     {
         var logs = new CapturingLoggerProvider();
-        var key = _keys.Mint("professional", Now.AddDays(-1));
+        var key = _keys.Mint("community", Now.AddDays(-1));
 
         await using var web = await CreateAsync(key, logs: logs);
         using var client = web.CreateUncheckedClient();

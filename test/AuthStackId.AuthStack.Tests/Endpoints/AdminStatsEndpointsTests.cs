@@ -1,9 +1,12 @@
+using System.Globalization;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using AuthStackId.AuthStack.Endpoints;
 using AuthStackId.AuthStack.Models;
 using AuthStackId.AuthStack.Storage;
 using AuthStackId.AuthStack.Tests.TestSupport;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace AuthStackId.AuthStack.Tests.Endpoints;
@@ -140,6 +143,36 @@ public class AdminStatsEndpointsTests
         var current = body.GetProperty("current");
         Assert.Equal(2, current.GetProperty("activeUsers").GetInt64());
         Assert.Equal(10, body.GetProperty("allTime").GetProperty("signUps").GetInt64());
+    }
+
+    // th-TH counts years in the Thai Buddhist calendar, where 2026 is 2569: a day key in it matches no bucket.
+    [Theory]
+    [InlineData("th-TH")]
+    [InlineData("en-US")]
+    public async Task GetStats_NoPeriod_TakesTodaysBucketWhateverTheServersCulture(string culture)
+    {
+        await using var web = await CreateAllowedAsync();
+        using var scope = web.GetServiceScope();
+        var services = scope.ServiceProvider;
+        var before = DateTimeOffset.UtcNow.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+
+        var serverCulture = CultureInfo.CurrentCulture;
+        CultureInfo.CurrentCulture = new CultureInfo(culture);
+        IResult result;
+        try
+        {
+            result = await AdminStatsEndpoints.GetStats(
+                null, services.GetRequiredService<IAuthStackStatsStore>(), services.GetRequiredService<IAuthStackUserQuery>(), services);
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = serverCulture;
+        }
+
+        var after = DateTimeOffset.UtcNow.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        var value = Assert.IsAssignableFrom<IValueHttpResult>(result).Value;
+        var period = JsonSerializer.SerializeToElement(value).GetProperty("period").GetString();
+        Assert.Contains(period, new[] { before, after });
     }
 
     [Fact]

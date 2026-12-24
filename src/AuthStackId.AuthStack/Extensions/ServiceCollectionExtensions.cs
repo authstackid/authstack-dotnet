@@ -55,9 +55,11 @@ public static class ServiceCollectionExtensions
         services.AddOptions<AuthStackOptions>().ValidateOnStart();
 
         // The license key is checked once, when the routes are mapped, and the answer is what the
-        // X-AuthStack header says. TryAdd for the clock and the keys, so a test can bring its own.
+        // X-AuthStack header says. TryAdd for the clock, the keys and the release date, so a test can
+        // bring its own.
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddSingleton(_ => TrustedLicenseKeys.FromAssembly());
+        services.TryAddSingleton(_ => ReleaseDate.FromAssembly());
         services.AddSingleton<AuthStackLicense>();
         services.AddSingleton<LicenseHeaderRoutes>();
         // In front of the app's own middleware, so the header and its CORS exposure are written last.
