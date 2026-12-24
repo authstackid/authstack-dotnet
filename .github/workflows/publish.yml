@@ -14,6 +14,14 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
+      # The day the release was published, in UTC: the release date built into the package (AuthStackReleaseDate in
+      # the csproj), which a paid license key's term is compared with. Read from the release rather than the clock,
+      # so a re-run on a later day keeps it. In the environment, so the build and the pack both see it.
+      - name: The release date
+        env:
+          PUBLISHED_AT: ${{ github.event.release.published_at }}
+        run: echo "AuthStackReleaseDate=${PUBLISHED_AT%%T*}" >> "$GITHUB_ENV"
+
       - name: Setup .NET
         uses: actions/setup-dotnet@v5
         with:

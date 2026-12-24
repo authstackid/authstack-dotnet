@@ -28,9 +28,11 @@ internal sealed class LicenseTestKeys : IDisposable
     /// <summary>A build that trusts this key and no other.</summary>
     public TrustedLicenseKeys Trusted => new([PublicKey]);
 
-    /// <summary>Mints a license key as the portal would.</summary>
+    /// <summary>Mints a Community key as the portal would: the date the clock ends it, and the major
+    /// version it is issued for.</summary>
     /// <param name="tier"><c>community</c>, <c>professional</c> or <c>enterprise</c>.</param>
-    /// <param name="expires">The date it stops working, grace included; null for a version-locked key.</param>
+    /// <param name="expires">The date it stops working, grace included; null for a key with no date,
+    /// which the portal never mints.</param>
     /// <param name="version">The major version it is issued for.</param>
     /// <param name="product">The product it is issued for.</param>
     /// <returns>The license key.</returns>
@@ -54,6 +56,23 @@ internal sealed class LicenseTestKeys : IDisposable
         claims["kno"] = 1;
         return Mint(claims);
     }
+
+    /// <summary>Mints a Professional or Enterprise key as the portal would: the end of the paid term it
+    /// is issued in, and no major version.</summary>
+    /// <param name="term">The end of its term: it works on every build released by then.</param>
+    /// <param name="tier"><c>professional</c> or <c>enterprise</c>.</param>
+    /// <returns>The license key.</returns>
+    public string MintPaid(DateTimeOffset term, string tier = "professional") =>
+        Mint(new Dictionary<string, object>
+        {
+            ["product"] = LicenseKeyVerifier.Product,
+            ["fmt"] = 1,
+            ["tier"] = tier,
+            ["term"] = term.ToUnixTimeSeconds(),
+            ["kid"] = KeyId,
+            ["lno"] = "L-7K3M9Q",
+            ["kno"] = 1,
+        });
 
     /// <summary>Signs exactly these claims, for a test that needs one the portal would not write.</summary>
     /// <param name="claims">The claims, in the order they are written.</param>

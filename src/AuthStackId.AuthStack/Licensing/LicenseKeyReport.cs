@@ -5,10 +5,18 @@ namespace AuthStackId.AuthStack.Licensing;
 /// <param name="Status">What the key amounts to.</param>
 /// <param name="Tier"><c>community</c>, <c>professional</c> or <c>enterprise</c>; null when the
 /// signature did not verify, since an unverified payload is its author's claim, not a fact.</param>
-/// <param name="Expires">When the key stops validating; null on a version-locked Enterprise key,
-/// which has no date at all, and when the signature did not verify.</param>
+/// <param name="Expires">When the clock ends the key, its <c>exp</c>; null on a paid key, which the clock
+/// never ends, and when the signature did not verify.</param>
+/// <param name="Covers">The end of the paid term the key was issued in, its <c>term</c>: it works on every
+/// build released by then. Null on a key dated by <c>exp</c>, and when the signature did not verify.</param>
+/// <param name="Released">This build's release date, given with <see cref="LicenseKeyStatus.ReleasedAfterTerm"/>
+/// so the warning can name it.</param>
 internal sealed record LicenseKeyReport(
-    LicenseKeyStatus Status, string? Tier = null, DateTimeOffset? Expires = null)
+    LicenseKeyStatus Status,
+    string? Tier = null,
+    DateTimeOffset? Expires = null,
+    DateTimeOffset? Covers = null,
+    ReleaseDate? Released = null)
 {
     /// <summary>What to tell whoever runs the app, or null when nothing is wrong. A missing key
     /// is told too: it is the one case where the attribution appears on a site whose owner may not
@@ -22,6 +30,10 @@ internal sealed record LicenseKeyReport(
         LicenseKeyStatus.Expired =>
             $"The license key expired on {Expires:yyyy-MM-dd}, so AuthStack shows its attribution. "
             + "Its responses carry X-AuthStack: expired. Generate a new key in the portal.",
+        LicenseKeyStatus.ReleasedAfterTerm =>
+            $"The license key covers the versions of AuthStack released by {Covers:yyyy-MM-dd}, when its paid term ended, and this "
+            + $"version was released on {Released?.Day:yyyy-MM-dd}, so AuthStack works as without a key and shows its attribution. "
+            + "Renew the license and generate a new key in the portal, or use a version released by then.",
         LicenseKeyStatus.VersionMismatch =>
             "The license key was issued for a different major version of AuthStack, so AuthStack works as without a key and shows its attribution. Generate a new key in the portal.",
         LicenseKeyStatus.WrongProduct =>

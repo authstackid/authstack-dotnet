@@ -7,9 +7,10 @@ internal enum LicenseState
     /// <summary>A valid key: <c>ok</c>.</summary>
     Ok,
 
-    /// <summary>No valid key: <c>unregistered</c>.</summary>
+    /// <summary>No valid key for this build: <c>unregistered</c>. A paid key on a build released after its
+    /// term too, as a key for another major version.</summary>
     Unregistered,
 
-    /// <summary>A key whose term and grace have run out: <c>expired</c>.</summary>
+    /// <summary>A Community key whose term and grace have run out by the clock: <c>expired</c>.</summary>
     Expired,
 }
