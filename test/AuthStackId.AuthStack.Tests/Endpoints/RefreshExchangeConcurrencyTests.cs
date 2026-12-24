@@ -47,9 +47,11 @@ public class RefreshExchangeConcurrencyTests
         // The second tab's refresh arrives in the middle of the first one's: after its successor is
         // written and before its swap lands. Both then make a successor and race for the swap, and
         // the one that loses is forwarded to the winner's. Made after the swap, the winner's
-        // successor would not exist yet for it to be forwarded to: it arrives between the two writes.
+        // successor would not exist yet for it to be forwarded to. The hold puts the second refresh
+        // between the first one's two writes, in whichever order they come, on a busy machine too.
+        var hold = harness.HoldWritesAfterTheFirst();
         var first = harness.RefreshAsync(session);
-        await Task.Delay(Slow.Write * 1.5);
+        await hold.FirstWriteLandedAsync();
         var second = harness.RefreshAsync(session);
         var responses = await Task.WhenAll(first, second);
 
@@ -456,6 +458,10 @@ public class RefreshExchangeConcurrencyTests
                 new PendingRegistration("test", new AuthStackUserInfo(NewcomerEmail, "Grace H", EmailVerification.VerifiedClaim, "subject-grace")));
             return pended;
         }
+
+        /// <summary>Holds the endpoints' session writes from here on, so a request sent once the first
+        /// write has landed comes between it and the next (<see cref="WriteHold"/>).</summary>
+        public WriteHold HoldWritesAfterTheFirst() => _appSessions.HoldWritesAfterTheFirst();
 
         /// <summary>Locks the user without touching their sessions, which is where a lock stands for the
         /// moment before it has reached them.</summary>
