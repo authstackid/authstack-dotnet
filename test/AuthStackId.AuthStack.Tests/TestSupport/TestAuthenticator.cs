@@ -1,23 +1,39 @@
+using System.Diagnostics;
 using System.Formats.Cbor;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Fido2NetLib.Objects;
 using Base64Url = System.Buffers.Text.Base64Url;
 
 namespace AuthStackId.AuthStack.Tests.TestSupport;
 
 /// <summary>A software WebAuthn authenticator: answers create() and get() options the way a browser
-/// and a platform authenticator would, with a real P-256 key, so the backend's verification runs
-/// against genuine signatures rather than a mock.</summary>
+/// and a platform authenticator would, with a real P-256 or RSA key, so the backend's verification
+/// runs against genuine signatures rather than a mock.</summary>
 public sealed class TestAuthenticator : IDisposable
 {
     private const byte UserPresent = 0x01;
     private const byte UserVerified = 0x04;
     private const byte AttestedCredentialData = 0x40;
 
-    private readonly ECDsa _key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+    private readonly AsymmetricAlgorithm _key;
 
-    public byte[] CredentialId { get; } = RandomNumberGenerator.GetBytes(16);
+    /// <summary>Makes an authenticator with a new key: ES256, the P-256 key Apple's and Google's
+    /// passkeys have, or RS256, the RSA 2048 key Windows Hello's TPM often makes.</summary>
+    public TestAuthenticator(COSE.Algorithm algorithm = COSE.Algorithm.ES256)
+    {
+        _key = algorithm switch
+        {
+            COSE.Algorithm.ES256 => ECDsa.Create(ECCurve.NamedCurves.nistP256),
+            COSE.Algorithm.RS256 => RSA.Create(2048),
+            _ => throw new ArgumentOutOfRangeException(nameof(algorithm), algorithm, "Only ES256 and RS256 keys are made."),
+        };
+    }
+
+    /// <summary>The credential's ID. Set to another authenticator's, it signs for that passkey with a
+    /// key that isn't the one registered.</summary>
+    public byte[] CredentialId { get; init; } = RandomNumberGenerator.GetBytes(16);
 
     /// <summary>The counter sent with the next response. 0 throughout is what a synced passkey does.</summary>
     public uint SignCount { get; set; }
@@ -71,10 +87,7 @@ public sealed class TestAuthenticator : IDisposable
     {
         var clientData = ClientData("webauthn.get", options.GetProperty("challenge").GetString()!);
         var authenticatorData = AuthenticatorData(UserPresent | UserVerified, attested: false);
-        var signature = _key.SignData(
-            [.. authenticatorData, .. SHA256.HashData(clientData)],
-            HashAlgorithmName.SHA256,
-            DSASignatureFormat.Rfc3279DerSequence);
+        var signature = Sign([.. authenticatorData, .. SHA256.HashData(clientData)]);
 
         return new
         {
@@ -115,9 +128,23 @@ public sealed class TestAuthenticator : IDisposable
         return [.. data];
     }
 
-    private byte[] CosePublicKey()
+    private byte[] Sign(byte[] data) => _key switch
     {
-        var point = _key.ExportParameters(includePrivateParameters: false).Q;
+        ECDsa ec => ec.SignData(data, HashAlgorithmName.SHA256, DSASignatureFormat.Rfc3279DerSequence),
+        RSA rsa => rsa.SignData(data, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1),
+        _ => throw new UnreachableException("The constructor makes only ECDsa and RSA keys."),
+    };
+
+    private byte[] CosePublicKey() => _key switch
+    {
+        ECDsa ec => Ec2CoseKey(ec),
+        RSA rsa => RsaCoseKey(rsa),
+        _ => throw new UnreachableException("The constructor makes only ECDsa and RSA keys."),
+    };
+
+    private static byte[] Ec2CoseKey(ECDsa key)
+    {
+        var point = key.ExportParameters(includePrivateParameters: false).Q;
         var cose = new CborWriter(CborConformanceMode.Ctap2Canonical);
         cose.WriteStartMap(5);
         cose.WriteInt32(1);  // kty
@@ -130,6 +157,25 @@ public sealed class TestAuthenticator : IDisposable
         cose.WriteByteString(point.X!);
         cose.WriteInt32(-3); // y
         cose.WriteByteString(point.Y!);
+        cose.WriteEndMap();
+        return cose.Encode();
+    }
+
+    // RFC 8230: an RSA key in COSE is its modulus and public exponent, big-endian and unsigned, as
+    // ExportParameters gives them.
+    private static byte[] RsaCoseKey(RSA key)
+    {
+        var parameters = key.ExportParameters(includePrivateParameters: false);
+        var cose = new CborWriter(CborConformanceMode.Ctap2Canonical);
+        cose.WriteStartMap(4);
+        cose.WriteInt32(1);    // kty
+        cose.WriteInt32(3);    //   RSA
+        cose.WriteInt32(3);    // alg
+        cose.WriteInt32(-257); //   RS256
+        cose.WriteInt32(-1);   // n
+        cose.WriteByteString(parameters.Modulus!);
+        cose.WriteInt32(-2);   // e
+        cose.WriteByteString(parameters.Exponent!);
         cose.WriteEndMap();
         return cose.Encode();
     }
