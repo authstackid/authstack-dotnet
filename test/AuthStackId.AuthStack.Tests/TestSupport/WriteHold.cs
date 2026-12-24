@@ -1,36 +1,53 @@
 namespace AuthStackId.AuthStack.Tests.TestSupport;
 
-/// <summary>Puts a request between another request's first two writes, however slow the machine: the
-/// first write goes through, the one after it waits until a third comes, and from then on every write
-/// goes at once. A test sends the second request once <see cref="FirstWriteLandedAsync"/> completes,
-/// so it reads what the first write left; the first request's next write then waits for the second to
-/// come to a write of its own, so the second has read before that write lands. A fixed delay before the
-/// second request found that moment only on a quick machine.</summary>
+/// <summary>Puts two requests' store writes where a race needs them, however slow the machine: the
+/// first <c>letThrough</c> writes go through, the ones after them wait until two are waiting, one from
+/// each request, and from then on every write goes at once. With none let through, two requests sent
+/// together have both read before either one's first write lands. With one, a request sent once
+/// <see cref="LetThroughLanded"/> completes reads what that write left, and the first request's next
+/// write lands only after it. A fixed delay between the requests found these moments only on a quick
+/// machine.</summary>
 internal sealed class WriteHold
 {
     // Long enough for a busy machine to bring the second request to its write, short enough that a
     // request that never writes again fails the test instead of hanging the run.
     private static readonly TimeSpan Limit = TimeSpan.FromSeconds(10);
 
-    private readonly TaskCompletionSource _firstLanded = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly int _letThrough;
+    private readonly TaskCompletionSource _letThroughLanded = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly TaskCompletionSource _released = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private int _writes;
+    private int _landed;
 
-    /// <summary>Completes once the first write has reached the store, or fails after the limit.</summary>
-    public Task FirstWriteLandedAsync() => _firstLanded.Task.WaitAsync(Limit);
+    /// <param name="letThrough">How many writes go through before the hold starts.</param>
+    public WriteHold(int letThrough)
+    {
+        _letThrough = letThrough;
+        if (letThrough == 0)
+            _letThroughLanded.TrySetResult();
+    }
+
+    /// <summary>Completes once every write let through has reached the store, or failed.</summary>
+    public Task LetThroughLanded => _letThroughLanded.Task;
 
     /// <summary>Makes <paramref name="write"/> when its turn comes, and returns what it returns.</summary>
     public async Task<T> PassAsync<T>(Func<Task<T>> write)
     {
         var turn = Interlocked.Increment(ref _writes);
-        if (turn == 1)
+        if (turn <= _letThrough)
         {
-            var result = await write();
-            _firstLanded.TrySetResult();
-            return result;
+            try
+            {
+                return await write();
+            }
+            finally
+            {
+                if (Interlocked.Increment(ref _landed) == _letThrough)
+                    _letThroughLanded.TrySetResult();
+            }
         }
 
-        if (turn == 3)
+        if (turn == _letThrough + 2)
             _released.TrySetResult();
 
         // A write that waits out the limit goes anyway: the test's own checks then say what went wrong.

@@ -49,9 +49,10 @@ public class RefreshExchangeConcurrencyTests
         // the one that loses is forwarded to the winner's. Made after the swap, the winner's
         // successor would not exist yet for it to be forwarded to. The hold puts the second refresh
         // between the first one's two writes, in whichever order they come, on a busy machine too.
-        var hold = harness.HoldWritesAfterTheFirst();
+        // A first refresh that answers without writing goes straight on to the checks, which say why.
+        var hold = harness.HoldWrites(letThrough: 1);
         var first = harness.RefreshAsync(session);
-        await hold.FirstWriteLandedAsync();
+        await Task.WhenAny(hold.LetThroughLanded, first);
         var second = harness.RefreshAsync(session);
         var responses = await Task.WhenAll(first, second);
 
@@ -76,6 +77,9 @@ public class RefreshExchangeConcurrencyTests
         var session = await harness.SignInAsync();
         var otherDevice = await harness.SignInAsync();
 
+        // Both read the session before either one's first write lands, on a busy machine too: the
+        // hold keeps each write back until the other refresh has come to one of its own.
+        harness.HoldWrites(letThrough: 0);
         var responses = await Task.WhenAll(harness.RefreshAsync(session), harness.RefreshAsync(session));
 
         await AssertAllOkAsync(responses);
@@ -459,9 +463,9 @@ public class RefreshExchangeConcurrencyTests
             return pended;
         }
 
-        /// <summary>Holds the endpoints' session writes from here on, so a request sent once the first
-        /// write has landed comes between it and the next (<see cref="WriteHold"/>).</summary>
-        public WriteHold HoldWritesAfterTheFirst() => _appSessions.HoldWritesAfterTheFirst();
+        /// <summary>Holds the endpoints' session writes from here on, after letting the first
+        /// <paramref name="letThrough"/> go (<see cref="WriteHold"/>).</summary>
+        public WriteHold HoldWrites(int letThrough) => _appSessions.HoldWrites(letThrough);
 
         /// <summary>Locks the user without touching their sessions, which is where a lock stands for the
         /// moment before it has reached them.</summary>

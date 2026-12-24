@@ -16,9 +16,9 @@ internal sealed class LatentSessionStore(IAuthStackSessionStore inner, StoreLate
     /// app created, as opposed to what a test seeded on the wrapped store directly.</summary>
     public IReadOnlyCollection<string> CreatedSessionIds => _created.ToArray();
 
-    /// <summary>Holds the writes from here on as <see cref="WriteHold"/> says, so a request sent once the
-    /// first has landed comes between that write and the next.</summary>
-    public WriteHold HoldWritesAfterTheFirst() => _hold = new WriteHold();
+    /// <summary>Holds the writes from here on as <see cref="WriteHold"/> says, after letting the first
+    /// <paramref name="letThrough"/> go.</summary>
+    public WriteHold HoldWrites(int letThrough) => _hold = new WriteHold(letThrough);
 
     public async Task<AuthStackSession> CreateAsync(string userId, string sessionId, string provider, string loginAt, string? credentialId = null)
     {
