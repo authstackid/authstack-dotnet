@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace AuthStackId.AuthStack.Licensing;
 
 /// <summary>The outcome of checking a license key: its status, and the claims it carries once its
@@ -28,11 +30,11 @@ internal sealed record LicenseKeyReport(
             + "X-AuthStack: unregistered, and the sign-in components show the Powered by AuthStack notice. An organization's use in "
             + "production needs a license key, free under the Community license.",
         LicenseKeyStatus.Expired =>
-            $"The license key expired on {Expires:yyyy-MM-dd}, so AuthStack shows its attribution. "
+            $"The license key expired on {Day(Expires)}, so AuthStack shows its attribution. "
             + "Its responses carry X-AuthStack: expired. Generate a new key in the portal.",
         LicenseKeyStatus.ReleasedAfterTerm =>
-            $"The license key covers the versions of AuthStack released by {Covers:yyyy-MM-dd}, when its paid term ended, and this "
-            + $"version was released on {Released?.Day:yyyy-MM-dd}, so AuthStack works as without a key and shows its attribution. "
+            $"The license key covers the versions of AuthStack released by {Day(Covers)}, when its paid term ended, and this "
+            + $"version was released on {Day(Released?.Start)}, so AuthStack works as without a key and shows its attribution. "
             + "Renew the license and generate a new key in the portal, or use a version released by then.",
         LicenseKeyStatus.VersionMismatch =>
             "The license key was issued for a different major version of AuthStack, so AuthStack works as without a key and shows its attribution. Generate a new key in the portal.",
@@ -46,4 +48,7 @@ internal sealed record LicenseKeyReport(
             "The license key is malformed, so AuthStack works as without a key and shows its attribution. Copy it again from the portal, whole.",
         _ => null,
     };
+
+    // In one form whatever the server's culture: th-TH, for one, would count the years in its own calendar.
+    private static string? Day(DateTimeOffset? at) => at?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 }
