@@ -1,15 +1,17 @@
+using System.Formats.Cbor;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using AuthStackId.AuthStack.Models;
 using AuthStackId.AuthStack.Storage;
 using AuthStackId.AuthStack.Tests.TestSupport;
+using Fido2NetLib.Objects;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace AuthStackId.AuthStack.Tests.Endpoints;
 
 /// <summary>Both ceremonies end to end against InMemory stores, with TestAuthenticator signing real
-/// P-256 responses for Fido2 to verify.</summary>
+/// P-256 or RSA responses for Fido2 to verify.</summary>
 public class PasskeyEndpointsTests
 {
     internal static Task<TestWebApp> CreateAppAsync() =>
@@ -400,6 +402,73 @@ public class PasskeyEndpointsTests
         var response = await SignInAsync(web, authenticator);
 
         Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+    }
+
+    // ── An RS256 key, as Windows Hello makes ─────────────────────────────────
+
+    /// <summary>The <c>alg</c> (label 3) of a stored COSE key.</summary>
+    private static int CoseAlgorithmOf(PasskeyCredential credential)
+    {
+        var reader = new CborReader(System.Buffers.Text.Base64Url.DecodeFromChars(credential.PublicKey));
+        var entries = reader.ReadStartMap();
+        for (var i = 0; i < entries; i++)
+        {
+            if (reader.ReadInt32() == 3)
+                return reader.ReadInt32();
+            reader.SkipValue();
+        }
+        throw new InvalidDataException("The stored COSE key has no alg.");
+    }
+
+    [Fact]
+    public async Task An_rs256_passkey_is_stored_with_its_rs256_key()
+    {
+        await using var web = await CreateAppAsync();
+        using var authenticator = new TestAuthenticator(COSE.Algorithm.RS256);
+
+        var user = await AddPasskeyAsync(web, authenticator, "a@example.com");
+
+        using var scope = web.GetServiceScope();
+        var credentials = scope.ServiceProvider.GetRequiredService<IAuthStackCredentialStore>();
+        Assert.Equal(-257, CoseAlgorithmOf(Assert.Single(await credentials.GetForUserAsync(user.UserId))));
+    }
+
+    [Fact]
+    public async Task An_rs256_passkey_signs_in_and_signs_in_again()
+    {
+        await using var web = await CreateAppAsync();
+        using var authenticator = new TestAuthenticator(COSE.Algorithm.RS256);
+        var user = await AddPasskeyAsync(web, authenticator, "a@example.com");
+
+        // The counter rises, as it does for a key kept on one device: the second sign-in is checked
+        // against the count the first one stored.
+        authenticator.SignCount = 1;
+        var first = await SignInAsync(web, authenticator);
+        authenticator.SignCount = 2;
+        var second = await SignInAsync(web, authenticator);
+
+        first.EnsureSuccessStatusCode();
+        second.EnsureSuccessStatusCode();
+        Assert.Equal(user.UserId, SubjectOf((await ReadJsonAsync(second)).GetProperty("accessToken").GetString()!));
+    }
+
+    [Fact]
+    public async Task An_rs256_signature_from_another_key_is_refused()
+    {
+        await using var web = await CreateAppAsync();
+        using var authenticator = new TestAuthenticator(COSE.Algorithm.RS256);
+        await AddPasskeyAsync(web, authenticator, "a@example.com");
+        // The registered passkey's ID and user handle, signed with an RSA key that isn't the stored one.
+        using var impostor = new TestAuthenticator(COSE.Algorithm.RS256)
+        {
+            CredentialId = authenticator.CredentialId,
+            UserHandle = authenticator.UserHandle,
+        };
+
+        var response = await SignInAsync(web, impostor);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.Equal("passkey_invalid", (await ReadJsonAsync(response)).GetProperty("error").GetString());
     }
 
     // ── A Unicode host ───────────────────────────────────────────────────────
