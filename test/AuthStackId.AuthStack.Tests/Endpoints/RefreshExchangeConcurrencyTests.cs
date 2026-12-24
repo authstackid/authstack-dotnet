@@ -47,9 +47,13 @@ public class RefreshExchangeConcurrencyTests
         // The second tab's refresh arrives in the middle of the first one's: after its successor is
         // written and before its swap lands. Both then make a successor and race for the swap, and
         // the one that loses is forwarded to the winner's. Made after the swap, the winner's
-        // successor would not exist yet for it to be forwarded to: it arrives between the two writes.
+        // successor would not exist yet for it to be forwarded to. The hold puts the second refresh
+        // between the first one's two writes, in whichever order they come, on a busy machine too.
+        // A first refresh that answers without writing still reaches the checks, which say why, once
+        // the second refresh's held write has waited out the hold's limit.
+        var hold = harness.HoldWrites(letThrough: 1);
         var first = harness.RefreshAsync(session);
-        await Task.Delay(Slow.Write * 1.5);
+        await Task.WhenAny(hold.LetThroughLanded, first);
         var second = harness.RefreshAsync(session);
         var responses = await Task.WhenAll(first, second);
 
@@ -74,6 +78,9 @@ public class RefreshExchangeConcurrencyTests
         var session = await harness.SignInAsync();
         var otherDevice = await harness.SignInAsync();
 
+        // Both read the session before either one's first write lands, on a busy machine too: the
+        // hold keeps each write back until the other refresh has come to one of its own.
+        harness.HoldWrites(letThrough: 0);
         var responses = await Task.WhenAll(harness.RefreshAsync(session), harness.RefreshAsync(session));
 
         await AssertAllOkAsync(responses);
@@ -456,6 +463,10 @@ public class RefreshExchangeConcurrencyTests
                 new PendingRegistration("test", new AuthStackUserInfo(NewcomerEmail, "Grace H", EmailVerification.VerifiedClaim, "subject-grace")));
             return pended;
         }
+
+        /// <summary>Holds the endpoints' session writes from here on, after letting the first
+        /// <paramref name="letThrough"/> go (<see cref="WriteHold"/>).</summary>
+        public WriteHold HoldWrites(int letThrough) => _appSessions.HoldWrites(letThrough);
 
         /// <summary>Locks the user without touching their sessions, which is where a lock stands for the
         /// moment before it has reached them.</summary>

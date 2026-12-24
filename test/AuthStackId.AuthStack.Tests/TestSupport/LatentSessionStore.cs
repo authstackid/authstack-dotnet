@@ -10,15 +10,19 @@ namespace AuthStackId.AuthStack.Tests.TestSupport;
 internal sealed class LatentSessionStore(IAuthStackSessionStore inner, StoreLatency latency) : IAuthStackSessionStore
 {
     private readonly ConcurrentQueue<string> _created = new();
+    private WriteHold? _hold;
 
     /// <summary>The ids of the sessions made through this store, in the order they were made: what the
     /// app created, as opposed to what a test seeded on the wrapped store directly.</summary>
     public IReadOnlyCollection<string> CreatedSessionIds => _created.ToArray();
 
+    /// <summary>Holds the writes from here on as <see cref="WriteHold"/> says, after letting the first
+    /// <paramref name="letThrough"/> go.</summary>
+    public WriteHold HoldWrites(int letThrough) => _hold = new WriteHold(letThrough);
+
     public async Task<AuthStackSession> CreateAsync(string userId, string sessionId, string provider, string loginAt, string? credentialId = null)
     {
-        await latency.BeforeWriteAsync();
-        var session = await inner.CreateAsync(userId, sessionId, provider, loginAt, credentialId);
+        var session = await WriteAsync(() => inner.CreateAsync(userId, sessionId, provider, loginAt, credentialId));
         _created.Enqueue(sessionId);
         return session;
     }
@@ -29,27 +33,33 @@ internal sealed class LatentSessionStore(IAuthStackSessionStore inner, StoreLate
         return await inner.GetAsync(sessionId);
     }
 
-    public async Task<bool> MarkRotatedAsync(string sessionId, string successorSessionId)
+    public Task<bool> MarkRotatedAsync(string sessionId, string successorSessionId) =>
+        WriteAsync(() => inner.MarkRotatedAsync(sessionId, successorSessionId));
+
+    public Task DeleteAllForUserAsync(string userId) =>
+        WriteAsync(() => inner.DeleteAllForUserAsync(userId));
+
+    public Task DeleteAllForCredentialAsync(string userId, string credentialId) =>
+        WriteAsync(() => inner.DeleteAllForCredentialAsync(userId, credentialId));
+
+    public Task DeleteAsync(string sessionId) =>
+        WriteAsync(() => inner.DeleteAsync(sessionId));
+
+    private Task<T> WriteAsync<T>(Func<Task<T>> write)
     {
-        await latency.BeforeWriteAsync();
-        return await inner.MarkRotatedAsync(sessionId, successorSessionId);
+        async Task<T> AfterTheLatencyAsync()
+        {
+            await latency.BeforeWriteAsync();
+            return await write();
+        }
+
+        return _hold is { } hold ? hold.PassAsync(AfterTheLatencyAsync) : AfterTheLatencyAsync();
     }
 
-    public async Task DeleteAllForUserAsync(string userId)
-    {
-        await latency.BeforeWriteAsync();
-        await inner.DeleteAllForUserAsync(userId);
-    }
-
-    public async Task DeleteAllForCredentialAsync(string userId, string credentialId)
-    {
-        await latency.BeforeWriteAsync();
-        await inner.DeleteAllForCredentialAsync(userId, credentialId);
-    }
-
-    public async Task DeleteAsync(string sessionId)
-    {
-        await latency.BeforeWriteAsync();
-        await inner.DeleteAsync(sessionId);
-    }
+    private Task WriteAsync(Func<Task> write) =>
+        WriteAsync(async () =>
+        {
+            await write();
+            return true;
+        });
 }
