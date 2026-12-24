@@ -49,7 +49,8 @@ public class RefreshExchangeConcurrencyTests
         // the one that loses is forwarded to the winner's. Made after the swap, the winner's
         // successor would not exist yet for it to be forwarded to. The hold puts the second refresh
         // between the first one's two writes, in whichever order they come, on a busy machine too.
-        // A first refresh that answers without writing goes straight on to the checks, which say why.
+        // A first refresh that answers without writing still reaches the checks, which say why, once
+        // the second refresh's held write has waited out the hold's limit.
         var hold = harness.HoldWrites(letThrough: 1);
         var first = harness.RefreshAsync(session);
         await Task.WhenAny(hold.LetThroughLanded, first);
