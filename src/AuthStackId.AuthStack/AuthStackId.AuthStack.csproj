@@ -69,9 +69,10 @@
   <!-- The day this build is released, YYYY-MM-DD in UTC, compiled into the assembly: a paid license key works on
        every build released on or before the end of its term (Licensing/ReleaseDate.cs). The publish workflow passes
        the day its release was published, as -p:AuthStackReleaseDate=... or in the environment. A build without it
-       takes the day it is built: local and CI builds, which are never distributed. -->
+       takes the day it is built: local and CI builds, which are never distributed. The sortable 's' form is the same in
+       every culture, where 'yyyy-MM-dd' would count the years in the build machine's calendar (2569 under th-TH). -->
   <PropertyGroup>
-    <AuthStackReleaseDate Condition="'$(AuthStackReleaseDate)' == ''">$([System.DateTime]::UtcNow.ToString('yyyy-MM-dd'))</AuthStackReleaseDate>
+    <AuthStackReleaseDate Condition="'$(AuthStackReleaseDate)' == ''">$([System.DateTime]::UtcNow.ToString('s').Substring(0, 10))</AuthStackReleaseDate>
   </PropertyGroup>
 
   <ItemGroup>
