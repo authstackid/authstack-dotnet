@@ -11,6 +11,7 @@ updates:
       default-days: 3
     groups:
       # The Microsoft.IdentityModel packages must all be one version (the csproj), so they move together.
+      # The csproj names Tokens.Saml too, which only ITfoxtec brings, so the patterns reach it.
       identitymodel:
         patterns:
           - 'Microsoft.IdentityModel.*'
