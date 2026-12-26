@@ -77,7 +77,7 @@ jobs:
           quay.io/keycloak/keycloak:26.8.1 start-dev --import-realm
 
       - name: Setup .NET
-        uses: actions/setup-dotnet@v5
+        uses: actions/setup-dotnet@v6
         with:
           dotnet-version: '10.x'
 
