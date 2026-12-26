@@ -12,6 +12,7 @@ namespace AuthStackId.AuthStack.Tests.TestSupport;
 internal readonly record struct DynamoTestTable(
     string Name, string HashKey, bool HasUserIdIndex = false, bool HasEmailIndex = false, string? RangeKey = null)
 {
+    public static DynamoTestTable Audit { get; } = new("authstack-audit", "userId", RangeKey: "auditId");
     public static DynamoTestTable SamlAttempts { get; } = new("authstack-saml-attempts", "provider", RangeKey: "slot");
     public static DynamoTestTable SamlProviders { get; } = new("authstack-saml-providers", "id");
     public static DynamoTestTable PasskeyChallenges { get; } = new("authstack-passkey-challenges", "challengeId");
