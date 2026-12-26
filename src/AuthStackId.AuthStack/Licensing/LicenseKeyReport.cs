@@ -37,7 +37,7 @@ internal sealed record LicenseKeyReport(
             + $"version was released on {Day(Released?.Start)}, so AuthStack works as without a key and shows its attribution. "
             + "Renew the license and copy its new key from the portal, or use a version released by then.",
         LicenseKeyStatus.VersionMismatch =>
-            "The license key was issued for a different major version of AuthStack, so AuthStack works as without a key and shows its attribution. Copy the license's current key from the portal.",
+            "The license key was issued for a different major version of AuthStack, so AuthStack works as without a key and shows its attribution. Copy the license's current key from the portal, or use the major version of AuthStack the key was issued for.",
         LicenseKeyStatus.WrongProduct =>
             "The license key was issued for a different product, so AuthStack works as without a key and shows its attribution.",
         LicenseKeyStatus.UnknownKey =>
