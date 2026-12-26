@@ -33,10 +33,10 @@ internal static class AdminEndpoints
     // otherwise-unused type only exists to give injected loggers here a stable category name.
     internal sealed class LogCategory;
 
-    // The package version this build was packed with (e.g. "0.5.6" — see vendor/README.md's "always
-    // bump" rule), stamped into every asset URL ServePage renders. It is never used to look an asset
-    // up — ServeAsset ignores it — only to change the URL on every release, which is what lets
-    // ServeAsset hand out a cache header good for a year: the URL, not the header, is what expires.
+    // The package version this build was packed with (the release tag's, such as "0.7.0"), stamped
+    // into every asset URL ServePage renders. It is never used to look an asset up — ServeAsset
+    // ignores it — only to change the URL on every release, which is what lets ServeAsset hand out
+    // a cache header good for a year: the URL, not the header, is what expires.
     // A git-checkout build (every local build, packed or not) has the SDK append the full 40-char
     // commit hash after a "+" — shortened to git's own short-sha length, which is still effectively
     // unique for cache-busting and reads as a version rather than a wall of hex.
