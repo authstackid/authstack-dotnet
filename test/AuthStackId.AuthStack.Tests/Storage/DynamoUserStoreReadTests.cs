@@ -75,6 +75,27 @@ public class DynamoUserStoreReadTests : IAsyncLifetime
         Assert.Null(await _sut.GetByEmailAsync("nobody@example.com"));
     }
 
+    // The admin Users page: created-index read backwards, a page at a time, through the SDK's own
+    // pagination token.
+    [SkippableFact]
+    public async Task ListNewestFirstAsync_PagesThroughTheUsersNewestFirst()
+    {
+        foreach (var day in new[] { 1, 2, 3 })
+        {
+            var user = MakeUser($"user-{day}", $"user-{day}@example.com");
+            user.CreatedAt = $"2026-10-0{day}T00:00:00.0000000+00:00";
+            await _sut!.CreateAsync(user);
+        }
+
+        var first = await _sut!.ListNewestFirstAsync(cursor: null, pageSize: 2);
+        var second = await _sut.ListNewestFirstAsync(first.NextCursor, pageSize: 2);
+
+        Assert.Equal(["user-3", "user-2"], first.Users.Select(user => user.UserId));
+        Assert.NotNull(first.NextCursor);
+        Assert.Equal(["user-1"], second.Users.Select(user => user.UserId));
+        Assert.Null(second.NextCursor);
+    }
+
     [SkippableFact]
     public async Task GetByEmailAsync_FindsAUserThroughTheIndex()
     {

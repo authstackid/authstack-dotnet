@@ -7,10 +7,11 @@ using Microsoft.Extensions.Options;
 namespace AuthStackId.AuthStack.Tests.TestSupport;
 
 /// <summary>A table the stores expect, as the demo's table setup makes it: a string hash key, optionally a
-/// string range key, and optionally a <c>userId-index</c> on <c>userId</c> or an <c>email-index</c> on
-/// <c>email</c>.</summary>
+/// string range key, and optionally a <c>userId-index</c> on <c>userId</c>, an <c>email-index</c> on
+/// <c>email</c>, or a <c>created-index</c> on <c>kind</c> and <c>createdAt</c>.</summary>
 internal readonly record struct DynamoTestTable(
-    string Name, string HashKey, bool HasUserIdIndex = false, bool HasEmailIndex = false, string? RangeKey = null)
+    string Name, string HashKey, bool HasUserIdIndex = false, bool HasEmailIndex = false, string? RangeKey = null,
+    bool HasCreatedIndex = false)
 {
     public static DynamoTestTable Audit { get; } = new("authstack-audit", "userId", RangeKey: "auditId");
     public static DynamoTestTable SamlAttempts { get; } = new("authstack-saml-attempts", "provider", RangeKey: "slot");
@@ -18,7 +19,7 @@ internal readonly record struct DynamoTestTable(
     public static DynamoTestTable PasskeyChallenges { get; } = new("authstack-passkey-challenges", "challengeId");
     public static DynamoTestTable PasskeyCredentials { get; } = new("authstack-passkey-credentials", "credentialId", HasUserIdIndex: true);
     public static DynamoTestTable States { get; } = new("authstack-states", "stateToken");
-    public static DynamoTestTable Users { get; } = new("authstack-users", "userId", HasEmailIndex: true);
+    public static DynamoTestTable Users { get; } = new("authstack-users", "userId", HasEmailIndex: true, HasCreatedIndex: true);
     public static DynamoTestTable Sessions { get; } = new("authstack-sessions", "sessionId", HasUserIdIndex: true);
 }
 
@@ -91,6 +92,17 @@ internal sealed class DynamoTestServer : IAsyncDisposable
             {
                 IndexName = "email-index",
                 KeySchema = [new KeySchemaElement("email", KeyType.HASH)],
+                Projection = new Projection { ProjectionType = ProjectionType.ALL },
+            });
+        }
+        if (table.HasCreatedIndex)
+        {
+            attributes.Add(new AttributeDefinition("kind", ScalarAttributeType.S));
+            attributes.Add(new AttributeDefinition("createdAt", ScalarAttributeType.S));
+            indexes.Add(new GlobalSecondaryIndex
+            {
+                IndexName = "created-index",
+                KeySchema = [new KeySchemaElement("kind", KeyType.HASH), new KeySchemaElement("createdAt", KeyType.RANGE)],
                 Projection = new Projection { ProjectionType = ProjectionType.ALL },
             });
         }
