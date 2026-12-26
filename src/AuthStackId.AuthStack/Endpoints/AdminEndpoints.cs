@@ -37,9 +37,10 @@ internal static class AdminEndpoints
     // into every asset URL ServePage renders. It is never used to look an asset up — ServeAsset
     // ignores it — only to change the URL on every release, which is what lets ServeAsset hand out
     // a cache header good for a year: the URL, not the header, is what expires.
-    // A git-checkout build (every local build, packed or not) has the SDK append the full 40-char
-    // commit hash after a "+" — shortened to git's own short-sha length, which is still effectively
-    // unique for cache-busting and reads as a version rather than a wall of hex.
+    // A build from a git checkout (every build, the release's own included, so a release's URLs read
+    // "0.7.0+<sha>") has the SDK append the full 40-char commit hash after a "+" — shortened to git's
+    // own short-sha length, which is still effectively unique for cache-busting and reads as a version
+    // rather than a wall of hex.
     private static readonly string AdminVersion = ShortenGitSha(
         ResourceAssembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
         ?? "0");
