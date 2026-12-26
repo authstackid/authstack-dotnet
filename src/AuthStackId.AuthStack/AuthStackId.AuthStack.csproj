@@ -44,12 +44,12 @@
          license check calls it directly. -->
     <PackageReference Include="NSec.Cryptography" Version="25.4.0" />
     <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.12" />
-    <PackageReference Include="System.IdentityModel.Tokens.Jwt" Version="8.23.0" />
-    <PackageReference Include="Microsoft.IdentityModel.Protocols.OpenIdConnect" Version="8.23.0" />
+    <PackageReference Include="System.IdentityModel.Tokens.Jwt" Version="8.25.0" />
+    <PackageReference Include="Microsoft.IdentityModel.Protocols.OpenIdConnect" Version="8.25.0" />
     <!-- Only ITfoxtec.Identity.Saml2 needs it, at 8.23.0 or later. Named here at the version of the two
          IdentityModel packages above, so that Dependabot's identitymodel group moves it with them, and an
          ITfoxtec update that needs a newer one fails restore (NU1605) rather than mixing versions. -->
-    <PackageReference Include="Microsoft.IdentityModel.Tokens.Saml" Version="8.23.0" />
+    <PackageReference Include="Microsoft.IdentityModel.Tokens.Saml" Version="8.25.0" />
     <!-- Microsoft.IdentityModel.Tokens asks for Microsoft.Bcl.Cryptography 10.0.2, which has a known
          high severity vulnerability (GHSA-jhxf-6qff-p2jg, fixed in 10.0.16). Named here so the package
          brings the fixed version to every app that installs it. Remove it once the IdentityModel version
