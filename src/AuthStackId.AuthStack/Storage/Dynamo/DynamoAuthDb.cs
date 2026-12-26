@@ -8,7 +8,7 @@ namespace AuthStackId.AuthStack.Storage.Dynamo;
 /// <summary>Thin wrapper around DynamoDBContext scoped to auth tables, with prefix applied.</summary>
 internal class DynamoAuthDb
 {
-    internal readonly DynamoDBContext Context;
+    internal readonly IDynamoDBContext Context;
     internal readonly IAmazonDynamoDB RawClient;
     internal readonly string TablePrefix;
 
@@ -17,15 +17,17 @@ internal class DynamoAuthDb
         RawClient = client;
         TablePrefix = options.Value.TablePrefix;
 
-        // DynamoDBContextBuilder is the recommended API in newer SDK versions but
-        // its availability varies across 3.7.x patches. Suppress the deprecation
-        // warning — this is intentional until the library targets a fixed SDK version.
-#pragma warning disable CS0618
-        Context = new DynamoDBContext(client, new DynamoDBContextConfig
-        {
-            TableNamePrefix = TablePrefix
-        });
-#pragma warning restore CS0618
+        // The builder stops reading each table's keys and indexes with DescribeTable unless told to
+        // and takes them from the entities' attributes alone, which name only some of the indexes
+        // (UserEntity names neither key of email-index). So it keeps reading them.
+        Context = new DynamoDBContextBuilder()
+            .WithDynamoDBClient(() => client)
+            .ConfigureContext(config =>
+            {
+                config.TableNamePrefix = TablePrefix;
+                config.DisableFetchingTableMetadata = false;
+            })
+            .Build();
     }
 
     /// <summary>Reads one item by its key, consistently: a read an instant after a write to the same
@@ -34,7 +36,7 @@ internal class DynamoAuthDb
     /// capacity, on items of a few hundred bytes.</summary>
     public async Task<T?> GetAsync<T>(string hashKey)
     {
-        var result = await Context.LoadAsync<T>(hashKey, new DynamoDBOperationConfig { ConsistentRead = true });
+        var result = await Context.LoadAsync<T>(hashKey, new LoadConfig { ConsistentRead = true });
         return result;
     }
 
