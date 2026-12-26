@@ -151,4 +151,4 @@ page lists every user.
 
 ---
 
-Licensed under the AuthStack License. See [LICENSE](LICENSE) for full terms.
+Licensed under the AuthStack License. See [LICENSE](https://github.com/authstackid/authstack-dotnet/blob/main/LICENSE) for full terms.
