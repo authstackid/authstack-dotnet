@@ -31,13 +31,13 @@ internal sealed record LicenseKeyReport(
             + "production needs a license key, free under the Community license.",
         LicenseKeyStatus.Expired =>
             $"The license key expired on {Day(Expires)}, so AuthStack shows its attribution. "
-            + "Its responses carry X-AuthStack: expired. Generate a new key in the portal.",
+            + "Its responses carry X-AuthStack: expired. Renew the license and copy its new key from the portal.",
         LicenseKeyStatus.ReleasedAfterTerm =>
             $"The license key covers the versions of AuthStack released by {Day(Covers)}, when its paid term ended, and this "
             + $"version was released on {Day(Released?.Start)}, so AuthStack works as without a key and shows its attribution. "
-            + "Renew the license and generate a new key in the portal, or use a version released by then.",
+            + "Renew the license and copy its new key from the portal, or use a version released by then.",
         LicenseKeyStatus.VersionMismatch =>
-            "The license key was issued for a different major version of AuthStack, so AuthStack works as without a key and shows its attribution. Generate a new key in the portal.",
+            "The license key was issued for a different major version of AuthStack, so AuthStack works as without a key and shows its attribution. Copy the license's current key from the portal.",
         LicenseKeyStatus.WrongProduct =>
             "The license key was issued for a different product, so AuthStack works as without a key and shows its attribution.",
         LicenseKeyStatus.UnknownKey =>
