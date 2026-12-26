@@ -1,0 +1,25 @@
+# Opens a pull request when a NuGet package the backend or its tests use, or an action a workflow uses, has a new
+# version, and CI runs on it. Merging stays with the maintainers, so a version moves when someone chose it to. A
+# version is proposed 3 days after it is published, which holds back a hijacked release that is pulled at once.
+version: 2
+updates:
+  - package-ecosystem: nuget
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 3
+    groups:
+      # The Microsoft.IdentityModel packages must all be one version (the csproj), so they move together.
+      # The csproj names Tokens.Saml too, which only ITfoxtec brings, so the patterns reach it.
+      identitymodel:
+        patterns:
+          - 'Microsoft.IdentityModel.*'
+          - 'System.IdentityModel.*'
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 3

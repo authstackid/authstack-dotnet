@@ -10,8 +10,8 @@ namespace AuthStackId.AuthStack.Licensing;
 /// Compiled in, never read from configuration, as the trusted keys are: a setting could give an old key
 /// a newer build. A package build passes it as the MSBuild property <c>AuthStackReleaseDate</c>,
 /// <c>YYYY-MM-DD</c>, which the project writes into the assembly's metadata and checks is a real day.
-/// The publish workflow passes the day its release was published. A build without it takes the day it is
-/// built: local and CI builds, which are never distributed.
+/// The publish workflow passes the day of its run, taken once in its first job. A build without it takes the
+/// day it is built: local and CI builds, which are never distributed.
 /// </remarks>
 /// <param name="Day">The day of the release.</param>
 internal sealed record ReleaseDate(DateOnly Day)

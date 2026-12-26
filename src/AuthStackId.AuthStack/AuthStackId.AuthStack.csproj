@@ -5,22 +5,28 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <PackageId>AuthStackId.AuthStack</PackageId>
-    <!-- The floor for -p:Version= overrides at pack time (see vendor/README.md in the portal
-         repo), kept in step with the last packed version so an unpacked build (the portal's
-         local ProjectReference path, or `dotnet run` here directly) shows a real number with its
-         git-sha suffix instead of a placeholder "0.0.0". -->
-    <Version>0.6.3</Version>
+    <!-- A placeholder: publish.yml packs with the version of the tag. -->
+    <Version>0.0.0</Version>
     <Authors>authstackid</Authors>
     <Description>OAuth integration layer for ASP.NET Core. Pair with @authstackid/authstack-ui to get ready-to-use sign-in components for web apps. Supports GitHub, Google, Microsoft, OIDC providers, SAML 2.0 identity providers, magic links and passkeys.</Description>
+    <PackageTags>authstack;authentication;oauth;oidc;saml;passkeys;magic-link;aspnetcore</PackageTags>
+    <PackageProjectUrl>https://authstack.id</PackageProjectUrl>
     <RepositoryUrl>https://github.com/authstackid/authstack-dotnet</RepositoryUrl>
     <RepositoryType>git</RepositoryType>
     <PackageLicenseFile>LICENSE</PackageLicenseFile>
     <PackageRequireLicenseAcceptance>true</PackageRequireLicenseAcceptance>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <!-- The PDB goes inside the DLL, so a stack trace in an app's log carries AuthStack's file and line, and a
+         debugger steps into the source on GitHub through Source Link. A CI build is deterministic. -->
+    <DebugType>embedded</DebugType>
+    <ContinuousIntegrationBuild Condition="'$(CI)' == 'true'">true</ContinuousIntegrationBuild>
   </PropertyGroup>
 
-  <!-- Required for PackageLicenseFile: the AuthStack License at the package root. -->
+  <!-- Required for PackageLicenseFile and PackageReadmeFile: the AuthStack License and the README at the package
+       root. -->
   <ItemGroup>
     <None Include="..\..\LICENSE" Pack="true" PackagePath="" Visible="false" />
+    <None Include="..\..\README.md" Pack="true" PackagePath="" Visible="false" />
   </ItemGroup>
 
   <ItemGroup>
@@ -30,9 +36,9 @@
     <PackageReference Include="Fido2" Version="4.3.1" />
     <!-- SAML 2.0: the AuthnRequest, the metadata documents, and the XML signature check of a response.
          An exact version, never a range: XML signature checking is security-critical, and a release
-         that changes it is taken on purpose. It brings Microsoft.IdentityModel.Tokens.Saml, whose
-         version the two IdentityModel packages below match: the Microsoft.IdentityModel packages
-         must all be one version. -->
+         that changes it is taken on purpose. It brings Microsoft.IdentityModel.Tokens.Saml, named
+         below at the version of the other IdentityModel packages: the Microsoft.IdentityModel
+         packages must all be one version. -->
     <PackageReference Include="ITfoxtec.Identity.Saml2" Version="[4.22.3]" />
     <!-- Ed25519, to check a license key's signature. Fido2 already brings it in; named here because the
          license check calls it directly. -->
@@ -40,6 +46,10 @@
     <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.12" />
     <PackageReference Include="System.IdentityModel.Tokens.Jwt" Version="8.23.0" />
     <PackageReference Include="Microsoft.IdentityModel.Protocols.OpenIdConnect" Version="8.23.0" />
+    <!-- Only ITfoxtec.Identity.Saml2 needs it, at 8.23.0 or later. Named here at the version of the two
+         IdentityModel packages above, so that Dependabot's identitymodel group moves it with them, and an
+         ITfoxtec update that needs a newer one fails restore (NU1605) rather than mixing versions. -->
+    <PackageReference Include="Microsoft.IdentityModel.Tokens.Saml" Version="8.23.0" />
     <!-- Microsoft.IdentityModel.Tokens asks for Microsoft.Bcl.Cryptography 10.0.2, which has a known
          high severity vulnerability (GHSA-jhxf-6qff-p2jg, fixed in 10.0.16). Named here so the package
          brings the fixed version to every app that installs it. Remove it once the IdentityModel version
@@ -68,9 +78,9 @@
 
   <!-- The day this build is released, YYYY-MM-DD in UTC, compiled into the assembly: a paid license key works on
        every build released on or before the end of its term (Licensing/ReleaseDate.cs). The publish workflow passes
-       the day its release was published, as -p:AuthStackReleaseDate=... or in the environment. A build without it
-       takes the day it is built: local and CI builds, which are never distributed. The sortable 's' form is the same in
-       every culture, where 'yyyy-MM-dd' would count the years in the build machine's calendar (2569 under th-TH). -->
+       the day of its run, taken once in its first job, in the environment. A build without it takes the day it is
+       built: local and CI builds, which are never distributed. The sortable 's' form is the same in every culture,
+       where 'yyyy-MM-dd' would count the years in the build machine's calendar (2569 under th-TH). -->
   <PropertyGroup>
     <AuthStackReleaseDate Condition="'$(AuthStackReleaseDate)' == ''">$([System.DateTime]::UtcNow.ToString('s').Substring(0, 10))</AuthStackReleaseDate>
   </PropertyGroup>
