@@ -287,8 +287,8 @@ internal static class AdminEndpoints
 
     // ── Headers ───────────────────────────────────────────────────────────────────
 
-    /// <summary>Applied to every admin response: the portal's CloudFront headers only cover the S3
-    /// behavior, not /authstack/*, so nothing else would add these.</summary>
+    /// <summary>Applied to every admin response, so the page has these headers whether or not a CDN
+    /// or proxy in front of the app adds its own.</summary>
     private static async ValueTask<object?> SecurityHeadersFilterAsync(
         EndpointFilterInvocationContext context, EndpointFilterDelegate next)
     {
@@ -316,10 +316,10 @@ internal static class AdminEndpoints
     }
 
     /// <summary>Applied only to the versioned asset route: a file that was found is safe to cache for
-    /// a year, at the browser and at CloudFront (see the /authstack/admin/assets/* behavior in the
-    /// portal's ui-stack.ts), because the {version} path segment guarantees the URL itself changes
-    /// whenever the content does — see AdminVersion. A miss is not cached at all: kept for a year at a
-    /// CDN, a 404 from a deploy still rolling out would outlive the file arriving.</summary>
+    /// a year, at the browser and at a CDN in front of the app, because the {version} path segment
+    /// guarantees the URL itself changes whenever the content does — see AdminVersion. A miss is not
+    /// cached at all: kept for a year at a CDN, a 404 from a deploy still rolling out would outlive
+    /// the file arriving.</summary>
     private static async ValueTask<object?> LongLivedCacheFilterAsync(
         EndpointFilterInvocationContext context, EndpointFilterDelegate next)
     {
