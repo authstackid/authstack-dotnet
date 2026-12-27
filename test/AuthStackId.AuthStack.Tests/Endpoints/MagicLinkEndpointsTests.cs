@@ -11,7 +11,7 @@ using Microsoft.Extensions.Options;
 
 namespace AuthStackId.AuthStack.Tests.Endpoints;
 
-/// <summary>Covers the locked-account behavior phase 5 adds to magic-link — send silently skips a
+/// <summary>Covers magic-link's handling of a locked account — send silently skips a
 /// locked address (same 200 either way, preserving the enumeration defense) and verify answers
 /// 403 user_locked for a locked existing user — the per-address send limit, and where the link and
 /// its token go: the link opens the frontend with the token in the URL fragment, and the page posts

@@ -32,6 +32,7 @@ public enum UserAdminResult
     NotFound,
 
     /// <summary>The API refuses to lock the acting user — the self-lock guard keeps an admin from
-    /// locking themselves out.</summary>
+    /// locking themselves out (see <see href="https://authstack.id/docs/backend/hooks/#the-lock">the
+    /// lock</see> in the docs).</summary>
     CannotLockSelf,
 }

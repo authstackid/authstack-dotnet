@@ -153,7 +153,8 @@ var AuthStackAdmin = (function (exports) {
                     return false;
                 const body = await res.json();
                 // accessTokenInCookie mode has no body token for this page to hold and send as a
-                // bearer — the admin API is deliberately bearer-only (see AuthStack-admin-build.md).
+                // bearer, and the admin API takes bearer tokens only: see
+                // https://authstack.id/docs/backend/admin/#requirements.
                 if (!body.accessToken)
                     return false;
                 this._token = body.accessToken;
