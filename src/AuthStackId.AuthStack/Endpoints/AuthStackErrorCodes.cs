@@ -71,7 +71,8 @@ public static class AuthStackErrorCodes
     public const string EmailUnverifiedActionRequired = "email_unverified_action_required";
 
     /// <summary>The account exists and the identity is proven, but an admin has locked it. Refused
-    /// at every sign-in path — see AuthStack-admin.md, "The lock".</summary>
+    /// at every sign-in path; see
+    /// <see href="https://authstack.id/docs/backend/hooks/#the-lock">the lock</see> in the docs.</summary>
     public const string UserLocked = "user_locked";
 
     /// <summary>Too many requests for this email in the window. Same answer for every address.</summary>

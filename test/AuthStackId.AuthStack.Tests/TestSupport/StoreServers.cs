@@ -6,13 +6,13 @@ namespace AuthStackId.AuthStack.Tests.TestSupport;
 /// instead, so a workflow that loses its servers cannot turn these tests into silent skips.
 /// <list type="bullet">
 /// <item><c>AUTHSTACK_TEST_REDIS</c>, such as <c>localhost:6379</c></item>
-/// <item><c>AUTHSTACK_TEST_DYNAMODB</c>, such as <c>http://localhost:8000</c>: the one in <c>_local</c>
+/// <item><c>AUTHSTACK_TEST_DYNAMODB</c>, such as <c>http://localhost:8000</c>: a local one
 /// works, since every test makes tables of its own under a unique prefix and deletes them</item>
 /// <item><c>AUTHSTACK_TEST_POSTGRES</c>, a connection string with no database, such as
-/// <c>Host=localhost;Username=local;Password=local</c> for the one in <c>_local</c></item>
+/// <c>Host=localhost;Username=local;Password=local</c> for a local server</item>
 /// <item><c>AUTHSTACK_TEST_SQLSERVER</c>, a connection string with no database, such as
-/// <c>Server=localhost;User Id=sa;Password=Local-dev-1;TrustServerCertificate=true</c> for the one in
-/// <c>_local</c>. On PostgreSQL and SQL Server every test makes a database of its own and drops it, so
+/// <c>Server=localhost;User Id=sa;Password=Local-dev-1;TrustServerCertificate=true</c> for a local
+/// server. On PostgreSQL and SQL Server every test makes a database of its own and drops it, so
 /// the user needs the right to create databases</item>
 /// </list></summary>
 internal static class StoreServers

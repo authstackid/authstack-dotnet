@@ -8,10 +8,10 @@ namespace AuthStackId.AuthStack.Statistics;
 internal readonly record struct StatsPeriod(string Key, DateTimeOffset Start);
 
 /// <summary>Computes the fixed set of period buckets a single moment counts into: an all-time running
-/// total plus one bucket per granularity the dashboard's range selector can ask for. Mirrors the
-/// portal's <c>AdminStatsService.PeriodKeysFor</c> key format exactly, so a bucket key produced here
-/// and one produced by <c>dashboard-periods.ts</c>'s <c>resolveRange</c> for "now" always agree. All
-/// computed in UTC — the frontend resolves ranges in UTC for the same reason.</summary>
+/// total plus one bucket per granularity the dashboard's range selector can ask for. Uses the same
+/// key format as authstack-ui's <c>dashboard-periods.ts</c>, so a bucket key produced here and one
+/// produced by its <c>resolveRange</c> for "now" always agree. All computed in UTC — the frontend
+/// resolves ranges in UTC for the same reason.</summary>
 internal static class StatsPeriods
 {
     /// <summary>How long a day or week bucket's membership rows outlive the bucket. A sign-in is recorded

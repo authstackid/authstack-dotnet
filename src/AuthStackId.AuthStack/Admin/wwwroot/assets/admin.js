@@ -153,7 +153,8 @@ var AuthStackAdmin = (function (exports) {
                     return false;
                 const body = await res.json();
                 // accessTokenInCookie mode has no body token for this page to hold and send as a
-                // bearer — the admin API is deliberately bearer-only (see AuthStack-admin-build.md).
+                // bearer, and the admin API takes bearer tokens only: see
+                // https://authstack.id/docs/backend/admin/#requirements.
                 if (!body.accessToken)
                     return false;
                 this._token = body.accessToken;
@@ -273,8 +274,7 @@ var AuthStackAdmin = (function (exports) {
     function adminHref(path) {
         return `${adminApi.root}${path}`;
     }
-    /** Pushes a path below the area's root and fires a popstate so admin-app re-renders — the same
-     *  pattern the portal admin's adminNavigate uses. */
+    /** Pushes a path below the area's root and fires a popstate so admin-app re-renders. */
     function adminNavigate(path) {
         history.pushState({}, '', adminHref(path));
         window.dispatchEvent(new PopStateEvent('popstate'));
@@ -316,9 +316,9 @@ var AuthStackAdmin = (function (exports) {
         return window.matchMedia('(prefers-color-scheme: dark)').matches;
     }
 
-    // Date-range resolution for the admin dashboard's period dropdown. Mirrors the portal's own
-    // dashboard-periods.ts key format exactly, so a key resolved here matches one the backend's
-    // Statistics/StatsPeriods.cs computes for the same moment — both derive it in UTC for that reason.
+    // Date-range resolution for the admin dashboard's period dropdown. Uses the same key format as
+    // authstack-dotnet's Statistics/StatsPeriods.cs, so a key resolved here matches one the backend
+    // computes for the same moment — both derive it in UTC for that reason.
     const RANGE_LABELS = {
         today: 'Today',
         week: 'This week',

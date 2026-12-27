@@ -9,9 +9,8 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace AuthStackId.AuthStack.Tests.Endpoints;
 
-/// <summary>The admin API's write endpoints: lock, unlock, sign out everywhere, revoke one session
-/// — phase 5 of AuthStack-admin-build.md. GetUsers/GetUser's read-only shape is covered by
-/// AdminUsersEndpointsTests.cs.</summary>
+/// <summary>The admin API's write endpoints: lock, unlock, sign out everywhere, revoke one
+/// session. GetUsers/GetUser's read-only shape is covered by AdminUsersEndpointsTests.cs.</summary>
 public class AdminUserWriteEndpointsTests
 {
     private static async Task<TestWebApp> CreateAllowedAsync() =>
