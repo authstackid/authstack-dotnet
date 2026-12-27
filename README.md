@@ -66,11 +66,15 @@ SAML provider beside it, and the app refuses to start without one.
 Register a store, your hooks and the routes:
 
 ```csharp
+using AuthStackId.AuthStack.Endpoints;    // MapOAuthRoutes
+using AuthStackId.AuthStack.Extensions;   // AddAuthStack and the calls on it
+
 builder.Services
     .AddAuthStack(builder.Configuration)   // reads the AuthStack section
     .AddDynamoStores(o => o.TablePrefix = "myapp-")
     .WithHooks<AppAuthHooks>();
 
+var app = builder.Build();
 app.MapOAuthRoutes("authstack");   // mounts /authstack/*
 ```
 
@@ -81,6 +85,9 @@ short-lived state beside `AddUserStoreEfCore`.
 `IAuthStackHooks` has one method for each event:
 
 ```csharp
+using AuthStackId.AuthStack.Hooks;    // IAuthStackHooks
+using AuthStackId.AuthStack.Models;   // AuthStackUser, AuthStackResult
+
 public sealed class AppAuthHooks : IAuthStackHooks
 {
     public Task<AuthStackResult> OnSignedInAsync(AuthStackUser user, string provider, bool isNew)
@@ -106,6 +113,9 @@ Your routes check the access token with the scheme AuthStack sets up. It takes t
 audience from the `AuthStack` settings, and accepts only an access token AuthStack issued:
 
 ```csharp
+using System.Security.Claims;
+using AuthStackId.AuthStack.Extensions;   // AddAuthStackJwtBearer
+
 builder.Services.AddAuthentication().AddAuthStackJwtBearer();
 builder.Services.AddAuthorization();
 
