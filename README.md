@@ -145,6 +145,8 @@ sign-up and sign-in counts, the users, one user's providers, sessions and lock s
 app's providers and settings with a fingerprint of each client secret, never the secret.
 
 ```csharp
+using AuthStackId.AuthStack.Extensions;   // AddAuthStack and the calls on it
+
 builder.Services
     .AddAuthStack(builder.Configuration)
     .AddDynamoStores(o => o.TablePrefix = "myapp-")
