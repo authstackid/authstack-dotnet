@@ -1,7 +1,8 @@
 namespace AuthStackId.AuthStack.Services;
 
 /// <summary>Locks and unlocks a user account. This is the write side of the admin area's User page,
-/// and something the app can call directly from its own UI too (see AuthStack-admin.md, "The lock")
+/// and something the app can call directly from its own UI too (see
+/// <see href="https://authstack.id/docs/backend/hooks/#the-lock">the lock</see> in the docs)
 /// — the dashboard's Lock/Unlock button and the app's own button both end up here.</summary>
 /// <remarks>
 /// Locking sets <see cref="Models.AuthStackUser.LockedAt"/>/<c>LockedBy</c>/<c>LockReason</c> and
@@ -31,6 +32,6 @@ public enum UserAdminResult
     NotFound,
 
     /// <summary>The API refuses to lock the acting user — the self-lock guard keeps an admin from
-    /// locking themselves out (AuthStack-admin.md, "Guards").</summary>
+    /// locking themselves out.</summary>
     CannotLockSelf,
 }
