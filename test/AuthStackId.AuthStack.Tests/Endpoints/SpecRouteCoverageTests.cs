@@ -1,5 +1,8 @@
 using AuthStackId.AuthStack.Configuration;
 using AuthStackId.AuthStack.Tests.TestSupport;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.AspNetCore.Routing.Patterns;
 
 namespace AuthStackId.AuthStack.Tests.Endpoints;
 
@@ -117,6 +120,23 @@ public class SpecRouteCoverageTests
         var problems = Compare(("POST", "/authstack/session"), ("DELETE", "/authstack/devices/{id}"), (method, route));
 
         Assert.Empty(problems);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_route_that_takes_any_method_is_compared_as_star(bool emptyMethodList)
+    {
+        var metadata = emptyMethodList
+            ? new EndpointMetadataCollection(new HttpMethodMetadata([]))
+            : EndpointMetadataCollection.Empty;
+        var endpoint = new RouteEndpoint(_ => Task.CompletedTask, RoutePatternFactory.Parse("/authstack/any"), 0, metadata, "any");
+
+        var route = Assert.Single(RouteCoverage.Of([endpoint]));
+
+        Assert.Equal(("*", "/authstack/any"), route);
+        Assert.Contains(Compare(("POST", "/authstack/session"), ("DELETE", "/authstack/devices/{id}"), route),
+            p => p.StartsWith("* /any is mapped under /authstack, and the contract doesn't list it.", StringComparison.Ordinal));
     }
 
     [Fact]

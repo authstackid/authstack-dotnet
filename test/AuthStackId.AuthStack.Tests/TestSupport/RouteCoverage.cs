@@ -10,11 +10,12 @@ namespace AuthStackId.AuthStack.Tests.TestSupport;
 internal static class RouteCoverage
 {
     /// <summary>The method and route template of each route an app maps, such as
-    /// <c>GET /authstack/oauth/login</c>. A route that takes any method has <c>*</c>.</summary>
+    /// <c>GET /authstack/oauth/login</c>. A route that takes any method, with no method metadata or
+    /// an empty list of methods, has <c>*</c>.</summary>
     public static IReadOnlyList<(string Method, string Route)> Of(IEnumerable<RouteEndpoint> endpoints) =>
         endpoints
             .SelectMany(endpoint =>
-                (endpoint.Metadata.GetMetadata<IHttpMethodMetadata>()?.HttpMethods ?? ["*"])
+                (endpoint.Metadata.GetMetadata<IHttpMethodMetadata>()?.HttpMethods is { Count: > 0 } methods ? methods : ["*"])
                 .Select(method => (method.ToUpperInvariant(), endpoint.RoutePattern.RawText ?? string.Empty)))
             .ToList();
 
@@ -29,11 +30,12 @@ internal static class RouteCoverage
         if (spec.Operations.Count == 0)
             problems.Add("The contract lists no operations, so there is nothing to compare the routes with.");
 
-        var served = mapped
-            .Select(route => (route.Method, Path: SpecCheckingHandler.ContractPath(route.Route, prefix, spec)))
-            .Where(route => route.Path is not null)
-            .Select(route => (route.Method, Path: route.Path!))
-            .ToHashSet();
+        var served = new HashSet<(string Method, string Path)>();
+        foreach (var (method, route) in mapped)
+        {
+            if (SpecCheckingHandler.ContractPath(route, prefix, spec) is { } path)
+                served.Add((method, path));
+        }
         if (served.Count == 0)
             problems.Add($"The app maps no route under /{prefix} that the contract covers, so there is nothing to compare it with.");
 
