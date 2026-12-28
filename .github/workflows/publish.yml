@@ -53,7 +53,7 @@ jobs:
       AuthStackLicensePublicKeys: ${{ secrets.AUTHSTACK_PUBLIC_KEY }}
       AuthStackReleaseDate: ${{ needs.release-date.outputs.day }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
       - name: Check the license public key
         run: bash .github/check-public-keys.sh
@@ -90,7 +90,7 @@ jobs:
       AuthStackLicensePublicKeys: ${{ secrets.AUTHSTACK_PUBLIC_KEY }}
       AuthStackReleaseDate: ${{ needs.release-date.outputs.day }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
       # A release must have had a release candidate on the same commit, so the run
       # that publishes it is never the commit's first. Checked first, before the build.
