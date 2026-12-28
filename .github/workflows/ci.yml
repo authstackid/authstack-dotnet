@@ -25,7 +25,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     # The store tests run against a real Redis, DynamoDB Local, PostgreSQL and SQL Server, found through
-    # these variables (test/AuthStackId.AuthStack.Tests/TestSupport/StoreServers.cs). With CI=true, which
+    # these variables (test/AuthStack.Tests/TestSupport/StoreServers.cs). With CI=true, which
     # GitHub sets, a test whose server is missing fails rather than skips. The SQL Server password is
     # this throwaway container's own.
     env:
@@ -91,12 +91,12 @@ jobs:
           persist-credentials: false
 
       # For the SAML browser test, started first so it is up by the time that test runs. The test realm
-      # is imported from the repo (test/AuthStackId.AuthStack.BrowserTests/keycloak).
+      # is imported from the repo (test/AuthStack.BrowserTests/keycloak).
       - name: Start Keycloak
         run: >-
           docker run -d --name keycloak -p 8080:8080
           -e KC_BOOTSTRAP_ADMIN_USERNAME=admin -e KC_BOOTSTRAP_ADMIN_PASSWORD=admin
-          -v "$GITHUB_WORKSPACE/test/AuthStackId.AuthStack.BrowserTests/keycloak:/opt/keycloak/data/import:ro"
+          -v "$GITHUB_WORKSPACE/test/AuthStack.BrowserTests/keycloak:/opt/keycloak/data/import:ro"
           quay.io/keycloak/keycloak:26.8.1 start-dev --import-realm
 
       - name: Setup .NET
@@ -105,14 +105,14 @@ jobs:
           dotnet-version: '10.x'
 
       - name: Restore
-        run: dotnet restore AuthStackId.AuthStack.sln
+        run: dotnet restore AuthStack.sln
 
       - name: Build
-        run: dotnet build AuthStackId.AuthStack.sln -c Release --no-restore
+        run: dotnet build AuthStack.sln -c Release --no-restore
 
       # Without the spec the tests fail rather than run unchecked (OpenApiSpec in the tests).
       - name: Test
-        run: dotnet test AuthStackId.AuthStack.sln -c Release --no-build
+        run: dotnet test AuthStack.sln -c Release --no-build
         env:
           AUTHSTACK_SPEC_PATH: ${{ github.workspace }}/authstack-spec/spec/openapi.yaml
 
@@ -122,7 +122,7 @@ jobs:
       # Chromium alone, without --with-deps: the runner has the libraries it needs, and the deps only added fonts
       # from Ubuntu's mirror, which at times sends them at 60 kB/s.
       - name: Install Chromium
-        run: pwsh test/AuthStackId.AuthStack.BrowserTests/bin/Release/net10.0/playwright.ps1 install chromium
+        run: pwsh test/AuthStack.BrowserTests/bin/Release/net10.0/playwright.ps1 install chromium
 
       - name: SAML browser test
         env:
@@ -131,4 +131,4 @@ jobs:
           descriptor=http://127.0.0.1:8080/realms/authstack-test/protocol/saml/descriptor
           for i in $(seq 60); do curl -sf -o /dev/null "$descriptor" && break; sleep 3; done
           curl -sf -o /dev/null "$descriptor" || { docker logs keycloak; exit 1; }
-          dotnet test test/AuthStackId.AuthStack.BrowserTests -c Release --no-build
+          dotnet test test/AuthStack.BrowserTests -c Release --no-build
