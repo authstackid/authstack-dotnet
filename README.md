@@ -12,7 +12,7 @@ whose elements call the endpoints this package mounts.
 ## Installation
 
 ```bash
-dotnet add package AuthStackId.AuthStack
+dotnet add package AuthStack
 ```
 
 It targets .NET 10. Every store is in the package; for EF Core you add the database provider you use.
@@ -66,8 +66,8 @@ SAML provider beside it, and the app refuses to start without one.
 Register a store, your hooks and the routes:
 
 ```csharp
-using AuthStackId.AuthStack.Endpoints;    // MapOAuthRoutes
-using AuthStackId.AuthStack.Extensions;   // AddAuthStack and the calls on it
+using AuthStack.Endpoints;    // MapOAuthRoutes
+using AuthStack.Extensions;   // AddAuthStack and the calls on it
 
 builder.Services
     .AddAuthStack(builder.Configuration)   // reads the AuthStack section
@@ -85,8 +85,8 @@ short-lived state beside `AddUserStoreEfCore`.
 `IAuthStackHooks` has one method for each event:
 
 ```csharp
-using AuthStackId.AuthStack.Hooks;    // IAuthStackHooks
-using AuthStackId.AuthStack.Models;   // AuthStackUser, AuthStackResult
+using AuthStack.Hooks;    // IAuthStackHooks
+using AuthStack.Models;   // AuthStackUser, AuthStackResult
 
 public sealed class AppAuthHooks : IAuthStackHooks
 {
@@ -114,7 +114,7 @@ audience from the `AuthStack` settings, and accepts only an access token AuthSta
 
 ```csharp
 using System.Security.Claims;
-using AuthStackId.AuthStack.Extensions;   // AddAuthStackJwtBearer
+using AuthStack.Extensions;   // AddAuthStackJwtBearer
 
 builder.Services.AddAuthentication().AddAuthStackJwtBearer();
 builder.Services.AddAuthorization();
@@ -145,7 +145,7 @@ sign-up and sign-in counts, the users, one user's providers, sessions and lock s
 app's providers and settings with a fingerprint of each client secret, never the secret.
 
 ```csharp
-using AuthStackId.AuthStack.Extensions;   // AddAuthStack and the calls on it
+using AuthStack.Extensions;   // AddAuthStack and the calls on it
 
 builder.Services
     .AddAuthStack(builder.Configuration)

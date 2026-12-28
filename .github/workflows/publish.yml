@@ -21,7 +21,7 @@ on:
   workflow_dispatch:
 
 env:
-  PROJECT: src/AuthStackId.AuthStack/AuthStackId.AuthStack.csproj
+  PROJECT: src/AuthStack/AuthStack.csproj
 
 jobs:
   # The day of the run, in UTC: the release date the package is built with (AuthStackReleaseDate in
