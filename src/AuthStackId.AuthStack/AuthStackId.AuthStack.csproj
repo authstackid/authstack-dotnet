@@ -40,7 +40,7 @@
          that changes it is taken on purpose. It brings Microsoft.IdentityModel.Tokens.Saml, named
          below at the version of the other IdentityModel packages: the Microsoft.IdentityModel
          packages must all be one version. -->
-    <PackageReference Include="ITfoxtec.Identity.Saml2" Version="[4.22.3]" />
+    <PackageReference Include="ITfoxtec.Identity.Saml2" Version="[4.23.1]" />
     <!-- Ed25519, to check a license key's signature. Fido2 already brings it in; named here because the
          license check calls it directly. -->
     <PackageReference Include="NSec.Cryptography" Version="25.4.0" />
