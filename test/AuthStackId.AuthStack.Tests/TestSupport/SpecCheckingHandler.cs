@@ -36,7 +36,7 @@ internal sealed class SpecCheckingHandler(HttpMessageHandler inner, OpenApiSpec 
             return response;
         response.Headers.Remove(RouteHeader);
 
-        var path = ContractPath(routes.Single());
+        var path = ContractPath(routes.Single(), prefix, spec);
         if (path is null)
             return response;
 
@@ -52,8 +52,10 @@ internal sealed class SpecCheckingHandler(HttpMessageHandler inner, OpenApiSpec 
     /// <summary>The route as the contract writes it, <c>/oauth/callback</c> for
     /// <c>authstack/oauth/callback</c>, or null for a route the contract leaves out. With an empty
     /// prefix AuthStack's routes sit at the root, where an app's own can't be told from them by
-    /// their path, so a route counts as AuthStack's only if the contract lists its path.</summary>
-    private string? ContractPath(string route)
+    /// their path, so a route counts as AuthStack's only if the contract lists its path. The admin
+    /// area is the .NET package's own, so its routes are left out too. SpecRouteCoverageTests goes
+    /// by the same rule.</summary>
+    internal static string? ContractPath(string route, string prefix, OpenApiSpec spec)
     {
         var trimmed = route.Trim('/');
         var root = prefix.Trim('/');
