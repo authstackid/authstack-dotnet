@@ -1,0 +1,16 @@
+name: Tests against the spec's main
+
+# CI's tests with the spec at authstackid/authstack's main in place of the commit ci.yml pins. Red when
+# the contract has moved ahead of this code: the code catches up in a PR that moves the pin.
+
+on:
+  schedule:
+    - cron: '0 6 * * 1'  # Mondays, 06:00 UTC
+  workflow_dispatch:
+
+jobs:
+  test:
+    name: Tests
+    uses: ./.github/workflows/ci.yml
+    with:
+      spec-ref: main

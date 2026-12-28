@@ -4,7 +4,20 @@ on:
   push:
     branches: [main]
   pull_request:
-  workflow_call:  # publish.yml runs these tests on each release candidate
+  # publish.yml runs these tests on each release candidate, and spec-main.yml every week against the
+  # spec's main.
+  workflow_call:
+    inputs:
+      spec-ref:
+        description: The authstack commit, branch or tag to check out the spec at, in place of AUTHSTACK_SPEC_REF.
+        type: string
+        default: ''
+
+# The endpoint contract every endpoint test checks its responses against, and the routes against:
+# spec/openapi.yaml in authstackid/authstack, at this commit. A change to the contract merges there
+# first; then the PR that changes the code here moves this pin to that commit.
+env:
+  AUTHSTACK_SPEC_REF: eac5ae9f34283dc6823c363175ca423f1dbfb611
 
 jobs:
   build-and-test:
@@ -67,6 +80,16 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
+      # The spec folder alone. authstack is public, so the job's own token reads it.
+      - name: Check out the spec
+        uses: actions/checkout@v5
+        with:
+          repository: authstackid/authstack
+          ref: ${{ inputs.spec-ref || env.AUTHSTACK_SPEC_REF }}
+          path: authstack-spec
+          sparse-checkout: spec
+          persist-credentials: false
+
       # For the SAML browser test, started first so it is up by the time that test runs. The test realm
       # is imported from the repo (test/AuthStackId.AuthStack.BrowserTests/keycloak).
       - name: Start Keycloak
@@ -87,8 +110,11 @@ jobs:
       - name: Build
         run: dotnet build AuthStackId.AuthStack.sln -c Release --no-restore
 
+      # Without the spec the tests fail rather than run unchecked (OpenApiSpec in the tests).
       - name: Test
         run: dotnet test AuthStackId.AuthStack.sln -c Release --no-build
+        env:
+          AUTHSTACK_SPEC_PATH: ${{ github.workspace }}/authstack-spec/spec/openapi.yaml
 
       # SAML sign-in in Chromium against Keycloak: only a browser shows whether the callback's CSRF cookie
       # survives the IdP's cross-site form post. The test step above skips these tests, as it leaves
