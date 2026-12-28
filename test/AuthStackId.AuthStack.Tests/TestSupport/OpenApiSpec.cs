@@ -18,8 +18,9 @@ namespace AuthStackId.AuthStack.Tests.TestSupport;
 /// sits in on a developer's machine (<c>authstack/repos/authstack-dotnet</c>).
 /// </para>
 /// <para>
-/// Without it, nothing is checked against it. CI doesn't check the spec out, so it runs the tests
-/// unchecked.
+/// Without it, a local run checks nothing against it, and a CI run (<c>CI=true</c>) fails rather
+/// than run the endpoint tests unchecked. CI checks the spec out at the commit its workflow pins and
+/// sets <c>AUTHSTACK_SPEC_PATH</c>.
 /// </para>
 /// </remarks>
 public sealed partial class OpenApiSpec
@@ -50,7 +51,7 @@ public sealed partial class OpenApiSpec
     }
 
     /// <summary>The spec on disk, or null where it isn't found. Throws when <c>AUTHSTACK_SPEC_PATH</c>
-    /// names a file that isn't there.</summary>
+    /// names a file that isn't there, and in CI when it isn't found.</summary>
     public static OpenApiSpec? Current => FromDisk.Value;
 
     /// <summary>The whole document, as JSON.</summary>
@@ -123,6 +124,11 @@ public sealed partial class OpenApiSpec
             if (File.Exists(candidate))
                 return Parse(File.ReadAllText(candidate));
         }
+
+        if (Environment.GetEnvironmentVariable("CI") == "true")
+            throw new InvalidOperationException(
+                $"The endpoint contract isn't here, and CI must check every endpoint test against it: " +
+                $"check out spec/openapi.yaml from authstackid/authstack and set {PathVariable} to it.");
 
         return null;
     }
