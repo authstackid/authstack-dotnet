@@ -58,7 +58,7 @@
          brings the fixed version to every app that installs it. Remove it once the IdentityModel version
          above asks for 10.0.16 or later. -->
     <PackageReference Include="Microsoft.Bcl.Cryptography" Version="11.0.1" />
-    <PackageReference Include="Microsoft.EntityFrameworkCore.Relational" Version="10.0.12" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Relational" Version="10.0.16" />
     <PackageReference Include="StackExchange.Redis" Version="2.13.23" />
   </ItemGroup>
 
